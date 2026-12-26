@@ -347,7 +347,7 @@ fn Gpu.make_layouts(mut g: Gpu, set: u64, pipeline: u64, pool: u64) needs { std.
     g.z.u32(0); g.z.u32(2); g.z.u64(list); g.z.u32(0); g.z.u64(0)
     g.layout = g.make(pipeline, info)?
     let most = (gfx.SCENE + 5).to_u32()
-    let sizes = g.z.many([0, most, 2, most, 6, 2, 7, 7, 8, 1])
+    let sizes = g.z.many([0, most, 2, most, 6, 2, 7, 7, 8, 2])
     let info = g.z.start(33)
     g.z.u32(1); g.z.u32(most); g.z.u32(5); g.z.u64(sizes)
     g.pool = g.make(pool, info)?

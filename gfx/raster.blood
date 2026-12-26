@@ -18,6 +18,24 @@ fn unit(v: [f32; 3]) -> [f32; 3] {
     if n < 0.0000001 { v } else { [v[0] / n, v[1] / n, v[2] / n] }
 }
 
+/// The point where its joints take it. What they don't hold stays where it is.
+fn bent(p: MeshPoint, pose: Pose) -> MeshPoint {
+    let out = p
+    let rest = 1.0 - (p.weights[0] + p.weights[1] + p.weights[2] + p.weights[3])
+    for r in 0..3u64 { out.pos[r] = p.pos[r] * rest; out.normal[r] = p.normal[r] * rest }
+    for i in 0..4u64 {
+        let k = p.weights[i]
+        if k == 0.0 { continue }
+        let j = p.joints[i].to_u64()
+        let m = if j < pose.joints.len() { pose.joints[j] } else { STILL }
+        for r in 0..3u64 {
+            out.pos[r] = out.pos[r] + (m[r] * p.pos[0] + m[4 + r] * p.pos[1] + m[8 + r] * p.pos[2] + m[12 + r]) * k
+            out.normal[r] = out.normal[r] + (m[r] * p.normal[0] + m[4 + r] * p.normal[1] + m[8 + r] * p.normal[2]) * k
+        }
+    }
+    out
+}
+
 fn place(p: MeshPoint, m: [f32; 16], view: [f32; 16], grow: f32) -> Corner {
     let n: [f32; 3] = [0.0; 3]
     for c in 0..3u64 {
@@ -69,7 +87,7 @@ pub fn Scene.raster(s: Scene, meshes: [Mesh], pictures: [paint.Bitmap]) -> paint
         for d in s.draws {
             if d.mesh >= meshes.len() || outline && !d.outlined { continue }
             let m = meshes[d.mesh]
-            let corners = [place(p, d.inst.model, s.view_proj, if outline { p.edge } else { 0.0 }) for p in m.points]
+            let corners = [place(if d.pose is .Some(i) { bent(p, s.poses[i]) } else { p }, d.inst.model, s.view_proj, if outline { p.edge } else { 0.0 }) for p in m.points]
             for i in 0..m.indices.len() / 3 {
                 sheet.clip([corners[m.indices[i * 3].to_u64()], corners[m.indices[i * 3 + 1].to_u64()], corners[m.indices[i * 3 + 2].to_u64()]], d, s.sun, outline, pictures)
             }

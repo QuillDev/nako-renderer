@@ -3,8 +3,9 @@ namespace metal
 
 const DEPTH: u64 = 252
 const SAMPLES: u64 = 4
-/// Buffers 0 and 1 hold the scene and the draw, as `gfx/build-shaders.py` numbers them.
-const POINTS_SLOT: u64 = 2
+/// Buffers 0 to 2 hold the scene, the draw and its pose, as `gfx/build-shaders.py` numbers them.
+const POSE_SLOT: u64 = 2
+const POINTS_SLOT: u64 = 3
 
 @derive(Copy)
 struct Shape { points: Object, indices: Object, count: u64 }
@@ -38,8 +39,8 @@ fn mesh_pipeline(device: Object, library: Object, name: str) -> Option<Object> n
     let fs = Metal.function(library, text("${name}_fs")) ?? return .None
     defer Metal.release(fs)
     let layout = Metal.vertex_layout(Metal.vertex_desc())
-    // Float3 is 30, Float2 is 29 and Float is 28.
-    for (i, format, offset) in [(0u64, 30u64, 0u64), (1, 30, 12), (2, 29, 24), (3, 28, 32), (4, 28, 36)] {
+    // Float4 is 31, Float3 is 30, Float2 is 29 and Float is 28.
+    for (i, format, offset) in [(0u64, 30u64, 0u64), (1, 30, 12), (2, 29, 24), (3, 28, 32), (4, 28, 36), (5, 31, 40), (6, 31, 56)] {
         let one = Metal.at(Metal.attributes(layout), i)
         Metal.attribute_format(one, format)
         Metal.attribute_offset(one, offset)
@@ -118,7 +119,7 @@ fn Stage.load(mut s: Stage, device: Object, slot: u64, m: gfx.Mesh) -> bool need
 }
 
 /// Goes in the command buffer ahead of the frame's own pass.
-fn Stage.encode(s: Stage, commands: Object, scene: gfx.Scene, textures: [Option<Object>]) -> bool needs { Metal } {
+fn Stage.encode(s: Stage, device: Object, commands: Object, scene: gfx.Scene, textures: [Option<Object>]) -> bool needs { Metal } {
     let pass = Metal.pass(Metal.pass_desc())
     let color = Metal.at(Metal.colors(pass), 0)
     Metal.target(color, s.color ?? return false)
@@ -135,6 +136,10 @@ fn Stage.encode(s: Stage, commands: Object, scene: gfx.Scene, textures: [Option<
     let sampler = s.sampler ?? return false
     let white = s.white ?? return false
     let state = s.depth_state ?? return false
+    let joints = scene.joints()
+    let poses = Metal.floats(device, joints, joints.len() * 4, 0) ?? return false
+    // The commands keep it until they finish.
+    defer Metal.release(poses)
     let encoder = Metal.render(commands, pass) ?? return false
     Metal.select_depth(encoder, state)
     Metal.winding(encoder, 1) // counterclockwise
@@ -158,6 +163,7 @@ fn Stage.encode(s: Stage, commands: Object, scene: gfx.Scene, textures: [Option<
             Metal.fragment_inst(encoder, [d.inst], size, 1)
             Metal.bind(encoder, if d.picture is .Some(i) { textures[i] ?? white } else { white }, 0)
             Metal.bind(encoder, if d.shade_picture is .Some(i) { textures[i] ?? white } else { white }, 1)
+            Metal.verts(encoder, poses, d.block() * gfx.POSE_BYTES, POSE_SLOT)
             Metal.verts(encoder, shape.points, 0, POINTS_SLOT)
             Metal.draw_indexed(encoder, 3, shape.count, 1, shape.indices, 0)
         }
