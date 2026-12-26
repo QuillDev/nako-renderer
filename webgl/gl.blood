@@ -53,6 +53,11 @@ pub extern service Gl {
     fn attach_texture(texture: u32) = "webgl_attach_texture";
     fn complete() -> u32 = "webgl_complete";
     fn resolve(w: u32, h: u32) = "webgl_resolve";
+    /// Says that nobody reads what the read frame holds at this point any more, so a phone never copies it out of its tile memory.
+    fn forget(point: u32) = "webgl_forget";
+    /// Whether the card has fallen two frames behind. `sent` marks the end of a frame.
+    fn is_behind() -> u32 = "webgl_is_behind";
+    fn sent() = "webgl_sent";
     fn viewport(x: i32, y: i32, w: u32, h: u32) = "webgl_viewport";
     fn scissor(x: i32, y: i32, w: u32, h: u32) = "webgl_scissor";
     fn clear(r: f32, g: f32, b: f32, a: f32, mask: u32) = "webgl_clear";
