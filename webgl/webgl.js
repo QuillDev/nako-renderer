@@ -8,7 +8,7 @@ export function webgl(canvas, memory, restored = () => {}) {
   // Timing waits for someone to ask, since it can slow drawing down.
   let clock = null, asked = 0, timing = null, waiting = [], spent = -1, passes = []
   // The frames the card may still be drawing, and when each was sent.
-  let marks = [], slow = -Infinity
+  let marks = []
   // How the canvas stores colours, once that was asked for.
   let stored = 0
   canvas.addEventListener('webglcontextlost', v => v.preventDefault())
@@ -114,9 +114,7 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_is_behind: () => {
       // A mark that never arrives must not stop the drawing for good.
       while (marks.length && (gl.getSyncParameter(marks[0][0], gl.SYNC_STATUS) === gl.SIGNALED || performance.now() - marks[0][1] > 1000)) gl.deleteSync(marks.shift()[0])
-      const now = performance.now()
-      if (marks.length && now - marks[0][1] > 20) slow = now
-      return marks.length > (now - slow < 1000 ? 0 : 1) ? 1 : 0
+      return marks.length > 1 ? 1 : 0
     },
     webgl_sent: () => { const mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (mark) marks.push([mark, performance.now()]); gl.flush() },
     webgl_viewport: (x, y, w, h) => gl.viewport(x, y, w, h),

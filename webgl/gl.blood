@@ -58,7 +58,7 @@ pub extern service Gl {
     fn resolve(w: u32, h: u32) = "webgl_resolve";
     /// Says that nobody reads what the read frame holds at this point any more, so a phone never copies it out of its tile memory.
     fn forget(point: u32) = "webgl_forget";
-    /// Whether to let the card catch up: it is two frames behind, or one when it has been slow in the last second. `sent` marks the end of a frame.
+    /// Whether the card has fallen two frames behind. `sent` marks the end of a frame.
     fn is_behind() -> u32 = "webgl_is_behind";
     fn sent() = "webgl_sent";
     fn viewport(x: i32, y: i32, w: u32, h: u32) = "webgl_viewport";
