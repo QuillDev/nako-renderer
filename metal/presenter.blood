@@ -113,6 +113,16 @@ pub extern service Metal {
     @objc("setVertexBytes:length:atIndex:") priv fn vertex_inst(encoder: Object, @ptr data: [gfx.MeshInst], length: u64, slot: u64);
     @objc("setFragmentBytes:length:atIndex:") priv fn fragment_inst(encoder: Object, @ptr data: [gfx.MeshInst], length: u64, slot: u64);
     @objc("newBufferWithBytes:length:options:") priv fn points(device: Object, @ptr data: [gfx.MeshPoint], bytes: u64, options: u64) -> Option<Object>;
+    @objc("newBufferWithBytes:length:options:") priv fn spots(device: Object, @ptr data: [gfx.Spot], bytes: u64, options: u64) -> Option<Object>;
+    @objc("copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:") priv fn copy_buffer(encoder: Object, from: Object, at: u64, to: Object, start: u64, bytes: u64);
+    @objc("newComputePipelineStateWithFunction:error:") priv fn compute_pipeline(device: Object, function: Object, error: u64) -> Option<Object>;
+    @objc("computeCommandEncoder") priv fn compute(commands: Object) -> Option<Object>;
+    @objc("setComputePipelineState:") priv fn select_compute(encoder: Object, pipeline: Object);
+    @objc("setBuffer:offset:atIndex:") priv fn compute_buffer(encoder: Object, buffer: Object, offset: u64, slot: u64);
+    @objc("setBytes:length:atIndex:") priv fn compute_bytes(encoder: Object, @ptr data: [u32], length: u64, slot: u64);
+    @objc("dispatchThreadgroups:threadsPerThreadgroup:") priv fn dispatch(encoder: Object, move groups: Size, move each: Size);
+    @objc("setStepFunction:") priv fn step(layout: Object, kind: u64);
+    @objc("drawIndexedPrimitives:indexType:indexBuffer:indexBufferOffset:indirectBuffer:indirectBufferOffset:") priv fn draw_picked(encoder: Object, kind: u64, index: u64, indices: Object, offset: u64, calls: Object, at: u64);
     @objc("newBufferWithBytes:length:options:") priv fn floats(device: Object, @ptr data: [f32], bytes: u64, options: u64) -> Option<Object>;
     @objc("newBufferWithBytes:length:options:") priv fn indices(device: Object, @ptr data: [u32], bytes: u64, options: u64) -> Option<Object>;
     @objc("drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:") priv fn draw_indexed(encoder: Object, kind: u64, count: u64, index: u64, buffer: Object, offset: u64);

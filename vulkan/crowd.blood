@@ -17,6 +17,9 @@ struct Crowd {
     pick: u64 = 0
 }
 
+/// Replace crowd `slot`, or drop it when empty.
+pub fn Device.crowd(mut d: Device, slot: u64, spots: [gfx.Spot]) needs { std.Unsafe, Driver } fails { Trouble } { d.gpu.load_crowd(slot, spots)? }
+
 @derive(Copy)
 struct CrowdCalls { copy: u64, update: u64, dispatch: u64, draw: u64 }
 

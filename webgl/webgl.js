@@ -35,11 +35,16 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_delete_buffer: i => drop(i, 'deleteBuffer'),
     webgl_bind_buffer: (target, i) => gl.bindBuffer(target, objects[i]),
     webgl_buffer_data: (target, at, n, usage) => gl.bufferData(target, bytes(at, n), usage),
+    webgl_buffer_sub_data: (target, from, at, n) => gl.bufferSubData(target, from, bytes(at, n)),
     webgl_bind_buffer_range: (target, slot, i, from, n) => gl.bindBufferRange(target, slot, objects[i], from, n),
     webgl_create_vertex_array: () => keep(gl.createVertexArray()),
     webgl_delete_vertex_array: i => drop(i, 'deleteVertexArray'),
     webgl_bind_vertex_array: i => gl.bindVertexArray(objects[i]),
     webgl_attribute: (slot, size, stride, from) => { gl.enableVertexAttribArray(slot); gl.vertexAttribPointer(slot, size, gl.FLOAT, false, stride, from) },
+    webgl_own_attribute: (slot, size, whole, stride, from) => {
+      gl.enableVertexAttribArray(slot); gl.vertexAttribDivisor(slot, 1)
+      whole ? gl.vertexAttribIPointer(slot, size, gl.UNSIGNED_INT, stride, from) : gl.vertexAttribPointer(slot, size, gl.FLOAT, false, stride, from)
+    },
     webgl_create_texture: () => keep(gl.createTexture()),
     webgl_delete_texture: i => drop(i, 'deleteTexture'),
     webgl_bind_texture: (unit, i) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, objects[i]) },
@@ -65,5 +70,6 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_blend: (from, to) => gl.blendFunc(from, to),
     webgl_draw_arrays: count => gl.drawArrays(gl.TRIANGLES, 0, count),
     webgl_draw_elements: count => gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0),
+    webgl_draw_many: (count, instances) => gl.drawElementsInstanced(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0, instances),
   }
 }

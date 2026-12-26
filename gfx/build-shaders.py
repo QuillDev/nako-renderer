@@ -22,16 +22,21 @@ for kind in ('mesh', 'cull'):
 (root / 'vulkan/mesh_shaders.blood').write_text(out)
 
 # The converter leaves Metal's slots open. `metal/mesh.blood` binds these.
-metal = convert('mesh.metal', '--keep-coordinate-space', '--metal-version', '2.0').read_text()
-for name, slot in {'scene': 'buffer(0)', 'item': 'buffer(1)', 'pose': 'buffer(2)', 'spots': 'buffer(4)', '_buffer_sizes': 'buffer(5)', 'color_map': 'texture(0)', 'color_samp': 'sampler(0)', 'shade_map': 'texture(1)', 'shade_samp': 'sampler(1)'}.items():
-    metal = re.sub(rf'\b{name} \[\[user\(fake0\)\]\]', f'{name} [[{slot}]]', metal)
-assert 'fake0' not in metal
-(root / 'metal/mesh_shaders.blood').write_text(f'{note}namespace metal\n\nconst MESH_SOURCE: str = """\n{metal}"""\n')
+SLOTS = {'mesh': {'scene': 'buffer(0)', 'item': 'buffer(1)', 'pose': 'buffer(2)', 'spots': 'buffer(4)', '_buffer_sizes': 'buffer(5)', 'color_map': 'texture(0)', 'color_samp': 'sampler(0)', 'shade_map': 'texture(1)', 'shade_samp': 'sampler(1)'},
+    'cull': {'look': 'buffer(0)', 'spots': 'buffer(1)', 'shown': 'buffer(2)', 'calls': 'buffer(3)', '_buffer_sizes': 'buffer(4)'}}
+out = f'{note}namespace metal\n'
+for kind, slots in SLOTS.items():
+    metal = convert(f'{kind}.metal', '--keep-coordinate-space', '--metal-version', '2.0', source=root / f'gfx/{kind}.wgsl').read_text()
+    for name, slot in slots.items():
+        metal = re.sub(rf'\b{name} \[\[user\(fake0\)\]\]', f'{name} [[{slot}]]', metal)
+    assert 'fake0' not in metal
+    out += f'\nconst {kind.upper()}_SOURCE: str = """\n{metal}"""\n'
+(root / 'metal/mesh_shaders.blood').write_text(out)
 
 (root / 'webgl').mkdir(exist_ok=True)
 # WebGL's depth runs from -1 and its textures from the bottom, so these are converted: a front face turns clockwise.
 glsl = ''
-for entry, kind in (('mesh_vs', 'vert'), ('mesh_fs', 'frag'), ('edge_vs', 'vert'), ('edge_fs', 'frag')):
+for entry, kind in (('mesh_vs', 'vert'), ('mesh_fs', 'frag'), ('edge_vs', 'vert'), ('edge_fs', 'frag'), ('crowd_own_vs', 'vert'), ('crowd_fs', 'frag'), ('crowd_own_edge_vs', 'vert')):
     text = convert(f'{entry}.{kind}', '--profile', 'es300', '--entry-point', entry).read_text()
     glsl += f'\nconst {entry.upper()}: str = """\n{text}"""\n'
 (root / 'webgl/mesh_shaders.blood').write_text(f'{note}namespace webgl\n{glsl}')

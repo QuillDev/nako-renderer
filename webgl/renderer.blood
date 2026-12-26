@@ -31,7 +31,9 @@ void main() {
 """
 
 @derive(Copy)
-struct Shape { array: u32 = 0, points: u32 = 0, indices: u32 = 0, count: u32 = 0 }
+struct Shape { array: u32 = 0, points: u32 = 0, indices: u32 = 0, count: u32 = 0, ball: gfx.Ball = gfx.Ball {} }
+/// `groups` were made for a mesh of the size `ball`, and `stale` are the spots changed since.
+struct Crowd { buffer: u32 = 0, count: u64 = 0, ball: gfx.Ball = gfx.Ball {}, groups: Vec<gfx.Group> = [], stale: Vec<(u64, u64)> = [] }
 @derive(Copy)
 struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 0, texture: u32 = 0, w: u32 = 0, h: u32 = 0 }
 
@@ -39,12 +41,13 @@ struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 
 struct Canvas {
     /// The context everything here belongs to. Nothing made in a lost one can be used or deleted in the next.
     context: u32
-    mesh: u32 = 0, edge: u32 = 0, image: u32 = 0
+    mesh: u32 = 0, edge: u32 = 0, crowd: u32 = 0, crowd_edge: u32 = 0, image: u32 = 0
     rect: u32 = 0, part: u32 = 0, tint: u32 = 0
     empty: u32 = 0, uniforms: u32 = 0, poses: u32 = 0, white: u32 = 0, sheet: u32 = 0
     target: Target = Target {}
     textures: Vec<u32> = []
     shapes: Vec<Shape> = []
+    crowds: Vec<Crowd> = []
     surface: paint.Surface
     raster: paint.Bitmap = paint.Bitmap {}
     on_cpu: bool = false
@@ -83,8 +86,10 @@ fn texture(w: u32, h: u32, px: [u8]) -> u32 needs { Gl } {
 fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.mesh = mesh_program(MESH_VS, MESH_FS)
     r.edge = mesh_program(EDGE_VS, EDGE_FS)
+    r.crowd = mesh_program(CROWD_OWN_VS, CROWD_FS)
+    r.crowd_edge = mesh_program(CROWD_OWN_EDGE_VS, EDGE_FS)
     r.image = program(IMAGE_VS, IMAGE_FS)
-    if r.mesh == 0 || r.edge == 0 || r.image == 0 { return false }
+    if r.mesh == 0 || r.edge == 0 || r.crowd == 0 || r.crowd_edge == 0 || r.image == 0 { return false }
     r.rect = uniform(r.image, "rect")
     r.part = uniform(r.image, "part")
     r.tint = uniform(r.image, "tint")
@@ -93,12 +98,13 @@ fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.poses = Gl.create_buffer()
     r.textures = Vec.filled(gfx.SCENE, 0)
     r.shapes = Vec.filled(gfx.MESHES, Shape {})
+    r.crowds = Vec.from_fn<Crowd>(gfx.CROWDS) { _ => Crowd {} }
     r.white = texture(1, 1, [255, 255, 255, 255])
     true
 }
 
 fn shape(m: gfx.Mesh) -> Shape needs { Gl } {
-    let s = Shape { array: Gl.create_vertex_array(), points: Gl.create_buffer(), indices: Gl.create_buffer(), count: m.indices.len().to_u32() }
+    let s = Shape { array: Gl.create_vertex_array(), points: Gl.create_buffer(), indices: Gl.create_buffer(), count: m.indices.len().to_u32(), ball: m.ball() }
     let stride = std.mem.size_of<gfx.MeshPoint>()
     Gl.bind_vertex_array(s.array)
     Gl.bind_buffer(ARRAY, s.points)
@@ -129,6 +135,37 @@ fn Canvas.set_mesh(mut r: Canvas, slot: u64, m: gfx.Mesh) needs { Gl } fails { g
     r.shapes[slot] = if m.points.is_empty() { Shape {} } else { shape(m) }
 }
 
+fn Canvas.set_crowd(mut r: Canvas, slot: u64, spots: [gfx.Spot]) needs { Gl } fails { gfx.Lost } {
+    r.check()?
+    Gl.delete_buffer(r.crowds[slot].buffer)
+    r.crowds[slot] = Crowd { count: spots.len() }
+    if spots.is_empty() { return }
+    r.crowds[slot].buffer = Gl.create_buffer()
+    Gl.bind_buffer(ARRAY, r.crowds[slot].buffer)
+    Gl.spots(ARRAY, spots, (spots.len() * std.mem.size_of<gfx.Spot>()).to_u32(), STATIC)
+}
+fn Canvas.set_spots(mut r: Canvas, slot: u64, from: u64, spots: [gfx.Spot]) needs { Gl } fails { gfx.Lost } {
+    r.check()?
+    let step = std.mem.size_of<gfx.Spot>()
+    Gl.bind_buffer(ARRAY, r.crowds[slot].buffer)
+    Gl.spots_at(ARRAY, (from * step).to_u32(), spots, (spots.len() * step).to_u32())
+    r.crowds[slot].stale.push((from, from + spots.len()))
+}
+
+/// Brings a crowd's groups up to date with its spots.
+fn Crowd.sort_out(mut c: Crowd, spots: [gfx.Spot], ball: gfx.Ball) {
+    if c.groups.is_empty() || c.ball.r != ball.r || c.ball.at != ball.at { c.groups = gfx.groups(spots, ball); c.ball = ball }
+    else {
+        for (from, to) in c.stale {
+            let first = from / gfx.GROUP
+            let last = std.num.min((to + gfx.GROUP - 1) / gfx.GROUP * gfx.GROUP, spots.len())
+            let fresh = gfx.groups(spots[first * gfx.GROUP..last], ball)
+            for i in 0..fresh.len() { c.groups[first + i] = fresh[i] }
+        }
+    }
+    c.stale.clear()
+}
+
 fn Target.drop(t: Target) needs { Gl } {
     Gl.delete_framebuffer(t.frame)
     Gl.delete_framebuffer(t.resolved)
@@ -142,11 +179,12 @@ fn Canvas.release(r: Canvas) needs { Gl } {
     for t in r.textures { Gl.delete_texture(t) }
     for t in [r.white, r.sheet] { Gl.delete_texture(t) }
     for s in r.shapes { s.drop() }
+    for c in r.crowds { Gl.delete_buffer(c.buffer) }
     r.target.drop()
     Gl.delete_buffer(r.uniforms)
     Gl.delete_buffer(r.poses)
     Gl.delete_vertex_array(r.empty)
-    for p in [r.mesh, r.edge, r.image] { Gl.delete_program(p) }
+    for p in [r.mesh, r.edge, r.crowd, r.crowd_edge, r.image] { Gl.delete_program(p) }
 }
 
 fn Canvas.fit(mut r: Canvas, w: u32, h: u32) -> bool needs { Gl } {
@@ -170,15 +208,46 @@ fn Canvas.picture(r: Canvas, slot: Option<u64>) -> u32 {
     if slot is .Some(i) && r.textures[i] != 0 { r.textures[i] } else { r.white }
 }
 
-fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
+/// `first` is where the crowds' colours start in the uniforms.
+fn Canvas.draw_crowds(r: Canvas, s: gfx.Scene, outline: bool, first: u64, runs: [Vec<gfx.Run>]) needs { Gl } {
+    Gl.use_program(if outline { r.crowd_edge } else { r.crowd })
+    let step = std.mem.size_of<gfx.Spot>().to_u32()
+    for i in 0..s.crowds.len() {
+        let d = s.crowds[i]
+        if runs[i].is_empty() || outline && !d.outlined { continue }
+        Gl.bind_buffer_range(UNIFORMS, 1, r.uniforms, ((first + i) * STEP * 4).to_u32(), 128)
+        Gl.bind_texture(1, r.picture(d.shade_picture))
+        Gl.bind_texture(0, r.picture(d.picture))
+        Gl.bind_buffer(ARRAY, r.crowds[d.crowd].buffer)
+        for one in runs[i] {
+            let own = r.shapes[d.details[one.detail].mesh]
+            if own.count == 0 { continue }
+            Gl.bind_vertex_array(own.array)
+            // WebGL can't start from a later instance, so the attributes do.
+            let from = one.from.to_u32() * step
+            for (slot, size, whole, at) in [(7u32, 3u32, 0u32, 0u32), (8, 1, 1, 12), (9, 4, 0, 16), (10, 3, 0, 32), (11, 1, 1, 44)] { Gl.own_attribute(slot, size, whole, step, from + at) }
+            Gl.draw_many(own.count, (one.to - one.from).to_u32())
+        }
+    }
+}
+
+fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) -> bool needs { Gl } {
     if !r.fit(s.w, s.h) { return false }
-    let numbers: Vec<f32> = Vec.with_capacity((s.draws.len() + 1) * STEP)
+    let numbers: Vec<f32> = Vec.with_capacity((s.draws.len() + s.crowds.len() + 1) * STEP)
     for n in s.view_proj { numbers.push(n) }
     for n in s.sun { numbers.push(n) }
-    for d in s.draws {
+    let insts = [d.inst for d in s.draws]
+    for c in s.crowds { insts.push(c.inst) }
+    for d in insts {
         while numbers.len() % STEP != 0 { numbers.push(0.0) }
-        for n in d.inst.model { numbers.push(n) }
-        for list in [d.inst.color, d.inst.shade, d.inst.edge, d.inst.toon] { for n in list { numbers.push(n) } }
+        for n in d.model { numbers.push(n) }
+        for list in [d.color, d.shade, d.edge, d.toon] { for n in list { numbers.push(n) } }
+    }
+    let sight = s.sight()
+    let runs: Vec<Vec<gfx.Run>> = []
+    for c in s.crowds {
+        r.crowds[c.crowd].sort_out(crowds[c.crowd], r.shapes[c.details[0].mesh].ball)
+        runs.push(sight.runs(r.crowds[c.crowd].groups, r.crowds[c.crowd].count, c.details))
     }
     Gl.bind_buffer(UNIFORMS, r.uniforms)
     Gl.floats(UNIFORMS, numbers, (numbers.len() * 4).to_u32(), STREAM)
@@ -210,6 +279,7 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
             Gl.bind_vertex_array(own.array)
             Gl.draw_elements(own.count)
         }
+        if !s.crowds.is_empty() { r.draw_crowds(s, outline, s.draws.len() + 1, runs) }
     }
     Gl.toggle(CULL_FACE, 0)
     Gl.toggle(DEPTH_TEST, 0)
@@ -318,11 +388,13 @@ pub layer Renderer: gfx.Driver needs { Gl } {
     fn close(state: u64) { std.hot.box_into_inner<Canvas>(state).release() }
     fn picture(state: u64, slot: u64, b: paint.Bitmap) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { r => r.set_picture(slot, b)? }? }
     fn mesh(state: u64, slot: u64, m: gfx.Mesh) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { r => r.set_mesh(slot, m)? }? }
+    fn crowd(state: u64, slot: u64, spots: [gfx.Spot]) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { r => r.set_crowd(slot, spots)? }? }
+    fn respot(state: u64, slot: u64, from: u64, spots: [gfx.Spot]) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { r => r.set_spots(slot, from, spots)? }? }
     // Letters are drawn on the CPU, straight from the resources.
     fn atlas(_state: u64, _mask: [u8]) {}
     fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { r => r.begin(f, w, h)? }? }
     fn scene(state: u64, s: gfx.Scene, own: gfx.Resources) fails { gfx.Lost } {
-        if !with<bool>(state, { r => if r.on_cpu { r.raster = s.raster(own.meshes(), own.pictures()); true } else { r.draw_scene(s) } }) { fail gfx.Lost {} }
+        if !with<bool>(state, { r => if r.on_cpu { r.raster = s.raster(own.meshes(), own.pictures(), own.crowds()); true } else { r.draw_scene(s, own.crowds()) } }) { fail gfx.Lost {} }
     }
     fn flat(state: u64, f: gfx.Frame) { with<()>(state) { r => r.flat(f) } }
     fn quads(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Quad, from, to, []) } }

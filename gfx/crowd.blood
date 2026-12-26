@@ -112,22 +112,51 @@ pub fn detail(details: [Detail], share: f32) -> Option<u64> {
     .None
 }
 
-/// A ball around each `GROUP` of spots, for a mesh this size.
-pub fn groups(spots: [Spot], mesh: Ball) -> Vec<Ball> {
-    let out: Vec<Ball> = Vec.with_capacity((spots.len() + GROUP - 1) / GROUP)
+/// Spots kept or skipped together: a ball around all of them, and the radius of the biggest.
+@derive(Copy)
+pub struct Group { ball: Ball, most: f32 }
+
+/// One for each `GROUP` of spots, for a mesh this size.
+pub fn groups(spots: [Spot], mesh: Ball) -> Vec<Group> {
+    let out: Vec<Group> = Vec.with_capacity((spots.len() + GROUP - 1) / GROUP)
     let first: u64 = 0
     while first < spots.len() {
         let last = std.num.min(first + GROUP, spots.len())
         let one = spots[first].ball(mesh)
         let low = one.at
         let high = one.at
+        let most = 0.0f32
         for i in first..last {
             let b = spots[i].ball(mesh)
+            most = std.f32.max(most, b.r)
             for k in 0..3u64 { low[k] = std.f32.min(low[k], b.at[k] - b.r); high[k] = std.f32.max(high[k], b.at[k] + b.r) }
         }
         let (x, y, z) = ((high[0] - low[0]) * 0.5, (high[1] - low[1]) * 0.5, (high[2] - low[2]) * 0.5)
-        out.push(Ball { at: [low[0] + x, low[1] + y, low[2] + z], r: std.f32.sqrt(x * x + y * y + z * z) })
+        out.push(Group { ball: Ball { at: [low[0] + x, low[1] + y, low[2] + z], r: std.f32.sqrt(x * x + y * y + z * z) }, most })
         first = last
+    }
+    out
+}
+
+/// The most any of the group can cover of the view's height, so nothing in it gets a coarser mesh than it should.
+pub fn Sight.group_share(s: Sight, g: Group) -> f32 {
+    let (x, y, z) = (g.ball.at[0] - s.eye[0], g.ball.at[1] - s.eye[1], g.ball.at[2] - s.eye[2])
+    g.most * s.eye[3] / std.f32.max(std.f32.sqrt(x * x + y * y + z * z) - g.ball.r, 0.0001)
+}
+
+/// Neighbouring spots to draw with one mesh.
+@derive(Copy, Eq, Show)
+pub struct Run { detail: u64, from: u64, to: u64 }
+
+/// What shows of a crowd this long, a whole group at a time.
+pub fn Sight.runs(s: Sight, groups: [Group], count: u64, details: [Detail]) -> Vec<Run> {
+    let out: Vec<Run> = []
+    for i in 0..groups.len() {
+        if !s.has(groups[i].ball) { continue }
+        let .Some(d) = detail(details, s.group_share(groups[i])) else { continue }
+        let (from, to) = (i * GROUP, std.num.min((i + 1) * GROUP, count))
+        let n = out.len()
+        if n != 0 && out[n - 1].detail == d && out[n - 1].to == from { out[n - 1].to = to } else { out.push(Run { detail: d, from, to }) }
     }
     out
 }
