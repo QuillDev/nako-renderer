@@ -1,0 +1,7 @@
+/// What to draw, for any renderer: ordered 2D commands, meshes and scenes. It names no graphics API.
+Package {
+    name: "gfx"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "paint" }]
+}

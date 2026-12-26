@@ -3,7 +3,7 @@ Package {
     name: "vulkan"
     version: "0.1.0"
     caps: []
-    deps: [Dep { name: "paint" }]
+    deps: [Dep { name: "gfx" }, Dep { name: "paint" }]
     ffi: Ffi {
         symbols: ["@indirect", "calloc", "free", "memcpy", "memset", "LoadLibraryExA", "FreeLibrary", "GetProcAddress", "dlopen", "dlsym", "dlclose"]
         linux: Link { libs: ["dl"] }

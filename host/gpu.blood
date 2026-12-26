@@ -2,15 +2,15 @@ namespace host
 
 const BGRA: u32 = vulkan.BGRA
 const RGBA: u32 = vulkan.RGBA
-const ATLAS: u64 = vulkan.ATLAS
-const MOST_QUADS: u64 = vulkan.MOST_QUADS
-const MOST_TRIS: u64 = vulkan.MOST_TRIS
-const MOST_GLYPHS: u64 = vulkan.MOST_GLYPHS
-const MOST_CLIPS: u64 = vulkan.MOST_CLIPS
-const MOST_STROKES: u64 = vulkan.MOST_STROKES
-const MOST_IMAGES: u64 = vulkan.MOST_IMAGES
-const PICTURES: u64 = vulkan.PICTURES
-const OUTSIDE: u64 = vulkan.OUTSIDE
+const ATLAS: u64 = gfx.ATLAS
+const MOST_QUADS: u64 = gfx.MOST_QUADS
+const MOST_TRIS: u64 = gfx.MOST_TRIS
+const MOST_GLYPHS: u64 = gfx.MOST_GLYPHS
+const MOST_CLIPS: u64 = gfx.MOST_CLIPS
+const MOST_STROKES: u64 = gfx.MOST_STROKES
+const MOST_IMAGES: u64 = gfx.MOST_IMAGES
+const PICTURES: u64 = gfx.PICTURES
+const OUTSIDE: u64 = gfx.OUTSIDE
 
 @target(os: "windows")
 @export("blood_ui_renderers")

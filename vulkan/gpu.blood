@@ -7,17 +7,6 @@ pub enum Trouble { Vulkan }
 pub const BGRA: u32 = 50
 pub const RGBA: u32 = 43
 const GRAY: u32 = 9
-pub const ATLAS: u64 = 2048
-
-pub const MOST_QUADS: u64 = 4096
-pub const MOST_TRIS: u64 = 4096
-pub const MOST_GLYPHS: u64 = 32_768
-pub const MOST_CLIPS: u64 = 16_384
-pub const MOST_STROKES: u64 = 4096
-pub const MOST_IMAGES: u64 = 1024
-/// Pictures the app uploads, then slots for outside ones.
-pub const PICTURES: u64 = 256
-pub const OUTSIDE: u64 = 64
 
 /// Where each list sits in the shared buffer. Every start is a multiple of 256.
 const AT_QUADS: u64 = 256
@@ -352,7 +341,7 @@ fn Gpu.make_layouts(mut g: Gpu, set: u64, pipeline: u64, pool: u64) needs { std.
     let info = g.z.start(30)
     g.z.u32(0); g.z.u32(2); g.z.u64(list); g.z.u32(0); g.z.u64(0)
     g.layout = g.make(pipeline, info)?
-    let most = (SCENE + 5).to_u32()
+    let most = (gfx.SCENE + 5).to_u32()
     let sizes = g.z.many([0, most, 2, most, 6, 2, 7, 7])
     let info = g.z.start(33)
     g.z.u32(1); g.z.u32(most); g.z.u32(4); g.z.u64(sizes)
@@ -360,9 +349,9 @@ fn Gpu.make_layouts(mut g: Gpu, set: u64, pipeline: u64, pool: u64) needs { std.
 }
 
 /// Compile each kind on its first frame, before acquiring an image from the window.
-fn Gpu.prepare_pipelines(mut g: Gpu, f: Frame) needs { std.Unsafe, Driver } fails { Trouble } {
+fn Gpu.prepare_pipelines(mut g: Gpu, f: gfx.Frame) needs { std.Unsafe, Driver } fails { Trouble } {
     let needed = 0u64
-    for step in f.steps {
+    for step in f.steps() {
         if g.pipelines[step.what] == 0 { needed |= 1u64 << step.what }
     }
     if needed == 0 { return }
@@ -399,7 +388,7 @@ fn Gpu.prepare_pipelines(mut g: Gpu, f: Frame) needs { std.Unsafe, Driver } fail
         for v in [0u32, 1, 0, 0] { g.z.u32(v) }
         g.z.u64(0); g.z.u32(0); g.z.u32(0)
         // Colours arrive with their alpha already in them. A hole only takes away.
-        let one: u32 = if kind == HOLE { 0 } else { 1 }
+        let one: u32 = if kind == gfx.HOLE { 0 } else { 1 }
         let mix = g.z.many([1, one, 7, 0, one, 7, 0, 15])
         let blend = g.z.start(26)
         for v in [0u32, 0, 0, 1] { g.z.u32(v) }
@@ -445,26 +434,26 @@ fn Gpu.make_shared(mut g: Gpu, sampler: u64) needs { std.Unsafe, Driver } fails 
         g.samplers[smooth.to_u64()] = g.make(sampler, info)?
     }
     g.lists = g.block(LISTS, 0x30, 1)?
-    g.atlas_up = g.block(ATLAS * ATLAS, 1, 0)?
-    g.atlas = g.picture(GRAY, ATLAS.to_u32(), ATLAS.to_u32(), 6)?
+    g.atlas_up = g.block(gfx.ATLAS * gfx.ATLAS, 1, 0)?
+    g.atlas = g.picture(GRAY, gfx.ATLAS.to_u32(), gfx.ATLAS.to_u32(), 6)?
     g.set = g.new_set(g.layouts[0])?
     let parts: [(u32, u32, u64, u64); 7] = [
-        (0, 6, 0, 16), (1, 7, AT_QUADS, MOST_QUADS * 80), (2, 7, AT_GLYPHS, MOST_GLYPHS * 32), (3, 7, AT_CLIPS, MOST_CLIPS * 32)
-        (4, 7, AT_STROKES, MOST_STROKES * 64), (5, 7, AT_IMAGES, MOST_IMAGES * 64), (8, 7, AT_TRIS, MOST_TRIS * 64),
+        (0, 6, 0, 16), (1, 7, AT_QUADS, gfx.MOST_QUADS * 80), (2, 7, AT_GLYPHS, gfx.MOST_GLYPHS * 32), (3, 7, AT_CLIPS, gfx.MOST_CLIPS * 32)
+        (4, 7, AT_STROKES, gfx.MOST_STROKES * 64), (5, 7, AT_IMAGES, gfx.MOST_IMAGES * 64), (8, 7, AT_TRIS, gfx.MOST_TRIS * 64),
     ]
     for p in parts { let at = g.z.list([g.lists.buffer, p.2, p.3]); g.point(g.set, p.0, p.1, at) }
     let at = g.z.list([0, g.atlas.view, 5])
     g.point(g.set, 6, 2, at)
     let at = g.z.list([g.samplers[0], 0, 0])
     g.point(g.set, 7, 0, at)
-    g.pictures = Vec.filled(SCENE + 1, Picture {})
+    g.pictures = Vec.filled(gfx.SCENE + 1, Picture {})
     let info = g.z.start(9)
     g.z.u32(0)
     g.arrived = g.make(g.f.semaphore, info)?
     // An empty atlas, so the first frame has something to read.
-    let _ = Driver.clear(g.atlas_up.at, 0, ATLAS * ATLAS)
+    let _ = Driver.clear(g.atlas_up.at, 0, gfx.ATLAS * gfx.ATLAS)
     g.record()?
-    g.copy_rows(g.atlas_up.buffer, g.atlas.image, ATLAS.to_u32(), 0, ATLAS.to_u32(), false)
+    g.copy_rows(g.atlas_up.buffer, g.atlas.image, gfx.ATLAS.to_u32(), 0, gfx.ATLAS.to_u32(), false)
     g.send(0, 0)?
     g.rest()?
 }
@@ -614,11 +603,11 @@ fn Gpu.draw(g: Gpu, pipeline: u64, from: u64, to: u64) needs { Driver } {
 
 /// Draws a frame, to the window when `shown` or else to memory at `pw` by `ph` pixels. `rows` are the atlas rows that changed.
 /// Returns false if there was nothing to draw on.
-fn Gpu.render(mut g: Gpu, f: Frame, background: Background, atlas: [u8], rows: Option<(u64, u64)>, shown: bool, pw: u32, ph: u32) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
+fn Gpu.render(mut g: Gpu, f: gfx.Frame, background: gfx.Background, atlas: [u8], rows: Option<(u64, u64)>, shown: bool, pw: u32, ph: u32) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
     g.rest()?
     g.prepare_pipelines(f)?
     g.fit_target(pw, ph, shown)?
-    if f.scene is .Some(s) { g.make_stage()?; g.fit_stage(s.w, s.h)? }
+    if f.scene_view() is .Some(s) { g.make_stage()?; g.fit_stage(s.w, s.h)? }
     let page: u64 = 0
     if shown {
         if !g.fit(pw, ph)? { return false }
@@ -634,22 +623,23 @@ fn Gpu.render(mut g: Gpu, f: Frame, background: Background, atlas: [u8], rows: O
     let h = if shown { g.h } else { ph }
     let base = g.lists.at
     let _ = g.z.align(8)
-    put<u32>(base, [bits(f.w.to_f32()), bits(f.h.to_f32()), bits(f.scale), g.sent.to_u32()])
-    put<QuadInst>(base + AT_QUADS, f.quads)
-    put<GlyphInst>(base + AT_GLYPHS, f.glyphs)
-    put<ClipRect>(base + AT_CLIPS, f.clips)
-    put<StrokeInst>(base + AT_STROKES, f.strokes)
-    put<ImageInst>(base + AT_IMAGES, f.images)
-    put<TriInst>(base + AT_TRIS, f.tris)
+    let (fw, fh, scale) = f.viewport()
+    put<u32>(base, [bits(fw.to_f32()), bits(fh.to_f32()), bits(scale), g.sent.to_u32()])
+    put<gfx.QuadInst>(base + AT_QUADS, f.quads())
+    put<gfx.GlyphInst>(base + AT_GLYPHS, f.glyphs())
+    put<gfx.ClipRect>(base + AT_CLIPS, f.clips())
+    put<gfx.StrokeInst>(base + AT_STROKES, f.strokes())
+    put<gfx.ImageInst>(base + AT_IMAGES, f.images())
+    put<gfx.TriInst>(base + AT_TRIS, f.tris())
 
     g.record()?
     if rows is .Some(r) {
-        let from = r.0 * ATLAS
-        let to = r.1 * ATLAS
+        let from = r.0 * gfx.ATLAS
+        let to = r.1 * gfx.ATLAS
         let _ = Driver.copy_in(g.atlas_up.at + from, atlas[from..to], to - from)
-        g.copy_rows(g.atlas_up.buffer, g.atlas.image, ATLAS.to_u32(), r.0.to_u32(), r.1.to_u32(), true)
+        g.copy_rows(g.atlas_up.buffer, g.atlas.image, gfx.ATLAS.to_u32(), r.0.to_u32(), r.1.to_u32(), true)
     }
-    if f.scene is .Some(s) { g.draw_scene(s) }
+    if f.scene_view() is .Some(s) { g.draw_scene(s) }
     let c = background.color
     let clear = g.z.many([bits(c[0]), bits(c[1]), bits(c[2]), bits(c[3])])
     let info = g.z.start(43)
@@ -666,11 +656,11 @@ fn Gpu.render(mut g: Gpu, f: Frame, background: Background, atlas: [u8], rows: O
     let _ = call(g.f.use_sets, g.commands, 0, g.layout, 0, 1, sets, 0, 0)
     let hand = g.z.zeros(8)
 
-    for i in 0..f.steps.len() {
-        let s = f.steps[i]
+    for i in 0..f.steps().len() {
+        let s = f.steps()[i]
         let from = if i == 0 && background.replaces_first { s.from + 1 } else { s.from }
         if from >= s.to { continue }
-        if s.what == IMAGE {
+        if s.what == gfx.IMAGE {
             if g.pictures[s.slot].set == 0 { continue }
             put<u64>(hand, [g.pictures[s.slot].set])
             let _ = call(g.f.use_sets, g.commands, 0, g.layout, 1, 1, hand, 0, 0)

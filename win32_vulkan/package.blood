@@ -5,6 +5,7 @@ Package {
     caps: []
     ffi: Ffi {}
     deps: [
+        Dep { name: "gfx" }
         Dep { name: "win32", allow_ffi: true }
         Dep { name: "input" }
         Dep { name: "paint" }

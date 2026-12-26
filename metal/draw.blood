@@ -10,7 +10,7 @@ const RGBA_SRGB: u64 = 71
 const R8: u64 = 10
 const ONE_MINUS_SOURCE_ALPHA: u64 = 5
 const ONE_MINUS_SOURCE1_ALPHA: u64 = 18
-const ATLAS_SLOT: u64 = vulkan.PICTURES + vulkan.OUTSIDE
+const ATLAS_SLOT: u64 = gfx.PICTURES + gfx.OUTSIDE
 
 struct Draw {
     library: Option<Object> = .None
@@ -42,10 +42,10 @@ fn compile(device: Object) -> Option<Object> needs { Metal } {
 /// alpha attenuates the destination independently of the new colour.
 fn pipeline(device: Object, library: Object, kind: u64) -> Option<Object> needs { Metal } {
     let name = match kind {
-        vulkan.QUAD | vulkan.HOLE => "quad"
-        vulkan.TRI => "tri"
-        vulkan.STROKE => "stroke"
-        vulkan.GLYPH => "glyph"
+        gfx.QUAD | gfx.HOLE => "quad"
+        gfx.TRI => "tri"
+        gfx.STROKE => "stroke"
+        gfx.GLYPH => "glyph"
         _ => "image"
     }
     let vs = Metal.function(library, text("${name}_vs")) ?? return .None
@@ -60,8 +60,8 @@ fn pipeline(device: Object, library: Object, kind: u64) -> Option<Object> needs 
     Metal.set_format(color, BGRA_SRGB)
     Metal.blend(color, 1)
     // A cutout removes coverage only. Ignore the optional AppKit tint.
-    let src = if kind == vulkan.HOLE { 0u64 } else { 1u64 }
-    let dst = if kind == vulkan.QUAD || kind == vulkan.HOLE { ONE_MINUS_SOURCE1_ALPHA } else { ONE_MINUS_SOURCE_ALPHA }
+    let src = if kind == gfx.HOLE { 0u64 } else { 1u64 }
+    let dst = if kind == gfx.QUAD || kind == gfx.HOLE { ONE_MINUS_SOURCE1_ALPHA } else { ONE_MINUS_SOURCE_ALPHA }
     Metal.src_rgb(color, src)
     Metal.src_alpha(color, src)
     Metal.dst_rgb(color, dst)
@@ -69,7 +69,7 @@ fn pipeline(device: Object, library: Object, kind: u64) -> Option<Object> needs 
     Metal.pipeline(device, desc, 0)
 }
 
-fn Draw.prepare(mut d: Draw, device: Object, frame: vulkan.Frame) -> bool needs { Metal } {
+fn Draw.prepare(mut d: Draw, device: Object, frame: gfx.Frame) -> bool needs { Metal } {
     if d.disabled { return false }
     if d.library.is_none() { d.library = compile(device) }
     let library = d.library ?? return false
@@ -110,7 +110,7 @@ fn Draw.sync(mut d: Draw, device: Object, mut resources: presenter.Resources) ->
         if !d.replace(device, slot, b.w, b.h, b.px) { return false }
     }
     if d.fresh || resources.changed() {
-        if !d.replace(device, ATLAS_SLOT, vulkan.ATLAS, vulkan.ATLAS, resources.mask()) { return false }
+        if !d.replace(device, ATLAS_SLOT, gfx.ATLAS, gfx.ATLAS, resources.mask()) { return false }
     }
     resources.synced()
     d.fresh = false
@@ -119,25 +119,25 @@ fn Draw.sync(mut d: Draw, device: Object, mut resources: presenter.Resources) ->
 
 /// One immutable buffer per nonempty list. The encoder retains the buffers,
 /// so the next frame can be submitted before this one completes.
-fn instances(device: Object, f: vulkan.Frame, i: u64) -> Option<Object> needs { Metal } {
+fn instances(device: Object, f: gfx.Frame, i: u64) -> Option<Object> needs { Metal } {
     match i {
-        vulkan.QUAD => Metal.quads(device, f.quads(), f.quads().len() * std.mem.size_of<vulkan.QuadInst>(), 0)
-        vulkan.TRI => Metal.tris(device, f.tris(), f.tris().len() * std.mem.size_of<vulkan.TriInst>(), 0)
-        vulkan.GLYPH => Metal.glyphs(device, f.glyphs(), f.glyphs().len() * std.mem.size_of<vulkan.GlyphInst>(), 0)
-        vulkan.STROKE => Metal.strokes(device, f.strokes(), f.strokes().len() * std.mem.size_of<vulkan.StrokeInst>(), 0)
-        _ => Metal.images(device, f.images(), f.images().len() * std.mem.size_of<vulkan.ImageInst>(), 0)
+        gfx.QUAD => Metal.quads(device, f.quads(), f.quads().len() * std.mem.size_of<gfx.QuadInst>(), 0)
+        gfx.TRI => Metal.tris(device, f.tris(), f.tris().len() * std.mem.size_of<gfx.TriInst>(), 0)
+        gfx.GLYPH => Metal.glyphs(device, f.glyphs(), f.glyphs().len() * std.mem.size_of<gfx.GlyphInst>(), 0)
+        gfx.STROKE => Metal.strokes(device, f.strokes(), f.strokes().len() * std.mem.size_of<gfx.StrokeInst>(), 0)
+        _ => Metal.images(device, f.images(), f.images().len() * std.mem.size_of<gfx.ImageInst>(), 0)
     }
 }
 
-fn Draw.encode(d: Draw, device: Object, encoder: Object, f: vulkan.Frame, w: u32, h: u32) -> bool needs { Metal } {
+fn Draw.encode(d: Draw, device: Object, encoder: Object, f: gfx.Frame, w: u32, h: u32) -> bool needs { Metal } {
     let (x, y, scale) = f.viewport()
     let uniforms = [x.to_f32().to_bits(), y.to_f32().to_bits(), scale.to_bits(), 0u32]
     Metal.vertex_bytes(encoder, uniforms, 16, 1)
     Metal.fragment_bytes(encoder, uniforms, 16, 3)
     Metal.fragment_bytes(encoder, [w.to_f32().to_bits(), h.to_f32().to_bits()], 8, 4)
     // Metal requires a binding even if every instance has the no-clip sentinel.
-    let clips = if f.clips().is_empty() { Metal.buffer(device, std.mem.size_of<vulkan.ClipRect>(), 0) }
-        else { Metal.clips(device, f.clips(), f.clips().len() * std.mem.size_of<vulkan.ClipRect>(), 0) }
+    let clips = if f.clips().is_empty() { Metal.buffer(device, std.mem.size_of<gfx.ClipRect>(), 0) }
+        else { Metal.clips(device, f.clips(), f.clips().len() * std.mem.size_of<gfx.ClipRect>(), 0) }
     let buffer = clips ?? return false
     defer Metal.release(buffer)
     Metal.frags(encoder, buffer, 0, 2)
@@ -146,10 +146,10 @@ fn Draw.encode(d: Draw, device: Object, encoder: Object, f: vulkan.Frame, w: u32
     for s in f.steps() {
         if s.from == s.to { continue }
         // Metal has no 3D pass yet, and the scene has no texture here.
-        if s.what == vulkan.IMAGE && s.slot == vulkan.SCENE { continue }
-        let i = if s.what == vulkan.HOLE { vulkan.QUAD } else { s.what }
-        if i == vulkan.IMAGE || i == vulkan.GLYPH {
-            let slot = if i == vulkan.IMAGE { s.slot } else { ATLAS_SLOT }
+        if s.what == gfx.IMAGE && s.slot == gfx.SCENE { continue }
+        let i = if s.what == gfx.HOLE { gfx.QUAD } else { s.what }
+        if i == gfx.IMAGE || i == gfx.GLYPH {
+            let slot = if i == gfx.IMAGE { s.slot } else { ATLAS_SLOT }
             let .Some(tex) = d.textures[slot] else { continue }
             Metal.bind(encoder, tex, 0)
         }
@@ -160,14 +160,14 @@ fn Draw.encode(d: Draw, device: Object, encoder: Object, f: vulkan.Frame, w: u32
         Metal.verts(encoder, data, 0, 0)
         Metal.frags(encoder, data, 0, 0)
         // image_fs reads straight-alpha mode at 1 and viewport at 3.
-        if i == vulkan.IMAGE { Metal.fragment_bytes(encoder, [0u32], 4, 1) }
+        if i == gfx.IMAGE { Metal.fragment_bytes(encoder, [0u32], 4, 1) }
         else { Metal.fragment_bytes(encoder, uniforms, 16, 1) }
         Metal.draw(encoder, 3, 0, 6, s.to - s.from, s.from)
     }
     true
 }
 
-fn Presenter.render(mut p: Presenter, frame: vulkan.Frame, mut resources: presenter.Resources, w: u32, h: u32) -> bool needs { Metal } {
+fn Presenter.render(mut p: Presenter, frame: gfx.Frame, mut resources: presenter.Resources, w: u32, h: u32) -> bool needs { Metal } {
     let pool = Metal.pool()
     defer Metal.drain(pool)
     if !p.draw.prepare(p.device, frame) {
@@ -194,7 +194,7 @@ fn Presenter.render(mut p: Presenter, frame: vulkan.Frame, mut resources: presen
 
 /// Pair each presenter with one retained resource set. Report the rasterizer,
 /// not the final blit. A failed pipeline can still display software pixels.
-pub fn Presenter.present_frame(mut p: Presenter, f: vulkan.Frame, mut resources: presenter.Resources, mut surface: paint.Surface, w: u32, h: u32, gpu: bool = true) -> Option<presenter.Backend> needs { Metal } {
+pub fn Presenter.present_frame(mut p: Presenter, f: gfx.Frame, mut resources: presenter.Resources, mut surface: paint.Surface, w: u32, h: u32, gpu: bool = true) -> Option<presenter.Backend> needs { Metal } {
     let (x, y, scale) = f.viewport()
     if w == 0 || h == 0 || w > 16_384 || h > 16_384 || x == 0 || y == 0 || !std.f32.is_finite(scale) || scale <= 0.0 { return .None }
     if gpu && p.render(f, mut resources, w, h) {
