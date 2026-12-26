@@ -6,6 +6,20 @@ Native drawing and input in [Blood](https://github.com/anomalyco/blood). Use the
 
 Describe what to draw with `gfx`: a `Frame` of 2D commands, and a `Scene` of meshes, a camera and a light. Every renderer takes the same frame, so an app can change renderers without changing its drawing code.
 
+`gfx.present` draws a frame with the renderer you pass it. `gfx.show` also opens the renderer, and opens a new one after it is lost. Both need `gfx.Driver`, the interface every renderer implements in full. The program's entry point picks one:
+
+```blood
+provide { vulkan.Driver } { provide { vulkan.Renderer } { run() } }
+
+fn run() needs { gfx.Driver } {
+    let renderer: Option<gfx.Renderer> = .None
+    let resources = gfx.Resources.new()
+    let shown = gfx.show(mut renderer, .Memory, frame, mut resources, 256, 160)
+}
+```
+
+The layers are `vulkan.Renderer`, `metal.Renderer`, `webgl.Renderer` and `gfx.Driver.Cpu`. Close an open renderer with `gfx.Renderer.close`.
+
 | Package | Draws with |
 |---|---|
 | `vulkan` | Vulkan on Windows, Linux and Android |
@@ -15,12 +29,12 @@ Describe what to draw with `gfx`: a `Frame` of 2D commands, and a `Scene` of mes
 
 ### What has been tested
 
-"Written" means the code is there and nobody has seen it run.
+"Written" means the code is there and nobody has seen it run. "Tested before" means it worked, then the drawing code was rearranged and nobody has run it since.
 
 | Feature | Vulkan, Linux | Vulkan, Windows | Vulkan, Android | Metal, macOS | WebGL 2 | CPU |
 |---|---|---|---|---|---|---|
-| Shapes, strokes and text | Tested, software driver | Tested under Wine | Tested in the emulator | Tested | Written | Tested |
-| Images | Tested, software driver | Tested under Wine | Tested in the emulator | Tested | Tested with the scene picture only | Tested |
+| Shapes, strokes and text | Tested, software driver | Tested before, under Wine | Tested before, in the emulator | Tested before | Written | Tested |
+| Images | Tested, software driver | Tested before, under Wine | Tested before, in the emulator | Tested before | Tested with the scene picture only | Tested |
 | Meshes, depth and pictures | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Cel shading and outlines | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Smoothed 3D edges | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Not supported |
@@ -37,6 +51,8 @@ deps: [
     Dep { name: "gfx" }
     Dep { name: "paint" }
     Dep { name: "input" }
+    Dep { name: "vulkan", allow_ffi: true }
+    Dep { name: "metal", allow_ffi: true }
 ]
 ```
 
@@ -47,31 +63,35 @@ namespace example
 
 pub fn main() -> u8 {
     provide { std.Unsafe } { provide { desktop.Host } {
-        let win = desktop.Window.open("Example", 640, 400) ?? return 1
-        defer desktop.Window.close(move win)
-        let redraw = true
-        loop {
-            if redraw {
-                redraw = false
-                if win.frame() is .Some(frame) {
-                    frame.clear(0x181828)
-                    if !frame.quad(paint.Quad {
-                        rect: std.simd.f32x4.from_array([24.0, 20.0, 160.0, 80.0])
-                        fill: std.simd.f32x4.from_array([0.125, 0.25, 0.875, 1.0]).to_f16()
-                    }, paint.Clip {}) { return 2 }
-                    redraw = win.present(frame).is_none()
-                }
-            }
-            let .Some(e) = win.next(!redraw) else { continue }
-            match e {
-                .Close => break
-                .Key { phase: .Down, .. } => { if win.key(e) == .Some(.Escape) { break } }
-                .Redraw | .Resize { .. } => redraw = true
-                _ => ()
+        if std.os.target() is .MacOs { provide { metal.Renderer } { run() } } else { provide { vulkan.Renderer } { run() } }
+    } }
+}
+
+fn run() -> u8 needs { std.Unsafe, desktop.Host, gfx.Driver } {
+    let win = desktop.Window.open("Example", 640, 400) ?? return 1
+    defer desktop.Window.close(move win)
+    let redraw = true
+    loop {
+        if redraw {
+            redraw = false
+            if win.frame() is .Some(frame) {
+                frame.clear(0x181828)
+                if !frame.quad(paint.Quad {
+                    rect: std.simd.f32x4.from_array([24.0, 20.0, 160.0, 80.0])
+                    fill: std.simd.f32x4.from_array([0.125, 0.25, 0.875, 1.0]).to_f16()
+                }, paint.Clip {}) { return 2 }
+                redraw = win.present(frame).is_none()
             }
         }
-        0
-    } }
+        let .Some(e) = win.next(!redraw) else { continue }
+        match e {
+            .Close => break
+            .Key { phase: .Down, .. } => { if win.key(e) == .Some(.Escape) { break } }
+            .Redraw | .Resize { .. } => redraw = true
+            _ => ()
+        }
+    }
+    0
 }
 ```
 
@@ -102,9 +122,9 @@ Dep { name: "host", allow_ffi: true }
 
 ## Share a frame between Vulkan and the CPU
 
-For a native window you already own, include `gfx`, `paint` and `vulkan`. The app needs `ffi: Ffi {}`, `Dep { name: "gfx" }`, `Dep { name: "vulkan", allow_ffi: true }` and `Dep { name: "paint" }`. Provide `std.Unsafe` and `vulkan.Driver` at entry. No UI library or Vulkan SDK is required.
+For a native window you already own, include `gfx`, `paint` and `vulkan`. The app needs `ffi: Ffi {}`, `Dep { name: "gfx" }`, `Dep { name: "vulkan", allow_ffi: true }` and `Dep { name: "paint" }`. Provide `std.Unsafe`, `vulkan.Driver` and `vulkan.Renderer` at entry. No UI library or Vulkan SDK is required.
 
-Open one `vulkan.Device` with `.Win32 { instance, window }`, `.Xlib { display, window }`, `.Xcb { connection, window }`, `.Wayland { display, surface }`, `.Android { window }` or `.Offscreen`. Keep the native handles alive until `vulkan.Device.close(move device)`. Use a 64-bit target. For `.Xlib`, initialize Xlib threading before opening the display. For `.Xcb`, pass an `xcb_connection_t*` and a 32-bit window ID. For `.Wayland`, pass a `wl_display*` and its configured `wl_surface*`. The XCB and Wayland targets also work with `presenter.Presenter.present`.
+Open one `gfx.Renderer` with `.Win32 { instance, window }`, `.Xlib { display, window }`, `.Xcb { connection, window }`, `.Wayland { display, surface }`, `.Android { window }` or `.Memory`. Keep the native handles alive until `gfx.Renderer.close(move renderer)`. Use a 64-bit target. For `.Xlib`, initialize Xlib threading before opening the display. For `.Xcb`, pass an `xcb_connection_t*` and a 32-bit window ID. For `.Wayland`, pass a `wl_display*` and its configured `wl_surface*`. The XCB and Wayland targets also work with `presenter.Presenter.present`.
 
 ```blood
 let frame = gfx.Frame.new(128, 80, 2.0)
@@ -114,7 +134,7 @@ let ok = frame.quad(paint.Quad {
 }, paint.Clip {})
 ```
 
-Submit shapes in drawing order. An append returns false if the list is full. `device.present(frame, 256, 160)` returns false if the surface is temporarily unavailable. On a driver error, close it and use `frame.draw(mut surface, 256, 160)` with a `paint.Surface`. For textures and glyphs use `device.upload` and `device.render` with atlas updates, or `frame.draw_with` with the corresponding bitmaps and atlas. `device.pixels` reads offscreen pixels as BGRA bytes. The `recovery` package can schedule a retry using monotonic nanoseconds.
+Submit shapes in drawing order. An append returns false if the list is full. `gfx.present(mut renderer, frame, mut resources, 256, 160)` returns false if the surface is temporarily unavailable. It fails with `gfx.Lost` when the renderer can't go on. Close it then, and use `resources.draw(frame, mut surface, 256, 160)` with a `paint.Surface` until another opens. Pictures, meshes and the glyph mask go in `gfx.Resources`, which outlives any renderer. The `recovery` package can schedule a retry using monotonic nanoseconds.
 
 ## Draw without a window
 
@@ -177,13 +197,13 @@ blood build touch --target android-arm64 --emit cdylib -o libtouch.so
 
 Package the result at `lib/arm64-v8a/libtouch.so` in an APK with `touch/AndroidManifest.xml`, then align and sign it with Android build tools.
 
-Use `touch/package.blood` as the app dependency and link example. Include `android`, `android_vulkan`, `gfx`, `paint`, `presenter`, `recovery` and `vulkan`. `android.start` installs the callbacks. Keep one `android_vulkan.Renderer` per activity, call `present` on the current window (or `present_frame` for an already recorded frame), `detach` before the window goes away and `close` when the activity is destroyed. `android.scale(activity)` gives pixels per dp. Images and the glyph mask survive window replacement. After Android locks a window for CPU drawing, Vulkan recovery waits for a new window.
+Use `touch/package.blood` as the app dependency and link example. Include `android`, `android_vulkan`, `gfx`, `paint`, `presenter`, `recovery` and `vulkan`. `android.start` installs the callbacks. Provide `vulkan.Driver` and `vulkan.Renderer` in each. Keep one `android_vulkan.Renderer` per activity, call `present` on the current window (or `present_frame` for an already recorded frame), `detach` before the window goes away and `close` when the activity is destroyed. `android.scale(activity)` gives pixels per dp. Images and the glyph mask survive window replacement. After Android locks a window for CPU drawing, Vulkan recovery waits for a new window.
 
 `android.present` and `android.drain` are the CPU and raw input paths. For portable events add `input` and `android_input`, use `android_input.drain` and return false for keys the system should handle. The example doesn't provide mobile text composition or accessibility.
 
 ## Present on Apple platforms
 
-For a standalone macOS window use `desktop` or `appkit.Window`. If your framework already owns a dedicated `CAMetalLayer`, include `metal_frame`, `metal`, `gfx` and `paint`. Link Foundation, Metal, QuartzCore and libobjc in the final app. Provide `metal.Metal` on the main thread.
+For a standalone macOS window use `desktop` or `appkit.Window`. If your framework already owns a dedicated `CAMetalLayer`, include `metal_frame`, `metal`, `gfx` and `paint`. Link Foundation, Metal, QuartzCore and libobjc in the final app. Provide `metal.Metal` and `metal.Renderer` on the main thread.
 
 Create a `metal_frame.Renderer` with `new()` and pass the live layer pointer to `attach(layer)`. `present(frame, width, height)` takes the same recorded frame as the desktop and Android paths. Dimensions are physical pixels. A successful submission reports `Metal` for GPU drawing or `Cpu` for software drawing followed by a Metal blit. For raw pixels alone use `metal.Presenter`.
 
