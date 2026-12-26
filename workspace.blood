@@ -4,6 +4,7 @@ Workspace {
         "recovery",
         "gfx",
         "vulkan",
+        "webgl",
         "presenter",
         "desktop",
         "input",

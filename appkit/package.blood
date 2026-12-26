@@ -5,7 +5,6 @@ Package {
     deps: [
         Dep { name: "gfx" }
         Dep { name: "input" }, Dep { name: "metal", allow_ffi: true }, Dep { name: "paint" }
-        Dep { name: "presenter", allow_ffi: true }, Dep { name: "vulkan", allow_ffi: true }
     ]
     ffi: Ffi {
         macos: Link { libs: ["objc"], frameworks: ["AppKit", "Foundation", "QuartzCore", "Metal", "CoreFoundation", "CoreGraphics"] }

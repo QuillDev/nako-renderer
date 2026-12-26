@@ -5,12 +5,12 @@ pub linear struct Renderer {
     priv window: u64 = 0
     priv device: Option<vulkan.Device> = .None
     priv cpu: paint.Surface
-    priv resources: presenter.Resources
+    priv resources: gfx.Resources
     priv policy: recovery.Policy = recovery.Policy.new()
     priv cpu_only: bool = false
 }
 
-pub fn Renderer.new() -> Renderer { Renderer { cpu: paint.Surface.new(), resources: presenter.Resources.new() } }
+pub fn Renderer.new() -> Renderer { Renderer { cpu: paint.Surface.new(), resources: gfx.Resources.new() } }
 
 pub fn Renderer.detach(mut r: Renderer) needs { std.Unsafe, vulkan.Driver } {
     if r.window == 0 { return }
@@ -53,7 +53,7 @@ pub fn Renderer.present(mut r: Renderer, window: u64, draw: |mut gfx.Frame, u32,
 
 /// Present a recorded frame on a live ANativeWindow. Keep it alive through detach.
 /// None means nothing was posted. Retry on the next redraw.
-pub fn Renderer.present_frame(mut r: Renderer, window: u64, frame: gfx.Frame) -> Option<presenter.Backend> needs { std.Unsafe, android.Ndk, vulkan.Driver } {
+pub fn Renderer.present_frame(mut r: Renderer, window: u64, frame: gfx.Frame) -> Option<gfx.Backend> needs { std.Unsafe, android.Ndk, vulkan.Driver } {
     let .Some((w, h)) = size(window) else { return .None }
     r.post(window, frame, w, h)
 }
@@ -66,13 +66,13 @@ priv fn size(window: u64) -> Option<(u32, u32)> needs { android.Ndk } {
     .Some((width.to_u32(), height.to_u32()))
 }
 
-priv fn Renderer.post(mut r: Renderer, window: u64, frame: gfx.Frame, w: u32, h: u32) -> Option<presenter.Backend> needs { std.Unsafe, android.Ndk, vulkan.Driver } {
+priv fn Renderer.post(mut r: Renderer, window: u64, frame: gfx.Frame, w: u32, h: u32) -> Option<gfx.Backend> needs { std.Unsafe, android.Ndk, vulkan.Driver } {
     if r.acquire(window) is .Some((d, opening)) {
-        let shown: Option<bool> = try r.resources.present(mut d, opening, frame, w, h)
+        let shown: Option<bool> = try d.present_with(mut r.resources, opening, frame, w, h)
         // NativeActivity may not request another draw. Rebuild once on OUT_OF_DATE,
         // but never block on a second acquire timeout for a busy swapchain.
         if shown is .Some(false) && d.android_out_of_date() {
-            shown = try r.resources.present(mut d, false, frame, w, h)
+            shown = try d.present_with(mut r.resources, false, frame, w, h)
         }
         if shown is .Some(ok) {
             if ok { r.policy.presented() }
@@ -85,7 +85,7 @@ priv fn Renderer.post(mut r: Renderer, window: u64, frame: gfx.Frame, w: u32, h:
     if replay(window, mut r.cpu, r.resources, frame) { .Some(.Cpu) } else { .None }
 }
 
-priv fn replay(window: u64, mut cpu: paint.Surface, resources: presenter.Resources, frame: gfx.Frame) -> bool needs { std.Unsafe, android.Ndk } {
+priv fn replay(window: u64, mut cpu: paint.Surface, resources: gfx.Resources, frame: gfx.Frame) -> bool needs { std.Unsafe, android.Ndk } {
     android.present_frame(window, mut cpu) { mut p, w, h => resources.draw(frame, mut p, w, h) }
 }
 

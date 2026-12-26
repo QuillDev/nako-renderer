@@ -1,0 +1,63 @@
+// The WebGL 2 calls `gl.blood` declares, one for one. Objects go by number, and 0 is none.
+export function webgl(canvas, memory) {
+  const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: true })
+  const objects = [null], free = []
+  const keep = own => { if (!own) return 0; const i = free.pop() ?? objects.length; objects[i] = own; return i }
+  const drop = (i, call) => { if (i) { gl[call](objects[i]); objects[i] = null; free.push(i) } }
+  const bytes = (at, n) => new Uint8Array(memory().buffer, at >>> 0, n >>> 0)
+  const text = (at, n) => new TextDecoder().decode(bytes(at, n).slice())
+  return {
+    webgl_ready: () => gl && !gl.isContextLost() ? 1 : 0,
+    webgl_size: (w, h) => { if (canvas.width !== w) canvas.width = w; if (canvas.height !== h) canvas.height = h },
+    webgl_program: (va, vn, fa, fn) => {
+      const program = gl.createProgram()
+      for (const [kind, source] of [[gl.VERTEX_SHADER, text(va, vn)], [gl.FRAGMENT_SHADER, text(fa, fn)]]) {
+        const shader = gl.createShader(kind)
+        gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader); gl.deleteShader(shader)
+      }
+      gl.linkProgram(program)
+      if (gl.getProgramParameter(program, gl.LINK_STATUS)) return keep(program)
+      console.error(gl.getProgramInfoLog(program))
+      return 0
+    },
+    webgl_block: (p, at, n, slot) => { const i = gl.getUniformBlockIndex(objects[p], text(at, n)); if (i !== gl.INVALID_INDEX) gl.uniformBlockBinding(objects[p], i, slot) },
+    webgl_uniform: (p, at, n) => keep(gl.getUniformLocation(objects[p], text(at, n))),
+    webgl_uniform1i: (u, v) => gl.uniform1i(objects[u], v),
+    webgl_uniform4f: (u, a, b, c, d) => gl.uniform4f(objects[u], a, b, c, d),
+    webgl_use_program: p => gl.useProgram(objects[p]),
+    webgl_create_buffer: () => keep(gl.createBuffer()),
+    webgl_delete_buffer: i => drop(i, 'deleteBuffer'),
+    webgl_bind_buffer: (target, i) => gl.bindBuffer(target, objects[i]),
+    webgl_buffer_data: (target, at, n, usage) => gl.bufferData(target, bytes(at, n), usage),
+    webgl_bind_buffer_range: (target, slot, i, from, n) => gl.bindBufferRange(target, slot, objects[i], from, n),
+    webgl_create_vertex_array: () => keep(gl.createVertexArray()),
+    webgl_delete_vertex_array: i => drop(i, 'deleteVertexArray'),
+    webgl_bind_vertex_array: i => gl.bindVertexArray(objects[i]),
+    webgl_attribute: (slot, size, stride, from) => { gl.enableVertexAttribArray(slot); gl.vertexAttribPointer(slot, size, gl.FLOAT, false, stride, from) },
+    webgl_create_texture: () => keep(gl.createTexture()),
+    webgl_delete_texture: i => drop(i, 'deleteTexture'),
+    webgl_bind_texture: (unit, i) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, objects[i]) },
+    webgl_tex_storage: (format, w, h) => gl.texStorage2D(gl.TEXTURE_2D, 1, format, w, h),
+    webgl_tex_sub_image: (w, h, at, n) => gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, bytes(at, n)),
+    webgl_tex_parameter: (name, value) => gl.texParameteri(gl.TEXTURE_2D, name, value),
+    webgl_create_renderbuffer: () => keep(gl.createRenderbuffer()),
+    webgl_delete_renderbuffer: i => drop(i, 'deleteRenderbuffer'),
+    webgl_renderbuffer: (i, samples, format, w, h) => { gl.bindRenderbuffer(gl.RENDERBUFFER, objects[i]); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, format, w, h) },
+    webgl_create_framebuffer: () => keep(gl.createFramebuffer()),
+    webgl_delete_framebuffer: i => drop(i, 'deleteFramebuffer'),
+    webgl_bind_framebuffer: (target, i) => gl.bindFramebuffer(target, objects[i]),
+    webgl_attach_renderbuffer: (point, i) => gl.framebufferRenderbuffer(gl.FRAMEBUFFER, point, gl.RENDERBUFFER, objects[i]),
+    webgl_attach_texture: i => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, objects[i], 0),
+    webgl_complete: () => gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE ? 1 : 0,
+    webgl_resolve: (w, h) => gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST),
+    webgl_viewport: (x, y, w, h) => gl.viewport(x, y, w, h),
+    webgl_scissor: (x, y, w, h) => gl.scissor(x, y, w, h),
+    webgl_clear: (r, g, b, a, mask) => { gl.clearColor(r, g, b, a); gl.clear(mask) },
+    webgl_toggle: (what, on) => on ? gl.enable(what) : gl.disable(what),
+    webgl_cull_face: side => gl.cullFace(side),
+    webgl_front_face: order => gl.frontFace(order),
+    webgl_blend: (from, to) => gl.blendFunc(from, to),
+    webgl_draw_arrays: count => gl.drawArrays(gl.TRIANGLES, 0, count),
+    webgl_draw_elements: count => gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0),
+  }
+}

@@ -4,12 +4,12 @@ namespace metal_frame
 pub linear struct Renderer {
     priv output: Option<metal.Presenter> = .None
     priv surface: paint.Surface
-    priv resources: presenter.Resources
+    priv resources: gfx.Resources
     priv cpu: bool = false
 }
 
 pub fn Renderer.new() -> Renderer {
-    Renderer { surface: paint.Surface.new(), resources: presenter.Resources.new() }
+    Renderer { surface: paint.Surface.new(), resources: gfx.Resources.new() }
 }
 
 /// Retain a dedicated live CAMetalLayer. A failed replacement leaves the old binding alone.
@@ -42,12 +42,12 @@ pub fn Renderer.forget(mut r: Renderer, slot: u64) -> bool { r.resources.forget(
 pub fn Renderer.atlas(mut r: Renderer, move mask: Vec<u8>) -> bool { r.resources.atlas(move mask) }
 
 /// Draw in physical pixels. None means no frame was submitted.
-pub fn Renderer.present(mut r: Renderer, frame: gfx.Frame, width: u32, height: u32) -> Option<presenter.Backend> needs { metal.Metal } {
+pub fn Renderer.present(mut r: Renderer, frame: gfx.Frame, width: u32, height: u32) -> Option<gfx.Backend> needs { metal.Metal } {
     submit(mut r.output, frame, mut r.resources, mut r.surface, width, height, !r.cpu)
 }
 
-priv fn submit(mut output: Option<metal.Presenter>, frame: gfx.Frame, mut resources: presenter.Resources,
-    mut surface: paint.Surface, width: u32, height: u32, gpu: bool) -> Option<presenter.Backend> needs { metal.Metal } {
+priv fn submit(mut output: Option<metal.Presenter>, frame: gfx.Frame, mut resources: gfx.Resources,
+    mut surface: paint.Surface, width: u32, height: u32, gpu: bool) -> Option<gfx.Backend> needs { metal.Metal } {
     match move output {
         .None => { output = .None; .None }
         .Some(p) => {

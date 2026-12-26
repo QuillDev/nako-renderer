@@ -60,8 +60,8 @@ priv fn bitmap(layer: Object, space: Object, pixels: [u32], w: u64, h: u64) -> b
     true
 }
 
-fn draw(mut renderer: Renderer, layer: Object, frame: gfx.Frame, mut resources: presenter.Resources,
-    mut surface: paint.Surface, w: u32, h: u32) -> Option<presenter.Backend> needs { AppKit, metal.Metal } {
+fn draw(mut renderer: Renderer, layer: Object, frame: gfx.Frame, mut resources: gfx.Resources,
+    mut surface: paint.Surface, w: u32, h: u32) -> Option<gfx.Backend> needs { AppKit, metal.Metal } {
     match move renderer {
         .Metal(p) => {
             let shown = p.present_frame(frame, mut resources, mut surface, w, h)

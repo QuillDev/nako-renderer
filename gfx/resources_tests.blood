@@ -1,9 +1,9 @@
-namespace presenter
+namespace gfx
 
 test "CPU replay uses the last valid picture and respects removal during an outage" {
     let r = Resources.new()
     let p = paint.Surface.new()
-    let f = gfx.Frame.new(1, 1, 1.0)
+    let f = Frame.new(1, 1, 1.0)
     let pixel = std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0])
     assert f.image(paint.Image { rect: pixel, uv: pixel }, 7, paint.Clip {})
     assert r.upload(7, paint.Bitmap { w: 1, h: 1, px: [255, 0, 0, 255] })
@@ -21,7 +21,7 @@ test "CPU replay uses the last valid picture and respects removal during an outa
 test "CPU fallback keeps an opaque black clear when a picture is unavailable" {
     let r = Resources.new()
     let p = paint.Surface.new()
-    let f = gfx.Frame.new(1, 1, 1.0)
+    let f = Frame.new(1, 1, 1.0)
     f.clear(0)
     let pixel = std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0])
     assert f.image(paint.Image { rect: pixel, uv: pixel }, 3, paint.Clip {})

@@ -1,0 +1,8 @@
+/// WebGL 2 in a browser. `webgl.js` supplies the calls.
+Package {
+    name: "webgl"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "gfx" }, Dep { name: "paint" }]
+    ffi: Ffi { symbols: ["webgl_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

@@ -1,6 +1,10 @@
-namespace presenter
+namespace gfx
 
-const SLOTS: u64 = gfx.PICTURES + gfx.OUTSIDE
+/// What drew a frame.
+@derive(Copy, Eq, Show)
+pub enum Backend { Vulkan, Cpu, Metal, WebGl }
+
+const SLOTS: u64 = PICTURES + OUTSIDE
 
 /// Keep the CPU copy first. A fresh device never depends on an upload to a lost one.
 pub struct Resources {
@@ -8,11 +12,11 @@ pub struct Resources {
     priv updates: Vec<u64> = []
     priv mask: Vec<u8> = []
     priv changed: bool = false
-    priv meshes: Vec<gfx.Mesh>
+    priv meshes: Vec<Mesh>
     priv mesh_updates: Vec<u64> = []
 }
 pub fn Resources.new() -> Resources {
-    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, meshes: Vec.from_fn<gfx.Mesh>(gfx.MESHES) { _ => gfx.Mesh {} } }
+    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, meshes: Vec.from_fn<Mesh>(MESHES) { _ => Mesh {} } }
 }
 fn Resources.mark(mut r: Resources, slot: u64) {
     for i in r.updates { if i == slot { return } }
@@ -31,52 +35,35 @@ pub fn Resources.forget(mut r: Resources, slot: u64) -> bool {
     true
 }
 /// An empty mesh frees its slot.
-pub fn Resources.mesh(mut r: Resources, slot: u64, move m: gfx.Mesh) -> bool {
-    if slot >= gfx.MESHES || (!m.points.is_empty() && !m.is_valid()) { return false }
+pub fn Resources.mesh(mut r: Resources, slot: u64, move m: Mesh) -> bool {
+    if slot >= MESHES || (!m.points.is_empty() && !m.is_valid()) { return false }
     r.meshes[slot] = move m
     if !r.mesh_updates.contains(slot) { r.mesh_updates.push(slot) }
     true
 }
 pub fn Resources.atlas(mut r: Resources, move mask: Vec<u8>) -> bool {
-    if mask.len() != gfx.ATLAS * gfx.ATLAS { return false }
+    if mask.len() != ATLAS * ATLAS { return false }
     r.mask = move mask
     r.changed = true
     true
 }
-pub fn Resources.draw(r: Resources, frame: gfx.Frame, mut surface: paint.Surface, width: u32, height: u32) -> bool {
+pub fn Resources.draw(r: Resources, frame: Frame, mut surface: paint.Surface, width: u32, height: u32) -> bool {
     frame.draw_with(mut surface, width, height, r.pictures, r.mask, frame.clear_pixel(), r.meshes)
 }
-/// Set opening only for a new device, not for a new window on a reused device.
-/// A false return preserves unsubmitted atlas rows. Close the device on error.
-pub fn Resources.present(mut r: Resources, mut gpu: vulkan.Device, opening: bool, frame: gfx.Frame, w: u32, h: u32) -> bool needs { vulkan.Driver, std.Unsafe } fails { vulkan.Trouble } {
-    if opening {
-        gpu.restore(r.pictures)?
-        r.changed = !r.mask.is_empty()
-        for i in 0..r.meshes.len() { if !r.meshes[i].points.is_empty() { gpu.mesh(i, r.meshes[i])? } }
-    } else {
-        for i in r.updates {
-            let b = r.pictures[i]
-            if b.w == 0 { gpu.forget(i)? }
-            else { gpu.upload(i, b.px, b.w.to_u32(), b.h.to_u32(), b.w * 4, vulkan.RGBA)? }
-        }
-        for i in r.mesh_updates { gpu.mesh(i, r.meshes[i])? }
-    }
-    r.updates.clear()
-    r.mesh_updates.clear()
-    let rows: Option<(u64, u64)> = if r.changed { .Some((0, gfx.ATLAS)) } else { .None }
-    let shown = gpu.render(frame, r.mask, rows, true, w, h, frame.background())?
-    if shown { r.changed = false }
-    shown
-}
-
 /// Borrow retained pixels for a native renderer. Acknowledge only after all
 /// changes have been copied. A new device must always read the full set.
 pub fn Resources.pictures(r: Resources) -> [paint.Bitmap] { r.pictures.view_of() }
 pub fn Resources.updates(r: Resources) -> [u64] { r.updates.view_of() }
 pub fn Resources.mask(r: Resources) -> [u8] { r.mask.view_of() }
-pub fn Resources.meshes(r: Resources) -> [gfx.Mesh] { r.meshes.view_of() }
+pub fn Resources.meshes(r: Resources) -> [Mesh] { r.meshes.view_of() }
 pub fn Resources.mesh_updates(r: Resources) -> [u64] { r.mesh_updates.view_of() }
 pub fn Resources.changed(r: Resources) -> bool { r.changed }
+/// Pictures and meshes are on the device. `mask` is whether the glyph mask still has to go.
+pub fn Resources.uploaded(mut r: Resources, mask: bool) {
+    r.updates.clear()
+    r.mesh_updates.clear()
+    r.changed = mask
+}
 pub fn Resources.synced(mut r: Resources) {
     r.updates.clear()
     r.mesh_updates.clear()

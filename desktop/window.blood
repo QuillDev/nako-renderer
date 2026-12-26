@@ -8,7 +8,7 @@ pub struct Unavailable {}
 
 linear enum Native {
     Windows(win32_vulkan.Window)
-    Mac { window: appkit.Window, resources: presenter.Resources, surface: paint.Surface }
+    Mac { window: appkit.Window, resources: gfx.Resources, surface: paint.Surface }
     X11 { window: x11_vulkan.Window, keyboard: x11_text.Keyboard }
 }
 
@@ -33,7 +33,7 @@ pub fn Window.open(title: str, w: u32, h: u32) -> Window needs { Host, std.Unsaf
         }
     } else if std.os.target() is .MacOs {
         let win = appkit.Window.open(title, w, h) ?? fail Unavailable {}
-        return Window { native: .Mac { window: move win, resources: presenter.Resources.new(), surface: paint.Surface.new() } }
+        return Window { native: .Mac { window: move win, resources: gfx.Resources.new(), surface: paint.Surface.new() } }
     } else { fail Unavailable {} }
 }
 
@@ -57,11 +57,11 @@ pub fn Window.close(move window: Window) needs { Host, std.Unsafe } {
 
 /// Reports the rasterizer, including CPU fallback on a Metal layer.
 /// None means nothing was shown. Handle queued events before retrying.
-pub fn Window.present(mut win: Window, frame: gfx.Frame) -> Option<presenter.Backend> needs { Host, std.Unsafe } {
+pub fn Window.present(mut win: Window, frame: gfx.Frame) -> Option<gfx.Backend> needs { Host, std.Unsafe } {
     win.native.present(frame)
 }
 
-fn Native.present(mut n: Native, frame: gfx.Frame) -> Option<presenter.Backend> needs { Host, std.Unsafe } {
+fn Native.present(mut n: Native, frame: gfx.Frame) -> Option<gfx.Backend> needs { Host, std.Unsafe } {
     let now = std.perf.now_ns()
     match move n {
         .Windows(w) => {

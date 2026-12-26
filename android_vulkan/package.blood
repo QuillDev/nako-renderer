@@ -8,7 +8,6 @@ Package {
         Dep { name: "android", allow_ffi: true }
         Dep { name: "vulkan", allow_ffi: true }
         Dep { name: "recovery" }
-        Dep { name: "presenter", allow_ffi: true }
     ]
     ffi: Ffi {}
 }
