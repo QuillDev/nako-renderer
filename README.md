@@ -33,6 +33,10 @@ Use a crowd for many things with one shape, such as the blocks of a city. Give `
 
 `blood build bench -o bench-vulkan` builds a test without a window: `bench-vulkan city 100000` or `bench-vulkan cubes 1000000`.
 
+### Find out what takes the time
+
+Put `gfx.Trace.start("Name")` and `gfx.Trace.stop()` around a part of a frame, and `gfx.Trace.fact` for a number about it. Provide `gfx.Trace.Off` and nothing of it is left in the built program. To measure, provide `gfx.Trace.On(log)` with a `gfx.Log.open()`, wrap the renderer in `gfx.Driver.Traced`, and read each frame with `gfx.Log.take(log)`.
+
 ### What has been tested
 
 "Written" means the code is there and nobody has seen it run. "Tested before" means it worked, then the drawing code was rearranged and nobody has run it since.
@@ -48,6 +52,8 @@ Use a crowd for many things with one shape, such as the blocks of a city. Give `
 | Crowds: many things with one mesh | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | `Renderer.report`: card, GPU time and what was drawn | Tested, software driver | Written | Written | Written, without the size of crowds | Tested in Chrome, software driver | Names the CPU only |
 | `Report.passes`: GPU time by part | Tested, software driver | Written | Written | Not supported | Tested in Chrome, software driver | Not supported |
+| `gfx.Trace`: time by part on the CPU | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Written |
+| `Report.is_rough`: GPU time without a GPU timer | Not needed | Not needed | Not needed | Not needed | Tested in Chrome with the timer hidden, software driver | Not supported |
 | `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Nothing to wait for |
 | Scenes without `smooth` | Stays smooth | Stays smooth | Stays smooth | Stays smooth | Tested in Chrome, software driver | Always rough |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, for boxes with `fills` | Not supported |

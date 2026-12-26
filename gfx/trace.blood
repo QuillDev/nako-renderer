@@ -1,0 +1,78 @@
+/// Times named parts of a frame, one inside another. With `Trace.Off` nothing is left of it in the built program.
+namespace gfx
+
+pub service Clock {
+    /// In milliseconds.
+    fn now() -> f64;
+}
+/// WebAssembly has no clock of its own, so a page brings its own layer.
+pub layer Clock.Native: Clock { fn now() -> f64 { std.perf.now_ns().to_f64() / 1000000.0 } }
+
+/// Every `start` needs a `stop`. Parts started in between lie inside it.
+pub service Trace {
+    fn start(name: str);
+    fn stop();
+    /// A part timed elsewhere, inside the one that is open.
+    fn add(name: str, ms: f32);
+    /// Something to know about the open part, such as how many things it went through.
+    fn fact(name: str, value: f32);
+}
+pub layer Trace.Off: Trace {
+    @inline fn start(_name: str) {}
+    @inline fn stop() {}
+    @inline fn add(_name: str, _ms: f32) {}
+    @inline fn fact(_name: str, _value: f32) {}
+}
+/// Writes to the log at `log`, which `Log.open` made.
+pub layer Trace.On(move log: u64): Trace needs { Clock } {
+    fn start(name: str) { let now = Clock.now(); let l = std.hot.box_take<Log>(log); l.start(name, now); std.hot.box_put<Log>(log, move l) }
+    fn stop() { let now = Clock.now(); let l = std.hot.box_take<Log>(log); l.stop(now); std.hot.box_put<Log>(log, move l) }
+    fn add(name: str, ms: f32) { let now = Clock.now(); let l = std.hot.box_take<Log>(log); l.add(name, now, ms); std.hot.box_put<Log>(log, move l) }
+    fn fact(name: str, value: f32) { let l = std.hot.box_take<Log>(log); l.fact(name, value); std.hot.box_put<Log>(log, move l) }
+}
+
+/// `parent` is a place in `Log.spans`. `at` is when it began.
+pub struct Span { name: str, parent: Option<u64> = .None, at: f64, ms: f32 = 0.0 }
+pub struct Fact { span: Option<u64>, name: str, value: f32 }
+pub struct Log { spans: Vec<Span> = [], facts: Vec<Fact> = [], priv open: Vec<u64> = [] }
+
+pub fn Log.open() -> u64 { std.hot.box_new<Log>(Log {}) }
+pub fn Log.close(log: u64) { let _ = std.hot.box_into_inner<Log>(log) }
+/// Everything since the last call. A part that never stopped, as after a failure, counts as no time.
+pub fn Log.take(log: u64) -> Log { let l = std.hot.box_take<Log>(log); std.hot.box_put<Log>(log, Log {}); l }
+
+fn Log.now_open(l: Log) -> Option<u64> { if l.open.is_empty() { .None } else { .Some(l.open[l.open.len() - 1]) } }
+fn Log.start(mut l: Log, name: str, now: f64) {
+    let parent = l.now_open()
+    l.open.push(l.spans.len())
+    l.spans.push(Span { name: name.clone(), parent, at: now })
+}
+fn Log.stop(mut l: Log, now: f64) {
+    let .Some(i) = l.now_open() else { return }
+    l.open.truncate(l.open.len() - 1)
+    l.spans[i].ms = (now - l.spans[i].at).to_f32()
+}
+fn Log.add(mut l: Log, name: str, now: f64, ms: f32) { let parent = l.now_open(); l.spans.push(Span { name: name.clone(), parent, at: now - ms.to_f64(), ms }) }
+fn Log.fact(mut l: Log, name: str, value: f32) { let span = l.now_open(); l.facts.push(Fact { span, name: name.clone(), value }) }
+
+/// Times what the renderer inside it does.
+pub layer Driver.Traced: Driver needs { Driver, Trace } {
+    fn picture(state: u64, slot: u64, b: paint.Bitmap) fails { Lost } { Trace.start("Send pictures"); Driver.picture(state, slot, b)?; Trace.stop() }
+    fn mesh(state: u64, slot: u64, m: Mesh) fails { Lost } { Trace.start("Send meshes"); Driver.mesh(state, slot, m)?; Trace.stop() }
+    fn crowd(state: u64, slot: u64, spots: [Spot]) fails { Lost } { Trace.start("Send crowds"); Trace.fact("Things", spots.len().to_f32()); Driver.crowd(state, slot, spots)?; Trace.stop() }
+    fn respot(state: u64, slot: u64, from: u64, spots: [Spot]) fails { Lost } { Trace.start("Send crowds"); Trace.fact("Things", spots.len().to_f32()); Driver.respot(state, slot, from, spots)?; Trace.stop() }
+    fn begin(state: u64, f: Frame, w: u32, h: u32) -> bool fails { Lost } { Trace.start("Wait for the graphics card"); let ok = Driver.begin(state, f, w, h)?; Trace.stop(); ok }
+    fn scene(state: u64, s: Scene, r: Resources) fails { Lost } {
+        Trace.start("Scene")
+        Trace.fact("Models", s.draws.len().to_f32())
+        Driver.scene(state, s, r)?
+        let own = Driver.report(state, true)
+        for p in own.steps { Trace.add(p.name, p.ms) }
+        if own.calls is .Some(n) { Trace.fact("Draw calls", n.to_f32()) }
+        if own.triangles is .Some(n) { Trace.fact("Triangles", n.to_f32()) }
+        if own.spots is .Some(n) { Trace.fact("Things in crowds", n.to_f32()) }
+        Trace.stop()
+    }
+    fn finish(state: u64) -> bool fails { Lost } { Trace.start("Hand over"); let ok = Driver.finish(state)?; Trace.stop(); ok }
+    ..
+}

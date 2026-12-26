@@ -1,0 +1,18 @@
+namespace gfx
+
+test "parts lie inside the one that was open, and each has its own time" {
+    let l = Log {}
+    l.start("Frame", 10.0)
+    l.start("Move", 11.0)
+    l.fact("Walls", 3.0)
+    l.stop(14.0)
+    l.add("Paint", 16.0, 2.0)
+    l.stop(20.0)
+    // One too many changes nothing.
+    l.stop(30.0)
+    l.start("Next", 40.0)
+    assert l.spans[0].ms == 10.0 && l.spans[0].parent.is_none()
+    assert l.spans[1].ms == 3.0 && l.spans[1].parent == .Some(0)
+    assert l.spans[2].ms == 2.0 && l.spans[2].at == 14.0 && l.spans[2].parent == .Some(0)
+    assert l.spans[3].parent.is_none() && l.facts[0].span == .Some(1)
+}
