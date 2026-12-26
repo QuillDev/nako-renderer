@@ -67,10 +67,34 @@ test "changing one thing sends only that one" {
     assert r.crowds()[3][11].at[1] == 9.0 && r.crowds()[3][12].at[1] == 0.0
 }
 
-test "a crowd drawn in groups shows everything in view and leaves out groups behind the viewer" {
-    let spots = [Spot { at: [0.0, 0.0, if i < GROUP { 10.0 } else if i < GROUP * 2 { -10.0 } else { -90.0 }], size: [0.5, 0.5, 0.5] } for i in 0..GROUP * 2 + 5]
+test "a crowd drawn in groups shows everything in view, nearest first, and leaves out groups behind the viewer" {
+    let spots = [Spot { at: [0.0, 0.0, if i < GROUP { 10.0 } else if i < GROUP * 2 { -90.0 } else { -10.0 }], size: [0.5, 0.5, 0.5] } for i in 0..GROUP * 2 + 5]
     let own = groups(spots, tile().ball())
     let near = Detail { mesh: 0, least: 0.05 }
-    assert ahead().sight().runs(own, spots.len(), [near]) == [Run { detail: 0, from: GROUP, to: GROUP * 2 }]
-    assert ahead().sight().runs(own, spots.len(), [near, Detail { mesh: 1 }]) == [Run { detail: 0, from: GROUP, to: GROUP * 2 }, Run { detail: 1, from: GROUP * 2, to: GROUP * 2 + 5 }]
+    assert ahead().sight().runs(own, spots.len(), [near], []) == [Run { detail: 0, from: GROUP * 2, to: GROUP * 2 + 5 }]
+    assert ahead().sight().runs(own, spots.len(), [near, Detail { mesh: 1 }], []) == [Run { detail: 0, from: GROUP * 2, to: GROUP * 2 + 5 }, Run { detail: 1, from: GROUP, to: GROUP * 2 }]
+}
+
+priv fn lump(x: f32, y: f32, z: f32, r: f32) -> Group { Group { at: [x, y, z], half: [r, r, r], most: r } }
+
+test "a box hides only what is wholly behind it" {
+    let s = ahead().sight()
+    // Two wide, from 9 to 11 away, so it covers 1/9 of the way out at its front.
+    let box = Spot { at: [0.0, 0.0, -10.0], size: [2.0, 2.0, 2.0] }
+    let shade = s.shadow(box, [0.0; 3], [0.5, 0.5, 0.5, 0.0])
+    assert shade is .Some(one) && one.hides(lump(0.0, 0.0, -45.0, 1.0)) && one.hides(lump(3.9, 0.0, -45.0, 0.5))
+        && !one.hides(lump(4.9, 0.0, -45.0, 0.5)) && !one.hides(lump(0.0, 4.9, -45.0, 0.5)) && !one.hides(lump(0.0, 0.0, -5.0, 0.1)) && !one.hides(lump(0.0, 0.0, -9.0, 0.5))
+    // Turned an eighth around Z its corner reaches 1.41 to the side, and its flat sides less far diagonally.
+    let tipped = s.shadow(Spot { turn: [0.0, 0.0, 0.38268343, 0.92387953], ..box }, [0.0; 3], [0.5, 0.5, 0.5, 0.0])
+    assert tipped is .Some(one) && one.hides(lump(5.5, 0.0, -45.0, 0.2)) && !one.hides(lump(4.0, 4.0, -45.0, 0.2))
+    // The front of the view, 1 away, may cut into this one.
+    assert s.shadow(Spot { at: [0.0, 0.0, -2.0], size: [2.0, 2.0, 2.0] }, [0.0; 3], [0.5, 0.5, 0.5, 0.0]).is_none()
+}
+
+test "a wall leaves out the groups behind it and keeps itself and what stands beside it" {
+    let spots = [Spot { at: [if i < GROUP * 2 { 0.0 } else { 15.0 }, 0.0, if i < GROUP { -10.0 } else { -40.0 }], size: if i == 0 { [6.0, 6.0, 1.0] } else { [0.2, 0.2, 0.2] } } for i in 0..GROUP * 3]
+    let mesh = Ball { r: 0.8660254 }
+    let s = ahead().sight()
+    let shadows = s.shadows(spots, biggest(spots), mesh, [0.5, 0.5, 0.5, 0.0])
+    assert s.runs(groups(spots, mesh), spots.len(), [Detail { mesh: 0 }], shadows) == [Run { detail: 0, from: 0, to: GROUP }, Run { detail: 0, from: GROUP * 2, to: GROUP * 3 }]
 }

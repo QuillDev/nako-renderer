@@ -152,6 +152,7 @@ fn Stage.draw_crowds(s: Stage, encoder: Object, scene: gfx.Scene, kind: u64, tex
         let (.Some(spots), .Some(picked)) = (s.crowds[d.crowd].spots, s.crowds[d.crowd].picked) else { continue }
         let count = s.crowds[d.crowd].count
         if kind == 1 && !d.outlined { continue }
+        Metal.cull(encoder, if kind == 0 && d.closed { 2 } else { kind })
         let size = std.mem.size_of<gfx.MeshInst>()
         Metal.vertex_inst(encoder, [d.inst], size, 1)
         Metal.fragment_inst(encoder, [d.inst], size, 1)

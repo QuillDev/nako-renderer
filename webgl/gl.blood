@@ -98,6 +98,7 @@ const CULL_FACE: u32 = 0xb44
 const BLEND: u32 = 0xbe2
 const SCISSOR_TEST: u32 = 0xc11
 const FRONT: u32 = 0x404
+const BACK: u32 = 0x405
 const CLOCKWISE: u32 = 0x900
 const COUNTERCLOCKWISE: u32 = 0x901
 const ONE: u32 = 1

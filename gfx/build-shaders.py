@@ -37,7 +37,7 @@ for kind, slots in SLOTS.items():
 (root / 'webgl').mkdir(exist_ok=True)
 # WebGL's depth runs from -1 and its textures from the bottom, so these are converted: a front face turns clockwise.
 glsl = ''
-for entry, kind in (('mesh_vs', 'vert'), ('mesh_fs', 'frag'), ('edge_vs', 'vert'), ('edge_fs', 'frag'), ('crowd_own_vs', 'vert'), ('crowd_fs', 'frag'), ('crowd_own_edge_vs', 'vert')):
+for entry, kind in (('mesh_vs', 'vert'), ('mesh_fs', 'frag'), ('edge_vs', 'vert'), ('edge_fs', 'frag'), ('crowd_own_vs', 'vert'), ('crowd_fs', 'frag'), ('crowd_own_edge_vs', 'vert'), ('crowd_plain_fs', 'frag')):
     text = convert(f'{entry}.{kind}', '--profile', 'es300', '--entry-point', entry).read_text()
     glsl += f'\nconst {entry.upper()}: str = """\n{text}"""\n'
 (root / 'webgl/mesh_shaders.blood').write_text(f'{note}namespace webgl\n{glsl}')

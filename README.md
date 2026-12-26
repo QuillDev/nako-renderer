@@ -29,7 +29,7 @@ The layers are `vulkan.Renderer`, `metal.Renderer`, `webgl.Renderer` and `gfx.Dr
 
 ### Draw a crowd
 
-Use a crowd for many things with one shape, such as the blocks of a city. Give `gfx.Resources.crowd` a `Spot` for each, then add a `CrowdDraw` to the scene. The spots stay with the renderer, and `respot` sends only the ones that change. On Vulkan and Metal the graphics card picks which ones show. WebGL skips groups of 256 that are out of view, so keep neighbours next to each other in the list.
+Use a crowd for many things with one shape, such as the blocks of a city. Give `gfx.Resources.crowd` a `Spot` for each, then add a `CrowdDraw` to the scene. The spots stay with the renderer, and `respot` sends only the ones that change. On Vulkan and Metal the graphics card picks which ones show. WebGL skips groups of 64 that are out of view, so keep neighbours next to each other in the list. Set `closed` when nobody sees the inside of the mesh, and `fills` when it is a solid box, so WebGL can also skip groups wholly behind one big box.
 
 `blood build bench -o bench-vulkan` builds a test without a window: `bench-vulkan city 100000` or `bench-vulkan cubes 1000000`.
 
@@ -50,7 +50,8 @@ Use a crowd for many things with one shape, such as the blocks of a city. Give `
 | `Report.passes`: GPU time by part | Tested, software driver | Written | Written | Not supported | Tested in Chrome, software driver | Not supported |
 | `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Nothing to wait for |
 | Scenes without `smooth` | Stays smooth | Stays smooth | Stays smooth | Stays smooth | Tested in Chrome, software driver | Always rough |
-| Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Not supported | Not supported |
+| Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
+| Leaving out the backs of `closed` crowds | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Draws them |
 
 ## One desktop app on Windows, Linux and macOS
 

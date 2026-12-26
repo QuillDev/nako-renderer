@@ -6,7 +6,7 @@ pub const CROWDS: u64 = 256
 pub const MOST_SPOTS: u64 = 2_796_202
 pub const MOST_DETAILS: u64 = 4
 /// How many spots in a row are skipped or kept together where the graphics card can't pick them one by one.
-pub const GROUP: u64 = 256
+pub const GROUP: u64 = 64
 
 /// Where one thing stands. Colours are packed sRGB with red lowest, and multiply the crowd's own. `turn` is a unit quaternion (x, y, z, w).
 @repr(C) @derive(Copy)
@@ -17,7 +17,9 @@ pub struct Spot { at: [f32; 3], color: u32 = 0xffff_ffff, turn: [f32; 4] = [0.0,
 pub struct Detail { mesh: u64, least: f32 = 0.0 }
 
 /// Draws a crowd. `details` go from the finest to the coarsest, and a thing too small for the last isn't drawn. The model in `inst` isn't used.
-pub struct CrowdDraw { crowd: u64, details: Vec<Detail>, inst: MeshInst, picture: Option<u64> = .None, shade_picture: Option<u64> = .None, outlined: bool = false }
+/// `closed` says nobody sees the inside of the mesh, so a renderer may leave out the faces turned away. Sizes must then be above zero.
+/// `fills` says the mesh is a solid box as big as its bounds, so a renderer may leave out what is behind it.
+pub struct CrowdDraw { crowd: u64, details: Vec<Detail>, inst: MeshInst, picture: Option<u64> = .None, shade_picture: Option<u64> = .None, outlined: bool = false, closed: bool = false, fills: bool = false }
 
 /// A middle and a radius.
 @derive(Copy)
@@ -81,7 +83,8 @@ pub fn Spot.inst(s: Spot, own: MeshInst) -> MeshInst {
 
 /// What the view takes in. Each plane points inwards. `eye` ends with how many times its radius over its distance a thing covers of the view's height.
 @derive(Copy)
-pub struct Sight { planes: [[f32; 4]; 6], eye: [f32; 4] }
+/// Nothing in view that is farther than `close` from the viewer is cut off by the front of the view.
+pub struct Sight { planes: [[f32; 4]; 6], eye: [f32; 4], close: f32 = 0.0 }
 
 fn cross(a: [f32; 4], b: [f32; 4]) -> [f32; 3] { [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]] }
 
@@ -106,6 +109,10 @@ pub fn Scene.sight(s: Scene) -> Sight {
     if std.f32.abs(all) < 0.0000000001 { out.eye[3] = 1000000000.0; return out }
     for i in 0..3u64 { out.eye[i] = 0.0 - (rows[0][3] * a[i] + rows[1][3] * b[i] + rows[3][3] * c[i]) / all }
     out.eye[3] = std.f32.sqrt(rows[1][0] * rows[1][0] + rows[1][1] * rows[1][1] + rows[1][2] * rows[1][2])
+    let wide = std.f32.sqrt(rows[0][0] * rows[0][0] + rows[0][1] * rows[0][1] + rows[0][2] * rows[0][2])
+    let front = out.planes[4]
+    let near = 0.0 - (front[0] * out.eye[0] + front[1] * out.eye[1] + front[2] * out.eye[2] + front[3])
+    out.close = near * std.f32.sqrt(1.0 + 1.0 / (wide * wide) + 1.0 / (out.eye[3] * out.eye[3]))
     out
 }
 
@@ -125,9 +132,9 @@ pub fn detail(details: [Detail], share: f32) -> Option<u64> {
     .None
 }
 
-/// Spots kept or skipped together: a ball around all of them, and the radius of the biggest.
+/// Spots kept or skipped together: the box around all of them, and the radius of the biggest.
 @derive(Copy)
-pub struct Group { ball: Ball, most: f32 }
+pub struct Group { at: [f32; 3], half: [f32; 3], most: f32 }
 
 /// One for each `GROUP` of spots, for a mesh this size.
 pub fn groups(spots: [Spot], mesh: Ball) -> Vec<Group> {
@@ -144,32 +151,135 @@ pub fn groups(spots: [Spot], mesh: Ball) -> Vec<Group> {
             most = std.f32.max(most, b.r)
             for k in 0..3u64 { low[k] = std.f32.min(low[k], b.at[k] - b.r); high[k] = std.f32.max(high[k], b.at[k] + b.r) }
         }
-        let (x, y, z) = ((high[0] - low[0]) * 0.5, (high[1] - low[1]) * 0.5, (high[2] - low[2]) * 0.5)
-        out.push(Group { ball: Ball { at: [low[0] + x, low[1] + y, low[2] + z], r: std.f32.sqrt(x * x + y * y + z * z) }, most })
+        let half = [(high[0] - low[0]) * 0.5, (high[1] - low[1]) * 0.5, (high[2] - low[2]) * 0.5]
+        out.push(Group { at: [low[0] + half[0], low[1] + half[1], low[2] + half[2]], half, most })
         first = last
     }
     out
 }
 
+/// How far the group reaches past a plane that points inwards. Below 0 none of it is inside.
+fn Group.past(g: Group, p: [f32; 4]) -> (f32, f32) {
+    let mid = p[0] * g.at[0] + p[1] * g.at[1] + p[2] * g.at[2] + p[3]
+    let reach = std.f32.abs(p[0]) * g.half[0] + std.f32.abs(p[1]) * g.half[1] + std.f32.abs(p[2]) * g.half[2]
+    (mid - reach, mid + reach)
+}
+/// From the viewer to the nearest side of the group.
+fn Sight.gap(s: Sight, g: Group) -> f32 {
+    let sum = 0.0f32
+    for i in 0..3u64 { let d = std.f32.max(0.0, std.f32.abs(s.eye[i] - g.at[i]) - g.half[i]); sum += d * d }
+    std.f32.sqrt(sum)
+}
 /// The most any of the group can cover of the view's height, so nothing in it gets a coarser mesh than it should.
-pub fn Sight.group_share(s: Sight, g: Group) -> f32 {
-    let (x, y, z) = (g.ball.at[0] - s.eye[0], g.ball.at[1] - s.eye[1], g.ball.at[2] - s.eye[2])
-    g.most * s.eye[3] / std.f32.max(std.f32.sqrt(x * x + y * y + z * z) - g.ball.r, 0.0001)
+fn Sight.group_share(s: Sight, g: Group) -> f32 { g.most * s.eye[3] / std.f32.max(s.gap(g), 0.0001) }
+
+/// The space one solid box hides from the viewer. Each plane points inwards.
+@derive(Copy)
+pub struct Shadow { planes: [[f32; 4]; 9], count: u64 }
+
+/// Nothing when the viewer is too close to it. `mesh` and `half` are the middle and half the size of a mesh that fills its box.
+pub fn Sight.shadow(s: Sight, spot: Spot, mesh: [f32; 3], half: [f32; 4]) -> Option<Shadow> {
+    let to = turned(spot.turn, [mesh[0] * spot.size[0], mesh[1] * spot.size[1], mesh[2] * spot.size[2]])
+    let away = [s.eye[0] - spot.at[0] - to[0], s.eye[1] - spot.at[1] - to[1], s.eye[2] - spot.at[2] - to[2]]
+    // The viewer as the box sees it.
+    let e = turned([0.0 - spot.turn[0], 0.0 - spot.turn[1], 0.0 - spot.turn[2], spot.turn[3]], away)
+    let h = [half[0] * std.f32.abs(spot.size[0]), half[1] * std.f32.abs(spot.size[1]), half[2] * std.f32.abs(spot.size[2])]
+    let far = 0.0f32
+    for i in 0..3u64 { let d = std.f32.max(0.0, std.f32.abs(e[i]) - h[i]); far += d * d }
+    if far <= s.close * s.close || far <= 0.000001 { return .None }
+    let out = Shadow { planes: [[0.0; 4]; 9], count: 0 }
+    for i in 0..3u64 {
+        if std.f32.abs(e[i]) <= h[i] { continue }
+        // Behind a face the viewer sees.
+        let n: [f32; 3] = [0.0; 3]
+        n[i] = if e[i] > 0.0 { -1.0 } else { 1.0 }
+        out.add(n, h[i])
+    }
+    for k in 0..3u64 {
+        let (i, j) = ((k + 1) % 3, (k + 2) % 3)
+        for a in [-1.0f32, 1.0] { for b in [-1.0f32, 1.0] {
+            // An edge between a face the viewer sees and one they don't.
+            if (a * e[i] > h[i]) == (b * e[j] > h[j]) { continue }
+            let (x, y) = (a * h[i] - e[i], b * h[j] - e[j])
+            let long = std.f32.sqrt(x * x + y * y)
+            if long < 0.000001 { return .None }
+            let n: [f32; 3] = [0.0; 3]
+            n[i] = 0.0 - y / long
+            n[j] = x / long
+            let w = 0.0 - (n[i] * e[i] + n[j] * e[j])
+            // The middle of the box is inside.
+            if w < 0.0 { n[i] = 0.0 - n[i]; n[j] = 0.0 - n[j]; w = 0.0 - w }
+            out.add(n, w)
+        } }
+    }
+    for i in 0..out.count {
+        let p = out.planes[i]
+        let n = turned(spot.turn, [p[0], p[1], p[2]])
+        // From the box's own middle to the world's.
+        let w = p[3] - (n[0] * (spot.at[0] + to[0]) + n[1] * (spot.at[1] + to[1]) + n[2] * (spot.at[2] + to[2]))
+        out.planes[i] = [n[0], n[1], n[2], w]
+    }
+    .Some(out)
+}
+fn Shadow.add(mut s: Shadow, n: [f32; 3], w: f32) { s.planes[s.count] = [n[0], n[1], n[2], w]; s.count += 1 }
+pub fn Shadow.hides(s: Shadow, g: Group) -> bool {
+    for i in 0..s.count { if g.past(s.planes[i]).0 < 0.0 { return false } }
+    true
+}
+
+/// How many boxes a frame looks behind.
+const HIDERS: u64 = 48
+/// The biggest of a crowd, which are the ones worth looking behind.
+pub fn biggest(spots: [Spot]) -> Vec<u32> {
+    let keys = [{
+        let size = spots[i].size
+        let (x, y, z) = (std.f32.abs(size[0]), std.f32.abs(size[1]), std.f32.abs(size[2]))
+        // The widest side matters, not the length of a pole.
+        ((std.f32.max(x * y, std.f32.max(y * z, x * z))).to_bits(), i.to_u32())
+    } for i in 0..spots.len()]
+    keys.sort()
+    let n = std.num.min(keys.len(), std.num.max(keys.len() / 64, HIDERS))
+    [keys[keys.len() - 1 - i].1 for i in 0..n]
+}
+/// What the boxes that cover most of the view hide. `big` are places in `spots`.
+pub fn Sight.shadows(s: Sight, spots: [Spot], big: [u32], mesh: Ball, half: [f32; 4]) -> Vec<Shadow> {
+    let seen: Vec<(u32, u32)> = []
+    for i in big {
+        let b = spots[i.to_u64()].ball(mesh)
+        if s.has(b) { seen.push((s.share(b).to_bits(), i)) }
+    }
+    seen.sort()
+    let out: Vec<Shadow> = []
+    for i in 0..seen.len() {
+        if out.len() == HIDERS { break }
+        if s.shadow(spots[seen[seen.len() - 1 - i].1.to_u64()], mesh.at, half) is .Some(one) { out.push(one) }
+    }
+    out
 }
 
 /// Neighbouring spots to draw with one mesh.
 @derive(Copy, Eq, Show)
 pub struct Run { detail: u64, from: u64, to: u64 }
 
-/// What shows of a crowd this long, a whole group at a time.
-pub fn Sight.runs(s: Sight, groups: [Group], count: u64, details: [Detail]) -> Vec<Run> {
+/// What shows of a crowd this long, a whole group at a time. The nearest come first, so they cover the rest before it is coloured in.
+pub fn Sight.runs(s: Sight, groups: [Group], count: u64, details: [Detail], shadows: [Shadow]) -> Vec<Run> {
     let out: Vec<Run> = []
+    let gaps: Vec<f32> = []
     for i in 0..groups.len() {
-        if !s.has(groups[i].ball) { continue }
-        let .Some(d) = detail(details, s.group_share(groups[i])) else { continue }
-        let (from, to) = (i * GROUP, std.num.min((i + 1) * GROUP, count))
+        let g = groups[i]
+        let shows = true
+        for p in s.planes { if g.past(p).1 < 0.0 { shows = false; break } }
+        if !shows { continue }
+        let .Some(d) = detail(details, s.group_share(g)) else { continue }
+        for one in shadows { if one.hides(g) { shows = false; break } }
+        if !shows { continue }
+        let (from, to, gap) = (i * GROUP, std.num.min((i + 1) * GROUP, count), s.gap(g))
         let n = out.len()
-        if n != 0 && out[n - 1].detail == d && out[n - 1].to == from { out[n - 1].to = to } else { out.push(Run { detail: d, from, to }) }
+        if n != 0 && out[n - 1].detail == d && out[n - 1].to == from { out[n - 1].to = to; gaps[n - 1] = std.f32.min(gaps[n - 1], gap) }
+        else { out.push(Run { detail: d, from, to }); gaps.push(gap) }
     }
-    out
+    // Distances are never below 0, so their bits sort the same way.
+    let order = [(gaps[i].to_bits(), i) for i in 0..gaps.len()]
+    order.sort()
+    [out[o.1] for o in order]
 }
