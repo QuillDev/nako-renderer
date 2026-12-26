@@ -304,7 +304,9 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) -> bo
     Gl.toggle(DEPTH_TEST, 0)
     Gl.bind_framebuffer(READ_FRAME, r.target.frame)
     Gl.bind_framebuffer(DRAW_FRAME, r.target.resolved)
+    Gl.forget(DEPTH_POINT)
     Gl.resolve(s.w, s.h)
+    Gl.forget(COLOR0)
     true
 }
 
@@ -324,6 +326,8 @@ fn Canvas.start(r: Canvas, color: [f32; 4]) needs { Gl } {
 
 fn Canvas.begin(mut r: Canvas, f: gfx.Frame, w: u32, h: u32) -> bool needs { Gl } fails { gfx.Lost } {
     r.check()?
+    // Frames that pile up come out in bursts, with a long stall between them.
+    if Gl.is_behind() != 0 { return false }
     r.calls = 0
     r.triangles = 0
     r.spots = 0
@@ -384,6 +388,7 @@ fn Canvas.finish(mut r: Canvas) -> bool needs { Gl } fails { gfx.Lost } {
         r.place([0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0; 4])
     }
     Gl.time_end()
+    Gl.sent()
     r.check()?
     true
 }
