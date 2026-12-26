@@ -41,5 +41,6 @@ pub layer Renderer: gfx.Driver needs { Driver, std.Unsafe } {
     fn strokes(state: u64, _f: gfx.Frame, from: u64, to: u64) { with(state) { d => d.gpu.draw(.Stroke, from, to) } }
     fn glyphs(state: u64, _f: gfx.Frame, _r: gfx.Resources, from: u64, to: u64) { with(state) { d => d.gpu.draw(.Glyph, from, to) } }
     fn images(state: u64, _f: gfx.Frame, _r: gfx.Resources, slot: u64, from: u64, to: u64) { with(state) { d => d.gpu.images(slot, from, to) } }
+    fn report(state: u64) -> gfx.Report { with(state) { d => d.gpu.last.clone() } }
     fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, Trouble>(state) { d => d.gpu.finish()? } ?? fail gfx.Lost {} }
 }

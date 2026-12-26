@@ -39,6 +39,7 @@ pub layer Driver.Cpu: Driver {
     fn glyphs(state: u64, f: Frame, r: Resources, from: u64, to: u64) { cpu_step(state, f, Step { what: .Glyph, from, to }, [], r.mask()) }
     fn images(state: u64, f: Frame, r: Resources, slot: u64, from: u64, to: u64) { cpu_step(state, f, Step { what: .Image, from, to, slot }, r.pictures(), []) }
     fn finish(_state: u64) -> bool { true }
+    fn report(_state: u64) -> Report { Report {} }
 }
 
 /// The last frame a CPU renderer drew, as premultiplied 0xAARRGGBB.

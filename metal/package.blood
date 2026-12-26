@@ -32,7 +32,7 @@ Package {
             "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"
             "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", "newComputePipelineStateWithFunction:error:", "computeCommandEncoder"
             "setComputePipelineState:", "setBuffer:offset:atIndex:", "setBytes:length:atIndex:", "setTexture:atIndex:"
-            "dispatchThreadgroups:threadsPerThreadgroup:", "setStepFunction:", "drawIndexedPrimitives:indexType:indexBuffer:indexBufferOffset:indirectBuffer:indirectBufferOffset:"
+            "dispatchThreadgroups:threadsPerThreadgroup:", "setStepFunction:", "name", "UTF8String", "lengthOfBytesUsingEncoding:", "GPUStartTime", "GPUEndTime", "drawIndexedPrimitives:indexType:indexBuffer:indexBufferOffset:indirectBuffer:indirectBufferOffset:"
         ]
     }
 }

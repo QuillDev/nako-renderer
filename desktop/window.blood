@@ -84,6 +84,15 @@ fn Native.present(mut n: Native, frame: gfx.Frame) -> Option<gfx.Backend> needs 
     }
 }
 
+/// What the last finished frame took.
+pub fn Window.report(win: Window) -> gfx.Report needs { gfx.Driver } {
+    match win.native {
+        .Windows(w) => w.report()
+        .Mac { window, .. } => window.report()
+        .X11 { window, .. } => window.report()
+    }
+}
+
 /// Physical client size, or None when there is no drawable area.
 pub fn Window.size(win: Window) -> Option<(u32, u32)> {
     match win.native {

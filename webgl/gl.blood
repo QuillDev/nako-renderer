@@ -3,6 +3,13 @@ namespace webgl
 pub extern service Gl {
     /// Which context this is, from 1. 0 while there is none.
     fn ready() -> u32 = "webgl_ready";
+    /// Writes the graphics card's name and returns its length in bytes.
+    fn card(@ptr mut to: [u8], most: u32) -> u32 = "webgl_card";
+    /// Everything between the two is timed, if someone asked for `gpu_ms` since the last time.
+    fn time() = "webgl_time";
+    fn time_end() = "webgl_time_end";
+    /// The newest frame the card has finished, or below 0 when the browser won't say.
+    fn gpu_ms() -> f32 = "webgl_gpu_ms";
     fn size(w: u32, h: u32) = "webgl_size";
     fn program(@ptr vs: [u8], vn: u32, @ptr fs: [u8], count: u32) -> u32 = "webgl_program";
     fn block(program: u32, @ptr name: [u8], n: u32, slot: u32) = "webgl_block";

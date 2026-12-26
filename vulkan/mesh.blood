@@ -41,6 +41,11 @@ struct Stage {
     levels: u64 = 0
     deep: Block = Block {}
     pickers: [u64; 3] = [0; 3]
+    /// For `Gpu.tally`: a copy of the indirect draws of each pick, how many times each is drawn, and the rest of the frame.
+    counted: Block = Block {}
+    counts: Vec<u64> = []
+    calls: u64 = 0
+    triangles: u64 = 0
     set: u64 = 0
     lists: Block = Block {}
     white: Picture = Picture {}
@@ -102,6 +107,7 @@ fn Gpu.make_stage(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
         g.stage.layout = g.make(g.find(c"vkCreatePipelineLayout")?, info)?
     }
     if g.stage.lists.buffer == 0 { g.stage.lists = g.block(AT_POSES + (gfx.MOST_POSES + 1) * gfx.POSE_BYTES, 0x10, 1)? }
+    if g.stage.counted.buffer == 0 { g.stage.counted = g.block(gfx.CROWDS * 2 * gfx.MOST_DETAILS * CALL, 2, 8)? }
     if g.stage.set == 0 {
         g.stage.set = g.new_set(g.stage.set_layout)?
         let at = g.z.list([g.stage.lists.buffer, 0, 80])
@@ -228,6 +234,11 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
     put<f32>(base + 64, s.sun)
     for i in 0..s.draws.len() { put<gfx.MeshInst>(base + AT_DRAWS + i * DRAW_STEP, [s.draws[i].inst]) }
     put<f32>(base + AT_POSES, s.joints())
+    if !g.stage.shapes.is_empty() {
+        let (calls, triangles) = s.mesh_work { i => g.stage.shapes[i].count }
+        g.stage.calls = calls
+        g.stage.triangles = triangles
+    }
     g.send_crowds(s)
     if !g.hides(s) {
         g.pick_crowds(s, 2)
@@ -290,6 +301,7 @@ fn Gpu.drop_stage(mut g: Gpu) needs { std.Unsafe, Driver } {
     for v in g.stage.pickers { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipeline"), g.device, v, 0) } }
     for v in [g.stage.pick_layout, g.stage.level_layout] { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipelineLayout"), g.device, v, 0) } }
     for v in [g.stage.pick_set, g.stage.level_set] { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyDescriptorSetLayout"), g.device, v, 0) } }
+    if g.stage.counted.buffer != 0 { g.drop_block(g.stage.counted) }
     if g.stage.lists.buffer != 0 { g.drop_block(g.stage.lists) }
     for v in g.stage.pipelines { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipeline"), g.device, v, 0) } }
     if g.stage.layout != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipelineLayout"), g.device, g.stage.layout, 0) }

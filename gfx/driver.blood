@@ -45,6 +45,7 @@ pub service Driver {
     fn glyphs(state: u64, f: Frame, r: Resources, from: u64, to: u64) fails { Lost };
     fn images(state: u64, f: Frame, r: Resources, slot: u64, from: u64, to: u64) fails { Lost };
     fn finish(state: u64) -> bool fails { Lost };
+    fn report(state: u64) -> Report;
 }
 
 /// An open renderer. Use it with the layer that opened it.

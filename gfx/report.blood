@@ -1,0 +1,30 @@
+/// What the last finished frame took.
+namespace gfx
+
+/// `card` is what drew it, or empty when unknown. None is what a renderer can't tell.
+pub struct Report {
+    backend: Backend = .Cpu
+    card: str = ""
+    /// How long the graphics card worked. Vulkan leaves out the 2D commands.
+    gpu_ms: Option<f32> = .None
+    /// Draw calls and triangles of the 3D scene, and how many spots of its crowds were drawn.
+    calls: Option<u64> = .None
+    triangles: Option<u64> = .None
+    spots: Option<u64> = .None
+}
+
+/// Call this after `present`. The figures can be a few frames old, since the graphics card finishes later.
+pub fn Renderer.report(r: Renderer) -> Report needs { Driver } { Driver.report(r.state) }
+
+/// Draw calls for the meshes that aren't in a crowd, and their triangles. `indices` is how many a mesh slot has.
+pub fn Scene.mesh_work(s: Scene, indices: u64 -> u64) -> (u64, u64) {
+    let (calls, triangles) = (0u64, 0u64)
+    for d in s.draws {
+        let n = indices(d.mesh)
+        if n == 0 { continue }
+        let times: u64 = if d.outlined { 2 } else { 1 }
+        calls += times
+        triangles += n / 3 * times
+    }
+    (calls, triangles)
+}
