@@ -13,8 +13,11 @@ struct Draw {
     toon: vec4<f32>,
 }
 
+struct Pose { joints: array<mat4x4<f32>, 256> }
+
 @group(0) @binding(0) var<uniform> scene: Scene;
 @group(0) @binding(1) var<uniform> item: Draw;
+@group(0) @binding(2) var<uniform> pose: Pose;
 @group(1) @binding(0) var color_map: texture_2d<f32>;
 @group(1) @binding(1) var color_samp: sampler;
 @group(2) @binding(0) var shade_map: texture_2d<f32>;
@@ -26,6 +29,8 @@ struct Corner {
     @location(2) uv: vec2<f32>,
     @location(3) edge: f32,
     @location(4) shift: f32,
+    @location(5) joints: vec4<f32>,
+    @location(6) weights: vec4<f32>,
 }
 
 struct Point {
@@ -37,11 +42,18 @@ struct Point {
 
 fn place(c: Corner, grow: f32) -> Point {
     let m = item.model;
+    let j = vec4<u32>(c.joints);
+    let w = c.weights;
+    let bend = pose.joints[j.x] * w.x + pose.joints[j.y] * w.y + pose.joints[j.z] * w.z + pose.joints[j.w] * w.w;
+    // What the joints don't hold stays where it is.
+    let rest = 1.0 - (w.x + w.y + w.z + w.w);
+    let pos = (bend * vec4<f32>(c.pos, 1.0)).xyz + c.pos * rest;
+    let normal = (bend * vec4<f32>(c.normal, 0.0)).xyz + c.normal * rest;
     // Columns over their squared length turn normals correctly on stretched boxes.
-    let n = normalize(m[0].xyz * (c.normal.x / dot(m[0].xyz, m[0].xyz))
-        + m[1].xyz * (c.normal.y / dot(m[1].xyz, m[1].xyz))
-        + m[2].xyz * (c.normal.z / dot(m[2].xyz, m[2].xyz)));
-    let world = (m * vec4<f32>(c.pos, 1.0)).xyz + n * grow;
+    let n = normalize(m[0].xyz * (normal.x / dot(m[0].xyz, m[0].xyz))
+        + m[1].xyz * (normal.y / dot(m[1].xyz, m[1].xyz))
+        + m[2].xyz * (normal.z / dot(m[2].xyz, m[2].xyz)));
+    let world = (m * vec4<f32>(pos, 1.0)).xyz + n * grow;
     return Point(scene.view_proj * vec4<f32>(world, 1.0), n, c.uv, c.shift);
 }
 

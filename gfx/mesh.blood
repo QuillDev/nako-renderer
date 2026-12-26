@@ -5,10 +5,15 @@ namespace gfx
 pub const SCENE: u64 = PICTURES + OUTSIDE
 pub const MESHES: u64 = 1024
 pub const MOST_DRAWS: u64 = 1024
+pub const MOST_POSES: u64 = 64
+/// A pose fills the 16 KB every graphics API allows in one block.
+pub const MOST_JOINTS: u64 = 256
+pub const POSE_BYTES: u64 = MOST_JOINTS * 64
 
 /// `edge` is how far the outline stands off the surface, in world units. `shift` adds to the shading shift.
+/// `joints` are whole numbers below `MOST_JOINTS`, each pulling by its share in `weights`. The shares add up to one, or to nothing for a point that never bends.
 @repr(C) @derive(Copy)
-pub struct MeshPoint { pos: [f32; 3], normal: [f32; 3], uv: [f32; 2] = [0.0, 0.0], edge: f32 = 0.0, shift: f32 = 0.0 }
+pub struct MeshPoint { pos: [f32; 3], normal: [f32; 3], uv: [f32; 2] = [0.0, 0.0], edge: f32 = 0.0, shift: f32 = 0.0, joints: [f32; 4] = [0.0; 4], weights: [f32; 4] = [0.0; 4] }
 
 /// Triangles, counterclockwise from the front.
 pub struct Mesh { points: Vec<MeshPoint> = [], indices: Vec<u32> = [] }
@@ -23,17 +28,22 @@ pub struct MeshInst {
     toon: [f32; 4] = [0.0; 4]
 }
 
-/// One mesh with its pictures. Without a picture the colour alone is used.
+/// How a skeleton stands: a column-major matrix for each joint, from where the mesh was made to where it is now.
+pub struct Pose { joints: Vec<[f32; 16]> = [] }
+
+/// One mesh with its pictures. Without a picture the colour alone is used. `pose` is a place in the scene's `poses`, and without one the mesh keeps its own shape.
 @derive(Copy)
-pub struct MeshDraw { mesh: u64, inst: MeshInst, picture: Option<u64> = .None, shade_picture: Option<u64> = .None, outlined: bool = false }
+pub struct MeshDraw { mesh: u64, inst: MeshInst, picture: Option<u64> = .None, shade_picture: Option<u64> = .None, outlined: bool = false, pose: Option<u64> = .None }
 
 /// `view_proj` maps to depth 0..1 with Y up. `sun` points towards the light and has length one. Size is in pixels.
-pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [] }
+pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [] }
 
 /// Draw a scene before this frame's commands. Show it with `image` and `SCENE`.
 pub fn Frame.scene(mut f: Frame, move s: Scene) -> bool {
-    if s.w == 0 || s.h == 0 || s.w > 16_384 || s.h > 16_384 || s.draws.len() > MOST_DRAWS { return false }
+    if s.w == 0 || s.h == 0 || s.w > 16_384 || s.h > 16_384 || s.draws.len() > MOST_DRAWS || s.poses.len() > MOST_POSES { return false }
+    for p in s.poses { if p.joints.len() > MOST_JOINTS { return false } }
     for d in s.draws {
+        if d.pose is .Some(i) && i >= s.poses.len() { return false }
         if d.mesh >= MESHES || (d.picture ?? 0) >= SCENE || (d.shade_picture ?? 0) >= SCENE { return false }
     }
     f.scene = .Some(move s)
@@ -44,5 +54,20 @@ pub fn Frame.scene(mut f: Frame, move s: Scene) -> bool {
 pub fn Mesh.is_valid(m: Mesh) -> bool {
     if m.points.is_empty() || m.indices.is_empty() || m.indices.len() % 3 != 0 { return false }
     for i in m.indices { if i.to_u64() >= m.points.len() { return false } }
+    for p in m.points { for j in p.joints { if !(j >= 0.0 && j < MOST_JOINTS.to_f32()) { return false } } }
     true
 }
+
+pub const STILL: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+
+/// Every pose for a renderer to upload, `POSE_BYTES` each. The first bends nothing.
+pub fn Scene.joints(s: Scene) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity((s.poses.len() + 1) * MOST_JOINTS * 16)
+    for _ in 0..MOST_JOINTS { for n in STILL { out.push(n) } }
+    for p in s.poses {
+        for i in 0..MOST_JOINTS { for n in if i < p.joints.len() { p.joints[i] } else { STILL } { out.push(n) } }
+    }
+    out
+}
+/// Which of `Scene.joints` this draw uses.
+pub fn MeshDraw.block(d: MeshDraw) -> u64 { if d.pose is .Some(i) { i + 1 } else { 0 } }

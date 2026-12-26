@@ -113,6 +113,7 @@ pub extern service Metal {
     @objc("setVertexBytes:length:atIndex:") priv fn vertex_inst(encoder: Object, @ptr data: [gfx.MeshInst], length: u64, slot: u64);
     @objc("setFragmentBytes:length:atIndex:") priv fn fragment_inst(encoder: Object, @ptr data: [gfx.MeshInst], length: u64, slot: u64);
     @objc("newBufferWithBytes:length:options:") priv fn points(device: Object, @ptr data: [gfx.MeshPoint], bytes: u64, options: u64) -> Option<Object>;
+    @objc("newBufferWithBytes:length:options:") priv fn floats(device: Object, @ptr data: [f32], bytes: u64, options: u64) -> Option<Object>;
     @objc("newBufferWithBytes:length:options:") priv fn indices(device: Object, @ptr data: [u32], bytes: u64, options: u64) -> Option<Object>;
     @objc("drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:") priv fn draw_indexed(encoder: Object, kind: u64, count: u64, index: u64, buffer: Object, offset: u64);
     @objc("setRenderPipelineState:") priv fn select_pipeline(encoder: Object, pipeline: Object);

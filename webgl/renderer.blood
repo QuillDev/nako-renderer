@@ -41,7 +41,7 @@ struct Canvas {
     context: u32
     mesh: u32 = 0, edge: u32 = 0, image: u32 = 0
     rect: u32 = 0, part: u32 = 0, tint: u32 = 0
-    empty: u32 = 0, uniforms: u32 = 0, white: u32 = 0, sheet: u32 = 0
+    empty: u32 = 0, uniforms: u32 = 0, poses: u32 = 0, white: u32 = 0, sheet: u32 = 0
     target: Target = Target {}
     textures: Vec<u32> = []
     shapes: Vec<Shape> = []
@@ -61,7 +61,7 @@ fn mesh_program(vs: str, fs: str) -> u32 needs { Gl } {
     let p = program(vs, fs)
     if p == 0 { return 0 }
     // The converter numbers blocks by how many each shader uses.
-    for (name, slot) in [("Scene_block_0Vertex", 0u32), ("Draw_block_1Vertex", 1), ("Scene_block_0Fragment", 0), ("Draw_block_1Fragment", 1), ("Draw_block_0Fragment", 1)] {
+    for (name, slot) in [("Scene_block_0Vertex", 0u32), ("Draw_block_1Vertex", 1), ("Pose_block_2Vertex", 2), ("Scene_block_0Fragment", 0), ("Draw_block_1Fragment", 1), ("Draw_block_0Fragment", 1)] {
         let n = std.bytes.of_str(name)
         Gl.block(p, n, n.len().to_u32(), slot)
     }
@@ -90,6 +90,7 @@ fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.tint = uniform(r.image, "tint")
     r.empty = Gl.create_vertex_array()
     r.uniforms = Gl.create_buffer()
+    r.poses = Gl.create_buffer()
     r.textures = Vec.filled(gfx.SCENE, 0)
     r.shapes = Vec.filled(gfx.MESHES, Shape {})
     r.white = texture(1, 1, [255, 255, 255, 255])
@@ -102,7 +103,7 @@ fn shape(m: gfx.Mesh) -> Shape needs { Gl } {
     Gl.bind_vertex_array(s.array)
     Gl.bind_buffer(ARRAY, s.points)
     Gl.points(ARRAY, m.points, (m.points.len() * stride).to_u32(), STATIC)
-    for (slot, size, from) in [(0u32, 3u32, 0u32), (1, 3, 12), (2, 2, 24), (3, 1, 32), (4, 1, 36)] { Gl.attribute(slot, size, stride.to_u32(), from) }
+    for (slot, size, from) in [(0u32, 3u32, 0u32), (1, 3, 12), (2, 2, 24), (3, 1, 32), (4, 1, 36), (5, 4, 40), (6, 4, 56)] { Gl.attribute(slot, size, stride.to_u32(), from) }
     Gl.bind_buffer(ELEMENTS, s.indices)
     Gl.indices(ELEMENTS, m.indices, s.count * 4, STATIC)
     Gl.bind_vertex_array(0)
@@ -143,6 +144,7 @@ fn Canvas.release(r: Canvas) needs { Gl } {
     for s in r.shapes { s.drop() }
     r.target.drop()
     Gl.delete_buffer(r.uniforms)
+    Gl.delete_buffer(r.poses)
     Gl.delete_vertex_array(r.empty)
     for p in [r.mesh, r.edge, r.image] { Gl.delete_program(p) }
 }
@@ -181,6 +183,9 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
     Gl.bind_buffer(UNIFORMS, r.uniforms)
     Gl.floats(UNIFORMS, numbers, (numbers.len() * 4).to_u32(), STREAM)
     Gl.bind_buffer_range(UNIFORMS, 0, r.uniforms, 0, 80)
+    let joints = s.joints()
+    Gl.bind_buffer(UNIFORMS, r.poses)
+    Gl.floats(UNIFORMS, joints, (joints.len() * 4).to_u32(), STREAM)
     Gl.bind_framebuffer(FRAMEBUFFER, r.target.frame)
     Gl.viewport(0, 0, s.w, s.h)
     Gl.toggle(BLEND, 0)
@@ -199,6 +204,7 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
             let own = r.shapes[d.mesh]
             if own.count == 0 || outline && !d.outlined { continue }
             Gl.bind_buffer_range(UNIFORMS, 1, r.uniforms, ((i + 1) * STEP * 4).to_u32(), 128)
+            Gl.bind_buffer_range(UNIFORMS, 2, r.poses, (d.block() * gfx.POSE_BYTES).to_u32(), gfx.POSE_BYTES.to_u32())
             Gl.bind_texture(1, r.picture(d.shade_picture))
             Gl.bind_texture(0, r.picture(d.picture))
             Gl.bind_vertex_array(own.array)

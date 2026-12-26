@@ -19,12 +19,20 @@ struct Draw {
     metal::float4 edge;
     metal::float4 toon;
 };
+struct type_3 {
+    metal::float4x4 inner[256];
+};
+struct Pose {
+    type_3 joints;
+};
 struct Corner {
     metal::float3 pos;
     metal::float3 normal;
     metal::float2 uv;
     float edge;
     float shift;
+    metal::float4 joints;
+    metal::float4 weights;
 };
 struct Point {
     metal::float4 at;
@@ -34,17 +42,32 @@ struct Point {
     char _pad4[4];
 };
 
+metal::uint4 naga_f2u32(metal::float4 value) {
+    return static_cast<metal::uint4>(metal::clamp(value, 0.0, 4294967000.0));
+}
+
 Point place(
     Corner c_2,
     float grow,
     constant Scene& scene,
-    constant Draw& item
+    constant Draw& item,
+    constant Pose& pose
 ) {
     metal::float4x4 m = item.model;
-    metal::float3 n = metal::normalize(((m[0].xyz * (c_2.normal.x / metal::dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (c_2.normal.y / metal::dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (c_2.normal.z / metal::dot(m[2].xyz, m[2].xyz))));
-    metal::float3 world = (m * metal::float4(c_2.pos, 1.0)).xyz + (n * grow);
-    metal::float4x4 _e50 = scene.view_proj;
-    return Point {_e50 * metal::float4(world, 1.0), n, c_2.uv, c_2.shift, {0, 0, 0, 0}};
+    metal::uint4 j = naga_f2u32(c_2.joints);
+    metal::float4 w = c_2.weights;
+    metal::float4x4 _e12 = pose.joints.inner[j.x];
+    metal::float4x4 _e19 = pose.joints.inner[j.y];
+    metal::float4x4 _e27 = pose.joints.inner[j.z];
+    metal::float4x4 _e35 = pose.joints.inner[j.w];
+    metal::float4x4 bend = (((_e12 * c_2.weights.x) + (_e19 * c_2.weights.y)) + (_e27 * c_2.weights.z)) + (_e35 * c_2.weights.w);
+    float rest = 1.0 - (((c_2.weights.x + c_2.weights.y) + c_2.weights.z) + c_2.weights.w);
+    metal::float3 pos = (bend * metal::float4(c_2.pos, 1.0)).xyz + (c_2.pos * rest);
+    metal::float3 normal = (bend * metal::float4(c_2.normal, 0.0)).xyz + (c_2.normal * rest);
+    metal::float3 n = metal::normalize(((m[0].xyz * (normal.x / metal::dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (normal.y / metal::dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (normal.z / metal::dot(m[2].xyz, m[2].xyz))));
+    metal::float3 world = (m * metal::float4(pos, 1.0)).xyz + (n * grow);
+    metal::float4x4 _e105 = scene.view_proj;
+    return Point {_e105 * metal::float4(world, 1.0), n, c_2.uv, c_2.shift, {0, 0, 0, 0}};
 }
 
 struct mesh_vsInput {
@@ -53,6 +76,8 @@ struct mesh_vsInput {
     metal::float2 uv [[attribute(2)]];
     float edge [[attribute(3)]];
     float shift [[attribute(4)]];
+    metal::float4 joints [[attribute(5)]];
+    metal::float4 weights [[attribute(6)]];
 };
 struct mesh_vsOutput {
     metal::float4 at [[position]];
@@ -64,9 +89,10 @@ vertex mesh_vsOutput mesh_vs(
   mesh_vsInput varyings [[stage_in]]
 , constant Scene& scene [[buffer(0)]]
 , constant Draw& item [[buffer(1)]]
+, constant Pose& pose [[buffer(2)]]
 ) {
-    const Corner c = { varyings.pos, varyings.normal, varyings.uv, varyings.edge, varyings.shift };
-    Point _e2 = place(c, 0.0, scene, item);
+    const Corner c = { varyings.pos, varyings.normal, varyings.uv, varyings.edge, varyings.shift, varyings.joints, varyings.weights };
+    Point _e2 = place(c, 0.0, scene, item, pose);
     const auto _tmp = _e2;
     return mesh_vsOutput { _tmp.at, _tmp.normal, _tmp.uv, _tmp.shift };
 }
@@ -78,6 +104,8 @@ struct edge_vsInput {
     metal::float2 uv [[attribute(2)]];
     float edge [[attribute(3)]];
     float shift [[attribute(4)]];
+    metal::float4 joints [[attribute(5)]];
+    metal::float4 weights [[attribute(6)]];
 };
 struct edge_vsOutput {
     metal::float4 at [[position]];
@@ -89,9 +117,10 @@ vertex edge_vsOutput edge_vs(
   edge_vsInput varyings_1 [[stage_in]]
 , constant Scene& scene [[buffer(0)]]
 , constant Draw& item [[buffer(1)]]
+, constant Pose& pose [[buffer(2)]]
 ) {
-    const Corner c_1 = { varyings_1.pos, varyings_1.normal, varyings_1.uv, varyings_1.edge, varyings_1.shift };
-    Point _e2 = place(c_1, c_1.edge, scene, item);
+    const Corner c_1 = { varyings_1.pos, varyings_1.normal, varyings_1.uv, varyings_1.edge, varyings_1.shift, varyings_1.joints, varyings_1.weights };
+    Point _e2 = place(c_1, c_1.edge, scene, item, pose);
     const auto _tmp_1 = _e2;
     return edge_vsOutput { _tmp_1.at, _tmp_1.normal, _tmp_1.uv, _tmp_1.shift };
 }

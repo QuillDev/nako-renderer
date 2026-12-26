@@ -144,8 +144,8 @@ fn Presenter.scene(mut p: Presenter, s: gfx.Scene) needs { Metal } fails { gfx.L
     errdefer p.stop()
     let commands = p.open.commands ?? fail gfx.Lost {}
     if p.draw.textures.is_empty() {
-        if !p.draw.stage.encode(commands, s, Vec.filled<Option<Object>>(ATLAS_SLOT + 1, .None)) { fail gfx.Lost {} }
-    } else if !p.draw.stage.encode(commands, s, p.draw.textures) { fail gfx.Lost {} }
+        if !p.draw.stage.encode(p.device, commands, s, Vec.filled<Option<Object>>(ATLAS_SLOT + 1, .None)) { fail gfx.Lost {} }
+    } else if !p.draw.stage.encode(p.device, commands, s, p.draw.textures) { fail gfx.Lost {} }
 }
 
 /// Clears, and gets ready for the 2D commands.

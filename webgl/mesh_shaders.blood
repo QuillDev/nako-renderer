@@ -18,12 +18,17 @@ struct Draw {
     vec4 edge;
     vec4 toon;
 };
+struct Pose {
+    mat4x4 joints[256];
+};
 struct Corner {
     vec3 pos;
     vec3 normal;
     vec2 uv;
     float edge;
     float shift;
+    vec4 joints;
+    vec4 weights;
 };
 struct Point {
     vec4 at;
@@ -35,25 +40,39 @@ layout(std140) uniform Scene_block_0Vertex { Scene _group_0_binding_0_vs; };
 
 layout(std140) uniform Draw_block_1Vertex { Draw _group_0_binding_1_vs; };
 
+layout(std140) uniform Pose_block_2Vertex { Pose _group_0_binding_2_vs; };
+
 layout(location = 0) in vec3 _p2vs_location0;
 layout(location = 1) in vec3 _p2vs_location1;
 layout(location = 2) in vec2 _p2vs_location2;
 layout(location = 3) in float _p2vs_location3;
 layout(location = 4) in float _p2vs_location4;
+layout(location = 5) in vec4 _p2vs_location5;
+layout(location = 6) in vec4 _p2vs_location6;
 smooth out vec3 _vs2fs_location0;
 smooth out vec2 _vs2fs_location1;
 smooth out float _vs2fs_location2;
 
 Point place(Corner c_2, float grow) {
     mat4x4 m = _group_0_binding_1_vs.model;
-    vec3 n = normalize((((m[0].xyz * (c_2.normal.x / dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (c_2.normal.y / dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (c_2.normal.z / dot(m[2].xyz, m[2].xyz)))));
-    vec3 world = ((m * vec4(c_2.pos, 1.0)).xyz + (n * grow));
-    mat4x4 _e50 = _group_0_binding_0_vs.view_proj;
-    return Point((_e50 * vec4(world, 1.0)), n, c_2.uv, c_2.shift);
+    uvec4 j = uvec4(c_2.joints);
+    vec4 w = c_2.weights;
+    mat4x4 _e12 = _group_0_binding_2_vs.joints[j.x];
+    mat4x4 _e19 = _group_0_binding_2_vs.joints[j.y];
+    mat4x4 _e27 = _group_0_binding_2_vs.joints[j.z];
+    mat4x4 _e35 = _group_0_binding_2_vs.joints[j.w];
+    mat4x4 bend = ((((_e12 * w.x) + (_e19 * w.y)) + (_e27 * w.z)) + (_e35 * w.w));
+    float rest = (1.0 - (((w.x + w.y) + w.z) + w.w));
+    vec3 pos = ((bend * vec4(c_2.pos, 1.0)).xyz + (c_2.pos * rest));
+    vec3 normal = ((bend * vec4(c_2.normal, 0.0)).xyz + (c_2.normal * rest));
+    vec3 n = normalize((((m[0].xyz * (normal.x / dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (normal.y / dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (normal.z / dot(m[2].xyz, m[2].xyz)))));
+    vec3 world = ((m * vec4(pos, 1.0)).xyz + (n * grow));
+    mat4x4 _e105 = _group_0_binding_0_vs.view_proj;
+    return Point((_e105 * vec4(world, 1.0)), n, c_2.uv, c_2.shift);
 }
 
 void main() {
-    Corner c = Corner(_p2vs_location0, _p2vs_location1, _p2vs_location2, _p2vs_location3, _p2vs_location4);
+    Corner c = Corner(_p2vs_location0, _p2vs_location1, _p2vs_location2, _p2vs_location3, _p2vs_location4, _p2vs_location5, _p2vs_location6);
     Point _e2 = place(c, 0.0);
     gl_Position = _e2.at;
     _vs2fs_location0 = _e2.normal;
@@ -82,12 +101,17 @@ struct Draw {
     vec4 edge;
     vec4 toon;
 };
+struct Pose {
+    mat4x4 joints[256];
+};
 struct Corner {
     vec3 pos;
     vec3 normal;
     vec2 uv;
     float edge;
     float shift;
+    vec4 joints;
+    vec4 weights;
 };
 struct Point {
     vec4 at;
@@ -108,14 +132,6 @@ smooth in vec2 _vs2fs_location1;
 smooth in float _vs2fs_location2;
 layout(location = 0) out vec4 _fs2p_location0;
 
-Point place(Corner c_2, float grow) {
-    mat4x4 m = _group_0_binding_1_fs.model;
-    vec3 n = normalize((((m[0].xyz * (c_2.normal.x / dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (c_2.normal.y / dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (c_2.normal.z / dot(m[2].xyz, m[2].xyz)))));
-    vec3 world = ((m * vec4(c_2.pos, 1.0)).xyz + (n * grow));
-    mat4x4 _e50 = _group_0_binding_0_fs.view_proj;
-    return Point((_e50 * vec4(world, 1.0)), n, c_2.uv, c_2.shift);
-}
-
 void main() {
     Point p = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2);
     bool front = gl_FrontFacing;
@@ -128,10 +144,10 @@ void main() {
     }
     vec4 _e18 = textureLod(_group_2_binding_0_fs, vec2(uv), 0.0);
     vec3 dark = (_e18.xyz * d.shade.xyz);
-    vec3 n_1 = (normalize(p.normal) * (front ? 1.0 : -1.0));
+    vec3 n = (normalize(p.normal) * (front ? 1.0 : -1.0));
     float soft = max((1.0 - d.toon.y), 0.001);
     vec4 _e37 = _group_0_binding_0_fs.sun;
-    float amount = clamp(((((dot(n_1, _e37.xyz) + d.toon.x) + p.shift) + soft) / (2.0 * soft)), 0.0, 1.0);
+    float amount = clamp(((((dot(n, _e37.xyz) + d.toon.x) + p.shift) + soft) / (2.0 * soft)), 0.0, 1.0);
     _fs2p_location0 = vec4(mix(dark, lit.xyz, amount), 1.0);
     return;
 }
@@ -155,12 +171,17 @@ struct Draw {
     vec4 edge;
     vec4 toon;
 };
+struct Pose {
+    mat4x4 joints[256];
+};
 struct Corner {
     vec3 pos;
     vec3 normal;
     vec2 uv;
     float edge;
     float shift;
+    vec4 joints;
+    vec4 weights;
 };
 struct Point {
     vec4 at;
@@ -172,25 +193,39 @@ layout(std140) uniform Scene_block_0Vertex { Scene _group_0_binding_0_vs; };
 
 layout(std140) uniform Draw_block_1Vertex { Draw _group_0_binding_1_vs; };
 
+layout(std140) uniform Pose_block_2Vertex { Pose _group_0_binding_2_vs; };
+
 layout(location = 0) in vec3 _p2vs_location0;
 layout(location = 1) in vec3 _p2vs_location1;
 layout(location = 2) in vec2 _p2vs_location2;
 layout(location = 3) in float _p2vs_location3;
 layout(location = 4) in float _p2vs_location4;
+layout(location = 5) in vec4 _p2vs_location5;
+layout(location = 6) in vec4 _p2vs_location6;
 smooth out vec3 _vs2fs_location0;
 smooth out vec2 _vs2fs_location1;
 smooth out float _vs2fs_location2;
 
 Point place(Corner c_2, float grow) {
     mat4x4 m = _group_0_binding_1_vs.model;
-    vec3 n = normalize((((m[0].xyz * (c_2.normal.x / dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (c_2.normal.y / dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (c_2.normal.z / dot(m[2].xyz, m[2].xyz)))));
-    vec3 world = ((m * vec4(c_2.pos, 1.0)).xyz + (n * grow));
-    mat4x4 _e50 = _group_0_binding_0_vs.view_proj;
-    return Point((_e50 * vec4(world, 1.0)), n, c_2.uv, c_2.shift);
+    uvec4 j = uvec4(c_2.joints);
+    vec4 w = c_2.weights;
+    mat4x4 _e12 = _group_0_binding_2_vs.joints[j.x];
+    mat4x4 _e19 = _group_0_binding_2_vs.joints[j.y];
+    mat4x4 _e27 = _group_0_binding_2_vs.joints[j.z];
+    mat4x4 _e35 = _group_0_binding_2_vs.joints[j.w];
+    mat4x4 bend = ((((_e12 * w.x) + (_e19 * w.y)) + (_e27 * w.z)) + (_e35 * w.w));
+    float rest = (1.0 - (((w.x + w.y) + w.z) + w.w));
+    vec3 pos = ((bend * vec4(c_2.pos, 1.0)).xyz + (c_2.pos * rest));
+    vec3 normal = ((bend * vec4(c_2.normal, 0.0)).xyz + (c_2.normal * rest));
+    vec3 n = normalize((((m[0].xyz * (normal.x / dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (normal.y / dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (normal.z / dot(m[2].xyz, m[2].xyz)))));
+    vec3 world = ((m * vec4(pos, 1.0)).xyz + (n * grow));
+    mat4x4 _e105 = _group_0_binding_0_vs.view_proj;
+    return Point((_e105 * vec4(world, 1.0)), n, c_2.uv, c_2.shift);
 }
 
 void main() {
-    Corner c_1 = Corner(_p2vs_location0, _p2vs_location1, _p2vs_location2, _p2vs_location3, _p2vs_location4);
+    Corner c_1 = Corner(_p2vs_location0, _p2vs_location1, _p2vs_location2, _p2vs_location3, _p2vs_location4, _p2vs_location5, _p2vs_location6);
     Point _e2 = place(c_1, c_1.edge);
     gl_Position = _e2.at;
     _vs2fs_location0 = _e2.normal;
@@ -219,12 +254,17 @@ struct Draw {
     vec4 edge;
     vec4 toon;
 };
+struct Pose {
+    mat4x4 joints[256];
+};
 struct Corner {
     vec3 pos;
     vec3 normal;
     vec2 uv;
     float edge;
     float shift;
+    vec4 joints;
+    vec4 weights;
 };
 struct Point {
     vec4 at;

@@ -4,6 +4,7 @@ namespace vulkan
 const AT_DRAWS: u64 = 256
 /// Vulkan never asks for uniform offsets coarser than this.
 const DRAW_STEP: u64 = 256
+const AT_POSES: u64 = AT_DRAWS + gfx.MOST_DRAWS * DRAW_STEP
 const DEPTH: u32 = 126
 const SAMPLES: u32 = 4
 
@@ -76,12 +77,12 @@ fn Gpu.make_stage(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
     }
     if g.stage.set_layout == 0 {
         let at = g.z.align(8)
-        for (slot, kind) in [(0u32, 6u32), (1, 8)] {
+        for (slot, kind) in [(0u32, 6u32), (1, 8), (2, 8)] {
             let _ = g.z.many([slot, kind, 1, 0x11])
             g.z.u64(0)
         }
         let info = g.z.start(32)
-        g.z.u32(0); g.z.u32(2); g.z.u64(at)
+        g.z.u32(0); g.z.u32(3); g.z.u64(at)
         g.stage.set_layout = g.make(g.find(c"vkCreateDescriptorSetLayout")?, info)?
     }
     if g.stage.layout == 0 {
@@ -90,13 +91,15 @@ fn Gpu.make_stage(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
         g.z.u32(0); g.z.u32(3); g.z.u64(list); g.z.u32(0); g.z.u64(0)
         g.stage.layout = g.make(g.find(c"vkCreatePipelineLayout")?, info)?
     }
-    if g.stage.lists.buffer == 0 { g.stage.lists = g.block(AT_DRAWS + gfx.MOST_DRAWS * DRAW_STEP, 0x10, 1)? }
+    if g.stage.lists.buffer == 0 { g.stage.lists = g.block(AT_POSES + (gfx.MOST_POSES + 1) * gfx.POSE_BYTES, 0x10, 1)? }
     if g.stage.set == 0 {
         g.stage.set = g.new_set(g.stage.set_layout)?
         let at = g.z.list([g.stage.lists.buffer, 0, 80])
         g.point(g.stage.set, 0, 6, at)
         let at = g.z.list([g.stage.lists.buffer, AT_DRAWS, std.mem.size_of<gfx.MeshInst>()])
         g.point(g.stage.set, 1, 8, at)
+        let at = g.z.list([g.stage.lists.buffer, AT_POSES, gfx.POSE_BYTES])
+        g.point(g.stage.set, 2, 8, at)
     }
     if g.stage.white.image == 0 { g.stage.white = g.load_picture([255, 255, 255, 255], 1, 1, 4, RGBA)? }
     g.make_mesh_pipelines()?
@@ -124,9 +127,9 @@ fn Gpu.make_mesh_pipelines(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trou
         let _ = g.z.start(18)
         g.z.u32(0); g.z.u32(0x10); g.z.u64(shader); g.z.u64(paint[kind].as_ptr()); g.z.u64(0)
         let row = g.z.many([0, std.mem.size_of<gfx.MeshPoint>().to_u32(), 0])
-        let parts = g.z.many([0, 0, 106, 0, 1, 0, 106, 12, 2, 0, 103, 24, 3, 0, 100, 32, 4, 0, 100, 36])
+        let parts = g.z.many([0, 0, 106, 0, 1, 0, 106, 12, 2, 0, 103, 24, 3, 0, 100, 32, 4, 0, 100, 36, 5, 0, 109, 40, 6, 0, 109, 56])
         let input = g.z.start(19)
-        g.z.u32(0); g.z.u32(1); g.z.u64(row); g.z.u32(5); g.z.u64(parts)
+        g.z.u32(0); g.z.u32(1); g.z.u64(row); g.z.u32(7); g.z.u64(parts)
         let shape = g.z.start(20)
         for v in [0u32, 3, 0] { g.z.u32(v) }
         let port = g.z.start(22)
@@ -196,6 +199,7 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
     put<f32>(base, s.view_proj)
     put<f32>(base + 64, s.sun)
     for i in 0..s.draws.len() { put<gfx.MeshInst>(base + AT_DRAWS + i * DRAW_STEP, [s.draws[i].inst]) }
+    put<f32>(base + AT_POSES, s.joints())
     let c = s.background
     let clear = g.z.many([bits(c[0]), bits(c[1]), bits(c[2]), bits(c[3]), bits(1.0), 0, 0, 0])
     let info = g.z.start(43)
@@ -220,8 +224,8 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
                 if shape.count == 0 || kind == 1 && !d.outlined { continue }
                 put<u64>(hand, [g.stage.set, g.picture_or_white(d.picture), g.picture_or_white(d.shade_picture)])
                 put<u64>(buffer, [shape.block.buffer])
-                put<u32>(offset, [(i * DRAW_STEP).to_u32()])
-                let _ = call(g.f.use_sets, g.commands, 0, g.stage.layout, 0, 3, hand, 1, offset)
+                put<u32>(offset, [(i * DRAW_STEP).to_u32(), (d.block() * gfx.POSE_BYTES).to_u32()])
+                let _ = call(g.f.use_sets, g.commands, 0, g.stage.layout, 0, 3, hand, 2, offset)
                 let _ = call(g.stage.f.vertices, g.commands, 0, 1, buffer, start)
                 let _ = call(g.stage.f.indices, g.commands, shape.block.buffer, shape.indices_at, 1)
                 let _ = call(g.stage.f.draw, g.commands, shape.count, 1, 0, 0, 0)
