@@ -51,6 +51,8 @@ struct Canvas {
     surface: paint.Surface
     raster: paint.Bitmap = paint.Bitmap {}
     on_cpu: bool = false
+    card: str = ""
+    calls: u64 = 0, triangles: u64 = 0, spots: u64 = 0
     w: u32 = 0
     h: u32 = 0
 }
@@ -99,6 +101,9 @@ fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.textures = Vec.filled(gfx.SCENE, 0)
     r.shapes = Vec.filled(gfx.MESHES, Shape {})
     r.crowds = Vec.from_fn<Crowd>(gfx.CROWDS) { _ => Crowd {} }
+    let name: Vec<u8> = Vec.filled(256, 0)
+    let n = Gl.card(mut name, 256).to_u64()
+    r.card = std.text.from_utf8_lossy(name.view_of()[0..n])
     r.white = texture(1, 1, [255, 255, 255, 255])
     true
 }
@@ -243,11 +248,21 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) -> bo
         for n in d.model { numbers.push(n) }
         for list in [d.color, d.shade, d.edge, d.toon] { for n in list { numbers.push(n) } }
     }
+    let (calls, triangles) = s.mesh_work { i => r.shapes[i].count.to_u64() }
+    r.calls = calls
+    r.triangles = triangles
     let sight = s.sight()
     let runs: Vec<Vec<gfx.Run>> = []
     for c in s.crowds {
         r.crowds[c.crowd].sort_out(crowds[c.crowd], r.shapes[c.details[0].mesh].ball)
-        runs.push(sight.runs(r.crowds[c.crowd].groups, r.crowds[c.crowd].count, c.details))
+        let own = sight.runs(r.crowds[c.crowd].groups, r.crowds[c.crowd].count, c.details)
+        let times: u64 = if c.outlined { 2 } else { 1 }
+        for one in own {
+            r.calls += times
+            r.spots += one.to - one.from
+            r.triangles += r.shapes[c.details[one.detail].mesh].count.to_u64() / 3 * (one.to - one.from) * times
+        }
+        runs.push(move own)
     }
     Gl.bind_buffer(UNIFORMS, r.uniforms)
     Gl.floats(UNIFORMS, numbers, (numbers.len() * 4).to_u32(), STREAM)
@@ -304,6 +319,10 @@ fn Canvas.start(r: Canvas, color: [f32; 4]) needs { Gl } {
 
 fn Canvas.begin(mut r: Canvas, f: gfx.Frame, w: u32, h: u32) -> bool needs { Gl } fails { gfx.Lost } {
     r.check()?
+    r.calls = 0
+    r.triangles = 0
+    r.spots = 0
+    Gl.time()
     r.w = w
     r.h = h
     r.on_cpu = false
@@ -359,8 +378,14 @@ fn Canvas.finish(mut r: Canvas) -> bool needs { Gl } fails { gfx.Lost } {
         Gl.bind_texture(0, r.sheet)
         r.place([0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0; 4])
     }
+    Gl.time_end()
     r.check()?
     true
+}
+
+fn Canvas.report(r: Canvas) -> gfx.Report needs { Gl } {
+    let ms = Gl.gpu_ms()
+    gfx.Report { backend: .WebGl, card: r.card.clone(), gpu_ms: if ms < 0.0 { .None } else { .Some(ms) }, calls: .Some(r.calls), triangles: .Some(r.triangles), spots: .Some(r.spots) }
 }
 
 /// Runs one step on what a state number stands for. It goes back even when the step fails.
@@ -403,5 +428,6 @@ pub layer Renderer: gfx.Driver needs { Gl } {
     fn strokes(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Stroke, from, to, []) } }
     fn glyphs(state: u64, f: gfx.Frame, own: gfx.Resources, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Glyph, from, to, own.mask()) } }
     fn images(state: u64, f: gfx.Frame, own: gfx.Resources, slot: u64, from: u64, to: u64) { with<()>(state) { r => r.images(f, own, slot, from, to) } }
+    fn report(state: u64) -> gfx.Report { with<gfx.Report>(state) { r => r.report() } }
     fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { r => r.finish()? }? }
 }

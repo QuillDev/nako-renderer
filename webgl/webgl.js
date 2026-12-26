@@ -5,14 +5,38 @@ export function webgl(canvas, memory, restored = () => {}) {
   const objects = [null], free = []
   // `broken` is the context whose shaders didn't build. Trying them again every frame wouldn't help.
   let context = 1, broken = 0
+  // Timing waits for someone to ask, since it can slow drawing down.
+  let clock = null, asked = false, timing = null, waiting = [], spent = -1
   canvas.addEventListener('webglcontextlost', v => v.preventDefault())
-  canvas.addEventListener('webglcontextrestored', () => { objects.length = 1; free.length = 0; context += 1; restored() })
+  canvas.addEventListener('webglcontextrestored', () => { objects.length = 1; free.length = 0; context += 1; clock = null; timing = null; waiting = []; spent = -1; restored() })
   const keep = own => { if (!own) return 0; const i = free.pop() ?? objects.length; objects[i] = own; return i }
   const drop = (i, call) => { if (i) { gl[call](objects[i]); objects[i] = null; free.push(i) } }
   const bytes = (at, n) => new Uint8Array(memory().buffer, at >>> 0, n >>> 0)
   const text = (at, n) => new TextDecoder().decode(bytes(at, n).slice())
   return {
     webgl_ready: () => gl && !gl.isContextLost() && broken !== context ? context : 0,
+    webgl_card: (at, n) => {
+      const full = gl.getExtension('WEBGL_debug_renderer_info') ? gl.getParameter(0x9246) : gl.getParameter(gl.RENDERER)
+      // Chrome wraps the name in the maker and the driver.
+      const name = (/^ANGLE \([^,]*, (.*), [^,]*\)$/.exec(full)?.[1] ?? full ?? '').replace('ANGLE Metal Renderer: ', '')
+      return new TextEncoder().encodeInto(name, bytes(at, n)).written
+    },
+    webgl_time: () => {
+      if (!asked || waiting.length > 3) return
+      asked = false
+      clock ??= gl.getExtension('EXT_disjoint_timer_query_webgl2')
+      if (clock) gl.beginQuery(clock.TIME_ELAPSED_EXT, timing = gl.createQuery())
+    },
+    webgl_time_end: () => { if (timing) { gl.endQuery(clock.TIME_ELAPSED_EXT); waiting.push(timing); timing = null } },
+    webgl_gpu_ms: () => {
+      asked = true
+      while (waiting.length && gl.getQueryParameter(waiting[0], gl.QUERY_RESULT_AVAILABLE)) {
+        const one = waiting.shift()
+        if (!gl.getParameter(clock.GPU_DISJOINT_EXT)) spent = gl.getQueryParameter(one, gl.QUERY_RESULT) / 1e6
+        gl.deleteQuery(one)
+      }
+      return spent
+    },
     webgl_size: (w, h) => { if (canvas.width !== w) canvas.width = w; if (canvas.height !== h) canvas.height = h },
     webgl_program: (va, vn, fa, fn) => {
       const program = gl.createProgram()

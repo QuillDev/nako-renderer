@@ -80,6 +80,11 @@ struct Gpu {
     target_h: u32 = 0
     readback: Block = Block {}
     stage: Stage = Stage {}
+    /// Two times per frame, in steps of `tick` nanoseconds. 0 when the card keeps none.
+    timer: u64 = 0
+    tick: f32 = 0.0
+    timed: bool = false
+    last: gfx.Report = gfx.Report { backend: .Vulkan }
     /// The frame being recorded: whether it goes to the window, on which of its images, and its size.
     shown: bool = false
     page: u64 = 0
@@ -147,6 +152,17 @@ fn Gpu.open(target: gfx.Target) -> Gpu needs { std.Unsafe, Driver } fails { Trou
         z.used = used
     }
     let .Some((_, card, family, format)) = best else { fail .Vulkan }
+    let _ = call(Driver.find(find, instance, c"vkGetPhysicalDeviceProperties"), card, about)
+    let letters: Vec<u8> = []
+    for i in 0..256u64 {
+        let c = (peek32(about + 20 + i / 4 * 4) >> (i % 4 * 8).to_u32()) & 255
+        if c == 0 { break }
+        letters.push(c.to_u8())
+    }
+    let families = z.many([16])
+    let list = z.zeros(16 * 24)
+    let _ = call(Driver.find(find, instance, c"vkGetPhysicalDeviceQueueFamilyProperties"), card, families, list)
+    let tick = if peek32(list + family.to_u64() * 24 + 8) == 0 { 0.0f32 } else { std.f32.from_bits(peek32(about + 720)) }
     let types = z.zeros(520)
     let _ = call(Driver.find(find, instance, c"vkGetPhysicalDeviceMemoryProperties"), card, types)
     let memory: Vec<u32> = [peek32(types + 4 + i * 8) for i in 0..peek32(types).to_u64()]
@@ -211,6 +227,13 @@ fn Gpu.open(target: gfx.Target) -> Gpu needs { std.Unsafe, Driver } fails { Trou
         },
     }
     errdefer g.drop_resources()
+    g.last.card = std.text.from_utf8_lossy(letters)
+    g.tick = tick
+    if tick > 0.0 {
+        let info = g.z.start(11)
+        for v in [0u32, 2, 2, 0] { g.z.u32(v) }
+        g.timer = g.make(Driver.find(find, instance, c"vkCreateQueryPool"), info)?
+    }
     if surface != 0 && (g.f.chain == 0 || g.f.drop_chain == 0 || g.f.chain_images == 0 || g.f.next_image == 0 || g.f.present == 0) { fail .Vulkan }
     g.make_passes(Driver.find(find, instance, c"vkCreateRenderPass"))?
     g.make_layouts(Driver.find(find, instance, c"vkCreateDescriptorSetLayout"), Driver.find(find, instance, c"vkCreatePipelineLayout"), Driver.find(find, instance, c"vkCreateDescriptorPool"))?
@@ -235,7 +258,35 @@ fn Gpu.rest(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
         good(call(g.f.reset, g.device, 1, one))?
         g.busy = false
         g.z.used = 0
+        g.tally()
     }
+}
+/// Reads what the frame that just finished took.
+fn Gpu.tally(mut g: Gpu) needs { std.Unsafe, Driver } {
+    if !g.timed { return }
+    g.timed = false
+    g.last.gpu_ms = .None
+    if g.timer != 0 {
+        let times = g.z.zeros(16)
+        if call(Driver.find(g.find, g.instance, c"vkGetQueryPoolResults"), g.device, g.timer, 0, 2, 16, times, 8, 1) == 0 {
+            let (from, to) = (peek64(times), peek64(times + 8))
+            if to >= from { g.last.gpu_ms = .Some((to - from).to_f32() * g.tick / 1000000.0) }
+        }
+        g.z.used = 0
+    }
+    let (triangles, spots) = (g.stage.triangles, 0u64)
+    for i in 0..g.stage.counts.len() { for k in 0..gfx.MOST_DETAILS {
+        let at = g.stage.counted.at + (i * gfx.MOST_DETAILS + k) * CALL
+        let n = peek32(at + 4).to_u64()
+        spots += n
+        triangles += peek32(at).to_u64() / 3 * n * g.stage.counts[i]
+    } }
+    g.last.calls = .Some(g.stage.calls)
+    g.last.triangles = .Some(triangles)
+    g.last.spots = .Some(spots)
+}
+fn Gpu.stamp(g: Gpu, stage: u64, slot: u64) needs { Driver } {
+    if g.timer != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkCmdWriteTimestamp"), g.commands, stage, g.timer, slot) }
 }
 fn Gpu.record(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
     let info = g.z.start(42)
@@ -653,7 +704,12 @@ fn Gpu.begin(mut g: Gpu, f: gfx.Frame, shown: bool, pw: u32, ph: u32) -> bool ne
     put<gfx.StrokeInst>(base + AT_STROKES, f.strokes())
     put<gfx.ImageInst>(base + AT_IMAGES, f.images())
     put<gfx.TriInst>(base + AT_TRIS, f.tris())
+    g.stage.counts.clear()
+    g.stage.calls = 0
+    g.stage.triangles = 0
     g.record()?
+    if g.timer != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkCmdResetQueryPool"), g.commands, g.timer, 0, 2) }
+    g.stamp(1, 0)
     true
 }
 
@@ -674,6 +730,8 @@ fn Gpu.replace_letters(mut g: Gpu, mask: [u8]) needs { std.Unsafe, Driver } fail
 
 /// Clears, and gets ready for the 2D commands.
 fn Gpu.flat(mut g: Gpu, c: [f32; 4]) needs { std.Unsafe, Driver } {
+    // The scene ends here. What follows also waits for the window, which isn't work.
+    g.stamp(0x2000, 1)
     let (w, h) = (g.draw_w, g.draw_h)
     let clear = g.z.many([bits(c[0]), bits(c[1]), bits(c[2]), bits(c[3])])
     let info = g.z.start(43)
@@ -711,6 +769,7 @@ fn Gpu.finish(mut g: Gpu) -> bool needs { std.Unsafe, Driver } fails { Trouble }
         g.z.u64(g.readback.buffer); g.z.u64(0); g.z.u64(g.readback.size)
         let _ = call(g.f.barrier, g.commands, 0x1000, 0x4000, 0, 0, 0, 1, ready, 0, 0)
     }
+    g.timed = true
     g.sent += 1
     if !g.shown { g.send(0, 0)?; return true }
     let ready = g.pages[g.page].ready
@@ -754,6 +813,7 @@ fn Gpu.drop_resources(mut g: Gpu) needs { std.Unsafe, Driver } {
     g.drop_block(g.atlas_up)
     g.drop_block(g.lists)
     if g.chain != 0 { let _ = call(g.f.drop_chain, g.device, g.chain, 0) }
+    if g.timer != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyQueryPool"), g.device, g.timer, 0) }
     let _ = call(g.f.drop_semaphore, g.device, g.arrived, 0)
     let _ = call(Driver.find(g.find, g.instance, c"vkDestroyDescriptorPool"), g.device, g.pool, 0)
     for v in g.samplers { let _ = call(Driver.find(g.find, g.instance, c"vkDestroySampler"), g.device, v, 0) }

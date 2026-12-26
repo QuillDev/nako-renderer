@@ -97,6 +97,10 @@ pub fn Window.present_frame(mut win: Window, frame: gfx.Frame, mut resources: gf
     draw(mut win.renderer, win.layer, frame, mut resources, mut surface, w, h)
 }
 
+pub fn Window.report(win: Window) -> gfx.Report needs { gfx.Driver } {
+    match win.renderer { .Metal(p) => p.report(), .Bitmap(_) => gfx.Report {} }
+}
+
 priv fn Window.bounds(win: Window) -> Rect needs { AppKit } {
     AppKit.backing(win.view, AppKit.bounds(win.view))
 }

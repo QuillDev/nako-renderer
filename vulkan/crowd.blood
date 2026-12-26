@@ -60,7 +60,7 @@ fn Gpu.load_crowd(mut g: Gpu, slot: u64, spots: [gfx.Spot]) needs { std.Unsafe, 
         let size = n * std.mem.size_of<gfx.Spot>()
         g.stage.crowds[slot].up = g.block(size, 1, 0)?
         g.stage.crowds[slot].spots = g.store(size, 0x22)?
-        g.stage.crowds[slot].picked = g.store(AT_SHOWN + gfx.MOST_DETAILS * n * 4, 0x1a2)?
+        g.stage.crowds[slot].picked = g.store(AT_SHOWN + gfx.MOST_DETAILS * n * 4, 0x1a3)?
         g.stage.crowds[slot].seen = g.store(n * 4, 0x22)?
         g.stage.crowds[slot].count = n
     }
@@ -200,7 +200,7 @@ fn Gpu.pick_crowds(mut g: Gpu, s: gfx.Scene, turn: u32) needs { std.Unsafe, Driv
     let used = g.z.used
     let sight = s.sight()
     // The first draws may still be reading the calls and places the second replace.
-    if turn == 1 { g.settle(0x3, 0x1000, 0x6, 0x1000) }
+    if turn == 1 { g.settle(0x3, 0x1000, 0x1006, 0x1000) }
     for i in 0..s.crowds.len() {
         let d = s.crowds[i]
         let n = g.stage.crowds[d.crowd].count
@@ -236,7 +236,18 @@ fn Gpu.pick_crowds(mut g: Gpu, s: gfx.Scene, turn: u32) needs { std.Unsafe, Driv
         let _ = call(g.stage.c.dispatch, g.commands, (g.stage.crowds[slot].count + 63) / 64, 1, 1)
     }
     g.z.used = used
-    g.settle(0x40, 0x65, 0x800, 0x80e)
+    g.settle(0x40, 0x865, 0x800, 0x180e)
+    for d in s.crowds {
+        if g.stage.crowds[d.crowd].count == 0 { continue }
+        g.z.used = used
+        let size = gfx.MOST_DETAILS * CALL
+        let area = g.z.list([0, g.stage.counts.len() * size, size])
+        let _ = call(g.stage.c.copy, g.commands, g.stage.crowds[d.crowd].picked.buffer, g.stage.counted.buffer, 1, area)
+        g.stage.counts.push(if d.outlined { 2 } else { 1 })
+        g.stage.calls += d.details.len() * (if d.outlined { 2 } else { 1 })
+    }
+    g.z.used = used
+    g.settle(0x1000, 0x2000, 0x1000, 0x4000)
 }
 
 /// Works out the farthest depth in ever bigger blocks of what is drawn so far.

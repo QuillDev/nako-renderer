@@ -18,6 +18,12 @@ pub extern service Metal {
     priv fn retain(object: Object) -> Object = "objc_retain";
     priv fn release(object: Object) = "objc_release";
     priv fn copy(to: u64, @ptr from: [u32], length: u64) -> u64 = "memcpy";
+    priv fn read(@ptr mut to: [u8], from: u64, length: u64) -> u64 = "memcpy";
+    @objc("name") priv fn card(device: Object) -> Option<Object>;
+    @objc("UTF8String") priv fn letters(text: Object) -> u64;
+    @objc("lengthOfBytesUsingEncoding:") priv fn letter_count(text: Object, encoding: u64) -> u64;
+    @objc("GPUStartTime") priv fn started(commands: Object) -> f64;
+    @objc("GPUEndTime") priv fn ended(commands: Object) -> f64;
     priv fn default_device() -> Option<Object> = "MTLCreateSystemDefaultDevice";
 
     @objc("device") priv fn device(layer: Object) -> Option<Object>;
@@ -153,6 +159,7 @@ struct Upload {
     buffer: Option<Object> = .None
     bytes: u64 = 0
     pending: Option<Object> = .None
+    gpu_ms: Option<f32> = .None
 }
 
 /// A dedicated CAMetalLayer and one queue, used on the main thread.
@@ -166,6 +173,7 @@ pub linear struct Presenter {
     priv draw: Draw = Draw {}
     priv next: u64 = 0
     priv open: Recording = Recording {}
+    priv last: gfx.Report = gfx.Report { backend: .Metal }
 }
 
 /// The frame between `begin` and `finish`. `pool` keeps its temporary objects alive.
@@ -199,7 +207,17 @@ pub fn Presenter.open(layer: u64) -> Presenter needs { Metal } fails { Unavailab
     Metal.set_format(target, BGRA_SRGB)
     Metal.framebuffer_only(target, 0)
     Metal.transactional(target, 0)
-    Presenter { layer: Metal.retain(target), device, queue, limit: Metal.limit(device) }
+    Presenter { layer: Metal.retain(target), device, queue, limit: Metal.limit(device), last: gfx.Report { backend: .Metal, card: card(device) } }
+}
+
+fn card(device: Object) -> str needs { Metal } {
+    let name = Metal.card(device) ?? return ""
+    let n = Metal.letter_count(name, 4) // UTF-8
+    let out: Vec<u8> = Vec.filled(n, 0)
+    let at = Metal.letters(name)
+    if at == 0 || n == 0 { return "" }
+    let _ = Metal.read(mut out, at, n)
+    std.text.from_utf8_lossy(out)
 }
 
 /// Wait only before overwriting a buffer the GPU may still be reading.
@@ -208,6 +226,8 @@ fn Upload.finish(mut slot: Upload) -> bool needs { Metal } {
     slot.pending = .None
     Metal.wait(commands)
     let ok = Metal.status(commands) == COMPLETED
+    // Seconds.
+    slot.gpu_ms = if ok { .Some(((Metal.ended(commands) - Metal.started(commands)) * 1000.0).to_f32()) } else { .None }
     Metal.release(commands)
     ok
 }

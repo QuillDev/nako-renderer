@@ -46,6 +46,7 @@ Use a crowd for many things with one shape, such as the blocks of a city. Give `
 | Meshes bent by joints | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Smoothed 3D edges | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Not supported |
 | Crowds: many things with one mesh | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
+| `Renderer.report`: card, GPU time and what was drawn | Tested, software driver | Written | Written | Written, without the size of crowds | Tested in Chrome, software driver | Names the CPU only |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Not supported | Not supported |
 
 ## One desktop app on Windows, Linux and macOS
