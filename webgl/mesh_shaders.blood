@@ -93,8 +93,8 @@ Point place(Corner c_6, float grow) {
     return Point((_e105 * vec4(world, 1.0)), n, c_6.uv, c_6.shift);
 }
 
-vec3 toon(vec3 normal, bool front_2, float shift, vec3 dark, vec3 lit) {
-    vec3 n_1 = (normalize(normal) * (front_2 ? 1.0 : -1.0));
+vec3 toon(vec3 normal, bool front_3, float shift, vec3 dark, vec3 lit) {
+    vec3 n_1 = (normalize(normal) * (front_3 ? 1.0 : -1.0));
     float _e13 = _group_0_binding_1_vs.toon.y;
     float soft = max((1.0 - _e13), 0.001);
     vec4 _e20 = _group_0_binding_0_vs.sun;
@@ -103,9 +103,9 @@ vec3 toon(vec3 normal, bool front_2, float shift, vec3 dark, vec3 lit) {
     return mix(dark, lit, amount);
 }
 
-vec3 turned(vec4 q, vec3 p_3) {
-    vec3 t = (2.0 * cross(q.xyz, p_3));
-    return ((p_3 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_4) {
+    vec3 t = (2.0 * cross(q.xyz, p_4));
+    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_7) {
@@ -207,8 +207,8 @@ smooth in vec2 _vs2fs_location1;
 smooth in float _vs2fs_location2;
 layout(location = 0) out vec4 _fs2p_location0;
 
-vec3 toon(vec3 normal, bool front_2, float shift, vec3 dark, vec3 lit) {
-    vec3 n = (normalize(normal) * (front_2 ? 1.0 : -1.0));
+vec3 toon(vec3 normal, bool front_3, float shift, vec3 dark, vec3 lit) {
+    vec3 n = (normalize(normal) * (front_3 ? 1.0 : -1.0));
     float _e13 = _group_0_binding_1_fs.toon.y;
     float soft = max((1.0 - _e13), 0.001);
     vec4 _e20 = _group_0_binding_0_fs.sun;
@@ -217,9 +217,9 @@ vec3 toon(vec3 normal, bool front_2, float shift, vec3 dark, vec3 lit) {
     return mix(dark, lit, amount);
 }
 
-vec3 turned(vec4 q, vec3 p_3) {
-    vec3 t = (2.0 * cross(q.xyz, p_3));
-    return ((p_3 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_4) {
+    vec3 t = (2.0 * cross(q.xyz, p_4));
+    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_7) {
@@ -349,8 +349,8 @@ Point place(Corner c_6, float grow) {
     return Point((_e105 * vec4(world, 1.0)), n, c_6.uv, c_6.shift);
 }
 
-vec3 toon(vec3 normal, bool front_2, float shift, vec3 dark, vec3 lit) {
-    vec3 n_1 = (normalize(normal) * (front_2 ? 1.0 : -1.0));
+vec3 toon(vec3 normal, bool front_3, float shift, vec3 dark, vec3 lit) {
+    vec3 n_1 = (normalize(normal) * (front_3 ? 1.0 : -1.0));
     float _e13 = _group_0_binding_1_vs.toon.y;
     float soft = max((1.0 - _e13), 0.001);
     vec4 _e20 = _group_0_binding_0_vs.sun;
@@ -359,9 +359,9 @@ vec3 toon(vec3 normal, bool front_2, float shift, vec3 dark, vec3 lit) {
     return mix(dark, lit, amount);
 }
 
-vec3 turned(vec4 q, vec3 p_3) {
-    vec3 t = (2.0 * cross(q.xyz, p_3));
-    return ((p_3 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_4) {
+    vec3 t = (2.0 * cross(q.xyz, p_4));
+    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_7) {
@@ -457,9 +457,9 @@ smooth in vec2 _vs2fs_location1;
 smooth in float _vs2fs_location2;
 layout(location = 0) out vec4 _fs2p_location0;
 
-vec3 turned(vec4 q, vec3 p_3) {
-    vec3 t = (2.0 * cross(q.xyz, p_3));
-    return ((p_3 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_4) {
+    vec3 t = (2.0 * cross(q.xyz, p_4));
+    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_7) {
@@ -553,9 +553,9 @@ smooth out float _vs2fs_location2;
 flat out vec3 _vs2fs_location3;
 flat out vec3 _vs2fs_location4;
 
-vec3 turned(vec4 q, vec3 p_3) {
-    vec3 t = (2.0 * cross(q.xyz, p_3));
-    return ((p_3 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_4) {
+    vec3 t = (2.0 * cross(q.xyz, p_4));
+    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_7) {
@@ -662,8 +662,8 @@ flat in vec3 _vs2fs_location3;
 flat in vec3 _vs2fs_location4;
 layout(location = 0) out vec4 _fs2p_location0;
 
-vec3 toon(vec3 normal, bool front_2, float shift, vec3 dark, vec3 lit) {
-    vec3 n = (normalize(normal) * (front_2 ? 1.0 : -1.0));
+vec3 toon(vec3 normal, bool front_3, float shift, vec3 dark, vec3 lit) {
+    vec3 n = (normalize(normal) * (front_3 ? 1.0 : -1.0));
     float _e13 = _group_0_binding_1_fs.toon.y;
     float soft = max((1.0 - _e13), 0.001);
     vec4 _e20 = _group_0_binding_0_fs.sun;
@@ -672,9 +672,9 @@ vec3 toon(vec3 normal, bool front_2, float shift, vec3 dark, vec3 lit) {
     return mix(dark, lit, amount);
 }
 
-vec3 turned(vec4 q, vec3 p_3) {
-    vec3 t = (2.0 * cross(q.xyz, p_3));
-    return ((p_3 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_4) {
+    vec3 t = (2.0 * cross(q.xyz, p_4));
+    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_7) {
@@ -789,9 +789,9 @@ smooth out float _vs2fs_location2;
 flat out vec3 _vs2fs_location3;
 flat out vec3 _vs2fs_location4;
 
-vec3 turned(vec4 q, vec3 p_3) {
-    vec3 t = (2.0 * cross(q.xyz, p_3));
-    return ((p_3 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_4) {
+    vec3 t = (2.0 * cross(q.xyz, p_4));
+    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_7) {
@@ -821,6 +821,117 @@ void main() {
     _vs2fs_location3 = _e9.color;
     _vs2fs_location4 = _e9.shade;
     gl_Position.yz = vec2(-gl_Position.y, gl_Position.z * 2.0 - gl_Position.w);
+    return;
+}
+
+"""
+
+const CROWD_PLAIN_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Scene {
+    mat4x4 view_proj;
+    vec4 sun;
+};
+struct Draw {
+    mat4x4 model;
+    vec4 color;
+    vec4 shade;
+    vec4 edge;
+    vec4 toon;
+};
+struct Spot {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+struct Pose {
+    mat4x4 joints[256];
+};
+struct Corner {
+    vec3 pos;
+    vec3 normal;
+    vec2 uv;
+    float edge;
+    float shift;
+    vec4 joints;
+    vec4 weights;
+};
+struct Point {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+};
+struct Member {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec3 color;
+    vec3 shade;
+};
+struct Own {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+layout(std140) uniform Scene_block_0Fragment { Scene _group_0_binding_0_fs; };
+
+layout(std140) uniform Draw_block_1Fragment { Draw _group_0_binding_1_fs; };
+
+smooth in vec3 _vs2fs_location0;
+smooth in vec2 _vs2fs_location1;
+smooth in float _vs2fs_location2;
+flat in vec3 _vs2fs_location3;
+flat in vec3 _vs2fs_location4;
+layout(location = 0) out vec4 _fs2p_location0;
+
+vec3 toon(vec3 normal, bool front_3, float shift, vec3 dark, vec3 lit) {
+    vec3 n = (normalize(normal) * (front_3 ? 1.0 : -1.0));
+    float _e13 = _group_0_binding_1_fs.toon.y;
+    float soft = max((1.0 - _e13), 0.001);
+    vec4 _e20 = _group_0_binding_0_fs.sun;
+    float _e26 = _group_0_binding_1_fs.toon.x;
+    float amount = clamp(((((dot(n, _e20.xyz) + _e26) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
+    return mix(dark, lit, amount);
+}
+
+vec3 turned(vec4 q, vec3 p_4) {
+    vec3 t = (2.0 * cross(q.xyz, p_4));
+    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_7) {
+    vec3 v = (vec4(c_7 & 0xFFu, c_7 >> 8 & 0xFFu, c_7 >> 16 & 0xFFu, c_7 >> 24) / 255.0).xyz;
+    return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
+}
+
+Member join(Corner c_8, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_8.normal / s.size));
+    vec3 n_1 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_8.pos * s.size));
+    vec3 world = ((s.at + _e14) + (n_1 * grow_1));
+    mat4x4 _e20 = _group_0_binding_0_fs.view_proj;
+    vec3 _e27 = linear(s.color);
+    vec3 _e29 = linear(s.shade);
+    return Member((_e20 * vec4(world, 1.0)), n_1, c_8.uv, c_8.shift, _e27, _e29);
+}
+
+void main() {
+    Member p_3 = Member(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
+    bool front_2 = gl_FrontFacing;
+    vec4 _e6 = _group_0_binding_1_fs.shade;
+    vec4 _e12 = _group_0_binding_1_fs.color;
+    vec3 _e16 = toon(p_3.normal, front_2, p_3.shift, (_e6.xyz * p_3.shade), (_e12.xyz * p_3.color));
+    _fs2p_location0 = vec4(_e16, 1.0);
     return;
 }
 

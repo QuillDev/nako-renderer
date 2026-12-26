@@ -100,14 +100,14 @@ Point place(
 
 metal::float3 toon(
     metal::float3 normal,
-    bool front_2,
+    bool front_3,
     float shift,
     metal::float3 dark,
     metal::float3 lit,
     constant Scene& scene,
     constant Draw& item
 ) {
-    metal::float3 n_1 = metal::normalize(normal) * (front_2 ? 1.0 : -1.0);
+    metal::float3 n_1 = metal::normalize(normal) * (front_3 ? 1.0 : -1.0);
     float _e13 = item.toon.y;
     float soft = metal::max(1.0 - _e13, 0.001);
     metal::float4 _e20 = scene.sun;
@@ -118,10 +118,10 @@ metal::float3 toon(
 
 metal::float3 turned(
     metal::float4 q,
-    metal::float3 p_3
+    metal::float3 p_4
 ) {
-    metal::float3 t = 2.0 * metal::cross(q.xyz, p_3);
-    return (p_3 + (t * q.w)) + metal::cross(q.xyz, t);
+    metal::float3 t = 2.0 * metal::cross(q.xyz, p_4);
+    return (p_4 + (t * q.w)) + metal::cross(q.xyz, t);
 }
 
 metal::float3 linear(
@@ -423,6 +423,31 @@ fragment crowd_fsOutput crowd_fs(
     metal::float3 dark_2 = (_e24.xyz * d_1.shade.xyz) * p_2.shade;
     metal::float3 _e34 = toon(p_2.normal, front_1, p_2.shift, dark_2, lit_2.xyz, scene, item);
     return crowd_fsOutput { metal::float4(_e34, 1.0) };
+}
+
+
+struct crowd_plain_fsInput {
+    metal::float3 normal_1 [[user(loc0), center_perspective]];
+    metal::float2 uv [[user(loc1), center_perspective]];
+    float shift_1 [[user(loc2), center_perspective]];
+    metal::float3 color [[user(loc3), flat]];
+    metal::float3 shade [[user(loc4), flat]];
+};
+struct crowd_plain_fsOutput {
+    metal::float4 member_9 [[color(0)]];
+};
+fragment crowd_plain_fsOutput crowd_plain_fs(
+  crowd_plain_fsInput varyings_9 [[stage_in]]
+, metal::float4 at_3 [[position]]
+, bool front_2 [[front_facing]]
+, constant Scene& scene [[buffer(0)]]
+, constant Draw& item [[buffer(1)]]
+) {
+    const Member p_3 = { at_3, varyings_9.normal_1, varyings_9.uv, varyings_9.shift_1, {}, varyings_9.color, varyings_9.shade };
+    metal::float4 _e6 = item.shade;
+    metal::float4 _e12 = item.color;
+    metal::float3 _e16 = toon(p_3.normal, front_2, p_3.shift, _e6.xyz * p_3.shade, _e12.xyz * p_3.color, scene, item);
+    return crowd_plain_fsOutput { metal::float4(_e16, 1.0) };
 }
 """
 

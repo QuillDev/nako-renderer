@@ -33,9 +33,9 @@ void main() {
 """
 
 @derive(Copy)
-struct Shape { array: u32 = 0, points: u32 = 0, indices: u32 = 0, count: u32 = 0, ball: gfx.Ball = gfx.Ball {} }
-/// `groups` were made for a mesh of the size `ball`, and `stale` are the spots changed since.
-struct Crowd { buffer: u32 = 0, count: u64 = 0, ball: gfx.Ball = gfx.Ball {}, groups: Vec<gfx.Group> = [], stale: Vec<(u64, u64)> = [] }
+struct Shape { array: u32 = 0, points: u32 = 0, indices: u32 = 0, count: u32 = 0, ball: gfx.Ball = gfx.Ball {}, half: [f32; 4] = [0.0; 4] }
+/// `groups` were made for a mesh of the size `ball`, and `stale` are the spots changed since. `big` are the ones worth looking behind.
+struct Crowd { buffer: u32 = 0, count: u64 = 0, ball: gfx.Ball = gfx.Ball {}, groups: Vec<gfx.Group> = [], stale: Vec<(u64, u64)> = [], big: Vec<u32> = [] }
 @derive(Copy)
 struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 0, texture: u32 = 0, w: u32 = 0, h: u32 = 0, samples: u32 = 0 }
 
@@ -43,7 +43,7 @@ struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 
 struct Canvas {
     /// The context everything here belongs to. Nothing made in a lost one can be used or deleted in the next.
     context: u32
-    mesh: u32 = 0, edge: u32 = 0, crowd: u32 = 0, crowd_edge: u32 = 0, image: u32 = 0
+    mesh: u32 = 0, edge: u32 = 0, crowd: u32 = 0, crowd_plain: u32 = 0, crowd_edge: u32 = 0, image: u32 = 0
     rect: u32 = 0, part: u32 = 0, tint: u32 = 0
     empty: u32 = 0, uniforms: u32 = 0, poses: u32 = 0, white: u32 = 0, sheet: u32 = 0
     target: Target = Target {}
@@ -96,9 +96,10 @@ fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.mesh = mesh_program(MESH_VS, MESH_FS)
     r.edge = mesh_program(EDGE_VS, EDGE_FS)
     r.crowd = mesh_program(CROWD_OWN_VS, CROWD_FS)
+    r.crowd_plain = mesh_program(CROWD_OWN_VS, CROWD_PLAIN_FS)
     r.crowd_edge = mesh_program(CROWD_OWN_EDGE_VS, EDGE_FS)
     r.image = program(IMAGE_VS, IMAGE_FS)
-    if r.mesh == 0 || r.edge == 0 || r.crowd == 0 || r.crowd_edge == 0 || r.image == 0 { return false }
+    if r.mesh == 0 || r.edge == 0 || r.crowd == 0 || r.crowd_plain == 0 || r.crowd_edge == 0 || r.image == 0 { return false }
     r.rect = uniform(r.image, "rect")
     r.part = uniform(r.image, "part")
     r.tint = uniform(r.image, "tint")
@@ -117,7 +118,7 @@ fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
 }
 
 fn shape(m: gfx.Mesh) -> Shape needs { Gl } {
-    let s = Shape { array: Gl.create_vertex_array(), points: Gl.create_buffer(), indices: Gl.create_buffer(), count: m.indices.len().to_u32(), ball: m.ball() }
+    let s = Shape { array: Gl.create_vertex_array(), points: Gl.create_buffer(), indices: Gl.create_buffer(), count: m.indices.len().to_u32(), ball: m.ball(), half: m.half(false) }
     let stride = std.mem.size_of<gfx.MeshPoint>()
     Gl.bind_vertex_array(s.array)
     Gl.bind_buffer(ARRAY, s.points)
@@ -167,7 +168,7 @@ fn Canvas.set_spots(mut r: Canvas, slot: u64, from: u64, spots: [gfx.Spot]) need
 
 /// Brings a crowd's groups up to date with its spots.
 fn Crowd.sort_out(mut c: Crowd, spots: [gfx.Spot], ball: gfx.Ball) {
-    if c.groups.is_empty() || c.ball.r != ball.r || c.ball.at != ball.at { c.groups = gfx.groups(spots, ball); c.ball = ball }
+    if c.groups.is_empty() || c.ball.r != ball.r || c.ball.at != ball.at { c.groups = gfx.groups(spots, ball); c.ball = ball; c.big = gfx.biggest(spots) }
     else {
         for (from, to) in c.stale {
             let first = from / gfx.GROUP
@@ -197,7 +198,7 @@ fn Canvas.release(r: Canvas) needs { Gl } {
     Gl.delete_buffer(r.uniforms)
     Gl.delete_buffer(r.poses)
     Gl.delete_vertex_array(r.empty)
-    for p in [r.mesh, r.edge, r.crowd, r.crowd_edge, r.image] { Gl.delete_program(p) }
+    for p in [r.mesh, r.edge, r.crowd, r.crowd_plain, r.crowd_edge, r.image] { Gl.delete_program(p) }
 }
 
 fn Canvas.fit(mut r: Canvas, w: u32, h: u32, samples: u32) -> bool needs { Gl } {
@@ -223,11 +224,13 @@ fn Canvas.picture(r: Canvas, slot: Option<u64>) -> u32 {
 
 /// `first` is where the crowds' colours start in the uniforms.
 fn Canvas.draw_crowds(r: Canvas, s: gfx.Scene, outline: bool, first: u64, runs: [Vec<gfx.Run>]) needs { Gl } {
-    Gl.use_program(if outline { r.crowd_edge } else { r.crowd })
     let step = std.mem.size_of<gfx.Spot>().to_u32()
     for i in 0..s.crowds.len() {
         let d = s.crowds[i]
         if runs[i].is_empty() || outline && !d.outlined { continue }
+        let is_plain = d.picture.is_none() && d.shade_picture.is_none() && d.inst.color[3] >= 0.5
+        Gl.use_program(if outline { r.crowd_edge } else if is_plain { r.crowd_plain } else { r.crowd })
+        if !outline { Gl.toggle(CULL_FACE, if d.closed { 1 } else { 0 }); Gl.cull_face(BACK) }
         Gl.bind_buffer_range(UNIFORMS, 1, r.uniforms, ((first + i) * STEP * 4).to_u32(), 128)
         Gl.bind_texture(1, r.picture(d.shade_picture))
         Gl.bind_texture(0, r.picture(d.picture))
@@ -242,6 +245,7 @@ fn Canvas.draw_crowds(r: Canvas, s: gfx.Scene, outline: bool, first: u64, runs: 
             Gl.draw_many(own.count, (one.to - one.from).to_u32())
         }
     }
+    Gl.cull_face(FRONT)
 }
 
 /// `around` is the linear colour of what the scene doesn't cover, when it goes straight to the canvas.
@@ -265,7 +269,9 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], aroun
     let runs: Vec<Vec<gfx.Run>> = []
     for c in s.crowds {
         r.crowds[c.crowd].sort_out(crowds[c.crowd], r.shapes[c.details[0].mesh].ball)
-        let own = sight.runs(r.crowds[c.crowd].groups, r.crowds[c.crowd].count, c.details)
+        let shape = r.shapes[c.details[0].mesh]
+        let shadows = if c.fills { sight.shadows(crowds[c.crowd], r.crowds[c.crowd].big, shape.ball, shape.half) } else { [] }
+        let own = sight.runs(r.crowds[c.crowd].groups, r.crowds[c.crowd].count, c.details, shadows)
         let times: u64 = if c.outlined { 2 } else { 1 }
         for one in own {
             r.calls += times

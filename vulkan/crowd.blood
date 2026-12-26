@@ -275,12 +275,12 @@ fn Gpu.sum_depth(mut g: Gpu, w: u32, h: u32) needs { std.Unsafe, Driver } {
 fn Gpu.draw_crowds(mut g: Gpu, s: gfx.Scene, kind: u64) needs { std.Unsafe, Driver } {
     if s.crowds.is_empty() || g.stage.crowds.is_empty() { return }
     let used = g.z.used
-    let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.pipelines[2 + kind])
     for i in 0..s.crowds.len() {
         let d = s.crowds[i]
         let n = g.stage.crowds[d.crowd].count
         if n == 0 || kind == 1 && !d.outlined { continue }
         g.z.used = used
+        let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.pipelines[if kind == 0 && d.closed { 4 } else { 2 + kind }])
         let hand = g.z.list([g.stage.crowds[d.crowd].set, g.picture_or_white(d.picture), g.picture_or_white(d.shade_picture)])
         let offset = g.z.many([((gfx.MOST_DRAWS + i) * DRAW_STEP).to_u32(), 0])
         let _ = call(g.f.use_sets, g.commands, 0, g.stage.layout, 0, 3, hand, 2, offset)

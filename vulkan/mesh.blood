@@ -30,7 +30,8 @@ struct Stage {
     passes: [u64; 3] = [0; 3]
     set_layout: u64 = 0
     layout: u64 = 0
-    pipelines: [u64; 4] = [0; 4]
+    /// Meshes, their outlines, crowds and theirs, then closed crowds.
+    pipelines: [u64; 5] = [0; 5]
     crowds: Vec<Crowd> = []
     c: CrowdCalls = CrowdCalls { copy: 0, update: 0, dispatch: 0, draw: 0, fill: 0 }
     pick_set: u64 = 0
@@ -75,7 +76,7 @@ fn Gpu.load_mesh(mut g: Gpu, slot: u64, m: gfx.Mesh) needs { std.Unsafe, Driver 
 fn Gpu.find(g: Gpu, name: std.ffi.CStr) -> u64 needs { Driver } fails { Trouble } { need(Driver.find(g.find, g.instance, name))? }
 
 fn Gpu.make_stage(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
-    if g.stage.pipelines[3] != 0 { return }
+    if g.stage.pipelines[4] != 0 { return }
     g.stage.f = MeshCalls { vertices: g.find(c"vkCmdBindVertexBuffers")?, indices: g.find(c"vkCmdBindIndexBuffer")?, draw: g.find(c"vkCmdDrawIndexed")? }
     for i in 0..3u64 {
         if g.stage.passes[i] != 0 { continue }
@@ -144,10 +145,10 @@ fn Gpu.make_mesh_pipelines(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trou
     g.z.u32(0); g.z.u64(size); g.z.u64(code)
     let shader = g.make(g.find(c"vkCreateShaderModule")?, info)?
     defer { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyShaderModule"), g.device, shader, 0) }
-    let corners: [std.ffi.CStr; 4] = [c"mesh_vs", c"edge_vs", c"crowd_vs", c"crowd_edge_vs"]
-    let paint: [std.ffi.CStr; 4] = [c"mesh_fs", c"edge_fs", c"crowd_fs", c"edge_fs"]
+    let corners: [std.ffi.CStr; 5] = [c"mesh_vs", c"edge_vs", c"crowd_vs", c"crowd_edge_vs", c"crowd_vs"]
+    let paint: [std.ffi.CStr; 5] = [c"mesh_fs", c"edge_fs", c"crowd_fs", c"edge_fs", c"crowd_fs"]
     let used = g.z.used
-    for kind in 0..4u64 {
+    for kind in 0..5u64 {
         if g.stage.pipelines[kind] != 0 { continue }
         g.z.used = used
         let stages = g.z.start(18)
@@ -165,7 +166,7 @@ fn Gpu.make_mesh_pipelines(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trou
         g.z.u32(0); g.z.u32(1); g.z.u64(0); g.z.u32(1); g.z.u64(0)
         // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
         let raster = g.z.start(23)
-        for v in [0u32, 0, 0, 0, (kind % 2).to_u32(), 0, 0, 0, 0, 0, bits(1.0)] { g.z.u32(v) }
+        for v in [0u32, 0, 0, 0, if kind == 4 { 2 } else { (kind % 2).to_u32() }, 0, 0, 0, 0, 0, bits(1.0)] { g.z.u32(v) }
         let samples = g.z.start(24)
         for v in [0u32, SAMPLES, 0, 0] { g.z.u32(v) }
         g.z.u64(0); g.z.u32(0); g.z.u32(0)

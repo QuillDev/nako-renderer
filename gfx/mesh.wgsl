@@ -128,3 +128,8 @@ struct Own {
     let dark = textureSampleLevel(shade_map, shade_samp, uv, 0.0).rgb * d.shade.rgb * p.shade;
     return vec4<f32>(toon(p.normal, front, p.shift, dark, lit.rgb), 1.0);
 }
+
+// For a crowd without pictures. Leaving pixels out would keep the card from skipping covered ones early.
+@fragment fn crowd_plain_fs(p: Member, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return vec4<f32>(toon(p.normal, front, p.shift, item.shade.rgb * p.shade, item.color.rgb * p.color), 1.0);
+}
