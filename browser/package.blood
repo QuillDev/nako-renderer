@@ -1,0 +1,8 @@
+/// WebGPU or Canvas 2D. The page supplies the calls with browser.js.
+Package {
+    name: "browser"
+    version: "0.1.0"
+    caps: []
+    deps: [Dep { name: "gfx" }, Dep { name: "paint" }]
+    ffi: Ffi { symbols: ["browser_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

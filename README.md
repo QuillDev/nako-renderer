@@ -18,14 +18,34 @@ fn run() needs { gfx.Driver } {
 }
 ```
 
-The layers are `vulkan.Renderer`, `metal.Renderer`, `webgl.Renderer` and `gfx.Driver.Cpu`. Close an open renderer with `gfx.Renderer.close`.
+The layers are `vulkan.Renderer`, `metal.Renderer`, `webgl.Renderer`, `browser.Renderer` and `gfx.Driver.Cpu`. Close an open renderer with `gfx.Renderer.close`.
 
 | Package | Draws with |
 |---|---|
 | `vulkan` | Vulkan on Windows, Linux and Android |
 | `metal` | Metal on macOS |
+| `browser` | WebGPU or Canvas 2D for 2D commands, with scenes drawn on the CPU |
 | `webgl` | WebGL 2 in a browser. Frames with 2D commands other than images are drawn on the CPU and shown as a picture |
 | `gfx`, `paint` | The CPU, with no driver |
+
+### Draw in a browser
+
+Use `browser`, `gfx` and `paint` in your workspace. Allow FFI for `browser`. At the Wasm entry point use `provide { browser.Canvas } { provide { browser.Renderer } { run() } }`. Pass `.Canvas` to `gfx.show`. Keep the renderer and resources from frame to frame. Retry on the next animation frame when it returns `Some(false)`.
+
+Run `browser/copy.sh OUTPUT_DIR` and serve the directory alongside the Wasm file over HTTPS or localhost. The page opens one renderer per canvas and instance:
+
+```js
+import { openBrowser } from './browser.js'
+let wasm
+const renderer = await openBrowser(document.querySelector('canvas'), () => wasm.memory)
+const bytes = await (await fetch('app.wasm')).arrayBuffer()
+wasm = (await WebAssembly.instantiate(bytes, { env: renderer.imports })).instance.exports
+wasm.__wasm_call_ctors()
+```
+
+Call the app's exported drawing function from the page. Close the Blood renderer before `renderer.close()` on teardown. Pass a third argument to `openBrowser` to handle device loss by restarting the app. GPU completion is asynchronous: `wait` does not block and `report` only identifies the backend.
+
+`renderer.js` also accepts UI frames with text runs in place of pre-shaped glyphs. Both paths use the same ordered drawing commands. The renderer tries WebGPU before claiming the canvas, then Canvas 2D if unavailable. Canvas approximates effects such as glass, triangle gradients and image tints. For GPU-rendered 3D use `webgl` instead.
 
 ### Draw a crowd
 
@@ -58,6 +78,12 @@ Put `gfx.Trace.start("Name")` and `gfx.Trace.stop()` around a part of a frame, a
 | Scenes without `smooth` | Stays smooth | Stays smooth | Stays smooth | Stays smooth | Tested in Chrome, software driver | Always rough |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
 | Leaving out the backs of `closed` crowds | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Draws them |
+
+| Browser renderer | WebGPU | Canvas 2D |
+|---|---|---|
+| UI frames, text, clipping and overlays | Tested in Chromium, software driver | Tested in Chromium and Firefox, including denied WebGPU in Chromium |
+| `gfx.show`, ordered quads, picture slot zero, glyph mask and scene background | Tested in Chromium, software driver | Tested in Chromium |
+| 3D meshes and crowds | Written, CPU rasterization | Written, CPU rasterization |
 
 ## One desktop app on Windows, Linux and macOS
 

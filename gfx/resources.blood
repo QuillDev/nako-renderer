@@ -2,7 +2,7 @@ namespace gfx
 
 /// What drew a frame.
 @derive(Copy, Eq, Show)
-pub enum Backend { Vulkan, Cpu, Metal, WebGl }
+pub enum Backend { Vulkan, Cpu, Metal, WebGl, WebGpu, Canvas2D }
 
 const SLOTS: u64 = PICTURES + OUTSIDE
 

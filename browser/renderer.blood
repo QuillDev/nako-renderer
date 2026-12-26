@@ -1,0 +1,67 @@
+namespace browser
+
+/// One canvas per instance. The page opens it before starting WebAssembly.
+pub extern service Canvas {
+    fn gpu() -> u32 = "browser_gpu";
+    fn open() -> u32 = "browser_open";
+    fn close() = "browser_close";
+    fn picture(slot: u32, @ptr px: [u8], w: u32, h: u32) -> u32 = "browser_picture";
+    fn atlas(@ptr mask: [u8]) = "browser_atlas";
+    fn begin(w: u32, h: u32, x: u32, y: u32, scale: f32, clear: u32) -> u32 = "browser_begin";
+    fn flat(@ptr quads: [gfx.QuadInst], nq: u32, @ptr tris: [gfx.TriInst], nt: u32,
+        @ptr strokes: [gfx.StrokeInst], ns: u32, @ptr glyphs: [gfx.GlyphInst], ng: u32,
+        @ptr images: [gfx.ImageInst], ni: u32, @ptr clips: [gfx.ClipRect], nc: u32) = "browser_flat";
+    fn step(kind: u32, first: u32, count: u32, slot: u32) = "browser_step";
+    fn finish() -> u32 = "browser_finish";
+}
+
+fn upload(slot: u64, b: paint.Bitmap) needs { Canvas } fails { gfx.Lost } {
+    if Canvas.picture(slot.to_u32(), b.px, b.w.to_u32(), b.h.to_u32()) == 0 { fail gfx.Lost {} }
+}
+fn step(what: gfx.Kind, from: u64, to: u64, slot: u64 = 0) needs { Canvas } {
+    Canvas.step(what.index().to_u32(), from.to_u32(), (to - from).to_u32(), slot.to_u32())
+}
+fn backend() -> gfx.Backend needs { Canvas } { if Canvas.gpu() != 0 { .WebGpu } else { .Canvas2D } }
+
+pub layer Renderer: gfx.Driver needs { Canvas } {
+    fn backend() -> gfx.Backend { browser.backend() }
+    fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
+        if !(target is .Canvas) || Canvas.open() == 0 { fail gfx.Lost {} }
+        1
+    }
+    fn close(_state: u64) { Canvas.close() }
+    fn picture(_state: u64, slot: u64, b: paint.Bitmap) fails { gfx.Lost } { upload(slot, b)? }
+    // Scene.raster reads the latest meshes, pictures and crowds from Resources.
+    fn mesh(_state: u64, _slot: u64, _m: gfx.Mesh) {}
+    fn crowd(_state: u64, _slot: u64, _spots: [gfx.Spot]) {}
+    fn respot(_state: u64, _slot: u64, _from: u64, _spots: [gfx.Spot]) {}
+    fn atlas(_state: u64, mask: [u8]) { Canvas.atlas(mask) }
+    fn begin(_state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } {
+        let (x, y, scale) = f.viewport()
+        let status = Canvas.begin(w, h, x, y, scale, f.clear_pixel())
+        if status > 1 { fail gfx.Lost {} }
+        status == 1
+    }
+    fn scene(_state: u64, s: gfx.Scene, own: gfx.Resources) fails { gfx.Lost } {
+        upload(gfx.SCENE, s.raster(own.meshes(), own.pictures(), own.crowds()))?
+    }
+    fn flat(_state: u64, f: gfx.Frame) {
+        Canvas.flat(f.quads(), f.quads().len().to_u32(), f.tris(), f.tris().len().to_u32(),
+            f.strokes(), f.strokes().len().to_u32(), f.glyphs(), f.glyphs().len().to_u32(),
+            f.images(), f.images().len().to_u32(), f.clips(), f.clips().len().to_u32())
+    }
+    fn quads(_state: u64, _f: gfx.Frame, from: u64, to: u64) { step(.Quad, from, to) }
+    fn holes(_state: u64, _f: gfx.Frame, from: u64, to: u64) { step(.Hole, from, to) }
+    fn triangles(_state: u64, _f: gfx.Frame, from: u64, to: u64) { step(.Tri, from, to) }
+    fn strokes(_state: u64, _f: gfx.Frame, from: u64, to: u64) { step(.Stroke, from, to) }
+    fn glyphs(_state: u64, _f: gfx.Frame, own: gfx.Resources, from: u64, to: u64) {
+        if !own.mask().is_empty() { step(.Glyph, from, to) }
+    }
+    fn images(_state: u64, f: gfx.Frame, _own: gfx.Resources, slot: u64, from: u64, to: u64) {
+        if slot != gfx.SCENE || f.scene_view().is_some() { step(.Image, from, to, slot) }
+    }
+    fn finish(_state: u64) -> bool { Canvas.finish() != 0 }
+    fn report(_state: u64, _detailed: bool) -> gfx.Report { gfx.Report { backend: browser.backend() } }
+    // The browser only reports GPU completion asynchronously.
+    fn wait(_state: u64) {}
+}
