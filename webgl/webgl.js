@@ -1,13 +1,17 @@
 // The WebGL 2 calls `gl.blood` declares, one for one. Objects go by number, and 0 is none.
-export function webgl(canvas, memory) {
+// `restored` runs when the browser gives a lost context back, so the app can draw again.
+export function webgl(canvas, memory, restored = () => {}) {
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: true })
   const objects = [null], free = []
+  let context = 1
+  canvas.addEventListener('webglcontextlost', v => v.preventDefault())
+  canvas.addEventListener('webglcontextrestored', () => { objects.length = 1; free.length = 0; context += 1; restored() })
   const keep = own => { if (!own) return 0; const i = free.pop() ?? objects.length; objects[i] = own; return i }
   const drop = (i, call) => { if (i) { gl[call](objects[i]); objects[i] = null; free.push(i) } }
   const bytes = (at, n) => new Uint8Array(memory().buffer, at >>> 0, n >>> 0)
   const text = (at, n) => new TextDecoder().decode(bytes(at, n).slice())
   return {
-    webgl_ready: () => gl && !gl.isContextLost() ? 1 : 0,
+    webgl_ready: () => gl && !gl.isContextLost() ? context : 0,
     webgl_size: (w, h) => { if (canvas.width !== w) canvas.width = w; if (canvas.height !== h) canvas.height = h },
     webgl_program: (va, vn, fa, fn) => {
       const program = gl.createProgram()
