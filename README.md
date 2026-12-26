@@ -59,7 +59,10 @@ fn run() needs { gfx.Driver } {
 |---|---|---|
 | UI frames, text, clipping and overlays | Tested in Chromium, software driver | Tested in Chromium and Firefox, including denied WebGPU in Chromium |
 | `gfx.show`, ordered quads, picture slot zero, glyph mask and scene background | Tested in Chromium, software driver | Tested in Chromium |
-| 3D meshes and crowds | Written, CPU rasterization | Written, CPU rasterization |
+| 3D meshes, joints, outlines and crowds | Tested in Chrome, software driver | Written, CPU rasterization |
+| Skipping what is hidden in a crowd | Tested in Chrome, software driver | Not supported |
+| `Report.passes`: GPU time by part | Tested in Chrome, software driver | Not supported |
+| Opening a lost card again | Tested in Chrome, software driver | Not needed |
 
 </details>
 

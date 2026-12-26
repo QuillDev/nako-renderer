@@ -2,26 +2,31 @@ import { createWebGPU } from './draw.js'
 import { prepare } from './frame.js'
 import { createPictures } from './pictures.js'
 
+const load = async name => {
+  const response = await fetch(new URL(name, import.meta.url))
+  if (!response.ok) throw Error(`${name} is missing`)
+  return response.text()
+}
+
 // A canvas can't change context types once claimed. Probe WebGPU before touching it.
-async function connect(canvas) {
+async function connect(canvas, scenes) {
   let device
   try {
     const adapter = await navigator.gpu?.requestAdapter()
     if (!adapter) return null
-    device = await adapter.requestDevice()
-    const response = await fetch(new URL('shaders.wgsl', import.meta.url))
-    if (response.ok) {
-      const code = await response.text()
-      const context = canvas.getContext('webgpu')
-      if (context) return { device, context, code }
-    }
+    device = await adapter.requestDevice({ requiredFeatures: ['timestamp-query'].filter(f => adapter.features.has(f)) })
+    const [code, mesh, cull, depth] = await Promise.all(['shaders', ...scenes ? ['mesh', 'cull', 'depth'] : []].map(name => load(`${name}.wgsl`)))
+    const context = canvas.getContext('webgpu')
+    if (context) return { device, context, code, scenes: scenes && { mesh, cull, depth }, card: adapter.info }
   } catch { /* WebGPU can be present but denied by browser policy. */ }
   device?.destroy()
   return null
 }
 
-export async function openRenderer(canvas, { redraw = () => {}, lost = console.error } = {}) {
-  const gpu = await connect(canvas)
+// `scenes` gets ready for 3D. With `needsGpu` it returns null without WebGPU and leaves the canvas unclaimed.
+export async function openRenderer(canvas, { redraw = () => {}, lost = console.error, scenes = false, needsGpu = false } = {}) {
+  const gpu = await connect(canvas, scenes)
+  if (!gpu && needsGpu) return null
   const pictures = createPictures(redraw)
   let closed = false
   let draw
