@@ -113,9 +113,10 @@ pub fn Window.pointer_drift(mut win: Window) -> (f32, f32) {
     ((d.x * k).to_f32(), (d.y * k).to_f32())
 }
 
-pub fn Window.report(win: Window) -> gfx.Report needs { gfx.Driver } {
-    match win.renderer { .Metal(p) => p.report(), .Bitmap(_) => gfx.Report {} }
+pub fn Window.report(win: Window, detailed: bool = false) -> gfx.Report needs { gfx.Driver } {
+    match win.renderer { .Metal(p) => p.report(detailed), .Bitmap(_) => gfx.Report {} }
 }
+pub fn Window.wait(win: Window) needs { gfx.Driver } { if win.renderer is .Metal(p) { p.wait() } }
 
 priv fn Window.bounds(win: Window) -> Rect needs { AppKit } {
     AppKit.backing(win.view, AppKit.bounds(win.view))

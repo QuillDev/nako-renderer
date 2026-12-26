@@ -6,9 +6,10 @@ export function webgl(canvas, memory, restored = () => {}) {
   // `broken` is the context whose shaders didn't build. Trying them again every frame wouldn't help.
   let context = 1, broken = 0
   // Timing waits for someone to ask, since it can slow drawing down.
-  let clock = null, asked = false, timing = null, waiting = [], spent = -1
+  let clock = null, asked = 0, timing = null, waiting = [], spent = -1, passes = []
   canvas.addEventListener('webglcontextlost', v => v.preventDefault())
-  canvas.addEventListener('webglcontextrestored', () => { objects.length = 1; free.length = 0; context += 1; clock = null; timing = null; waiting = []; spent = -1; restored() })
+  canvas.addEventListener('webglcontextrestored', () => { objects.length = 1; free.length = 0; context += 1; clock = null; timing = null; waiting = []; spent = -1; passes = []; restored() })
+  const part = i => { const query = gl.createQuery(); gl.beginQuery(clock.TIME_ELAPSED_EXT, query); timing.parts.push([i, query]) }
   const keep = own => { if (!own) return 0; const i = free.pop() ?? objects.length; objects[i] = own; return i }
   const drop = (i, call) => { if (i) { gl[call](objects[i]); objects[i] = null; free.push(i) } }
   const bytes = (at, n) => new Uint8Array(memory().buffer, at >>> 0, n >>> 0)
@@ -23,20 +24,27 @@ export function webgl(canvas, memory, restored = () => {}) {
     },
     webgl_time: () => {
       if (!asked || waiting.length > 3) return
-      asked = false
       clock ??= gl.getExtension('EXT_disjoint_timer_query_webgl2')
-      if (clock) gl.beginQuery(clock.TIME_ELAPSED_EXT, timing = gl.createQuery())
+      if (clock) { timing = { detailed: asked > 1, parts: [] }; part(0) }
+      asked = 0
     },
+    webgl_time_pass: i => { if (timing?.detailed) { gl.endQuery(clock.TIME_ELAPSED_EXT); part(i) } },
     webgl_time_end: () => { if (timing) { gl.endQuery(clock.TIME_ELAPSED_EXT); waiting.push(timing); timing = null } },
-    webgl_gpu_ms: () => {
-      asked = true
-      while (waiting.length && gl.getQueryParameter(waiting[0], gl.QUERY_RESULT_AVAILABLE)) {
-        const one = waiting.shift()
-        if (!gl.getParameter(clock.GPU_DISJOINT_EXT)) spent = gl.getQueryParameter(one, gl.QUERY_RESULT) / 1e6
-        gl.deleteQuery(one)
+    webgl_gpu_ms: detailed => {
+      asked = detailed ? 2 : 1
+      while (waiting.length && gl.getQueryParameter(waiting[0].parts.at(-1)[1], gl.QUERY_RESULT_AVAILABLE)) {
+        const { parts } = waiting.shift(), valid = !gl.getParameter(clock.GPU_DISJOINT_EXT)
+        if (valid) { spent = 0; passes = [] }
+        for (const [i, query] of parts) {
+          if (valid) { const ms = gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6; spent += ms; passes[i] = (passes[i] ?? 0) + ms }
+          gl.deleteQuery(query)
+        }
       }
       return spent
     },
+    webgl_pass_ms: i => passes[i] ?? -1,
+    // Reading a pixel makes the browser finish everything before it.
+    webgl_wait: () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)) },
     webgl_size: (w, h) => { if (canvas.width !== w) canvas.width = w; if (canvas.height !== h) canvas.height = h },
     webgl_program: (va, vn, fa, fn) => {
       const program = gl.createProgram()

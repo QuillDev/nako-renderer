@@ -1,6 +1,9 @@
 /// What the last finished frame took.
 namespace gfx
 
+/// One part of the graphics card's work.
+pub struct Pass { name: str, ms: f32 }
+
 /// `card` is what drew it, or empty when unknown. None is what a renderer can't tell.
 pub struct Report {
     backend: Backend = .Cpu
@@ -11,10 +14,17 @@ pub struct Report {
     calls: Option<u64> = .None
     triangles: Option<u64> = .None
     spots: Option<u64> = .None
+    /// The parts of `gpu_ms` in order, where the renderer can tell them apart.
+    passes: Vec<Pass> = []
+    /// How many samples smooth the edges of the scene.
+    samples: u32 = 1
 }
 
 /// Call this after `present`. The figures can be a few frames old, since the graphics card finishes later.
-pub fn Renderer.report(r: Renderer) -> Report needs { Driver } { Driver.report(r.state) }
+/// `detailed` asks for `passes` from the next frame on, which can cost a little time itself.
+pub fn Renderer.report(r: Renderer, detailed: bool = false) -> Report needs { Driver } { Driver.report(r.state, detailed) }
+/// Waits until the graphics card has finished every frame. For measuring only, since it stops both from working at once.
+pub fn Renderer.wait(r: Renderer) needs { Driver } { Driver.wait(r.state) }
 
 /// Draw calls for the meshes that aren't in a crowd, and their triangles. `indices` is how many a mesh slot has.
 pub fn Scene.mesh_work(s: Scene, indices: u64 -> u64) -> (u64, u64) {

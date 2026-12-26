@@ -52,7 +52,9 @@ pub layer Renderer: gfx.Driver needs { Metal } {
     fn images(state: u64, f: gfx.Frame, _r: gfx.Resources, slot: u64, from: u64, to: u64) fails { gfx.Lost } {
         attempt<(), gfx.Lost>(state) { p => let own = p.texture(slot); p.run(f, .Image, own, from, to)? }?
     }
-    fn report(state: u64) -> gfx.Report { with(state, { p => p.last.clone() }) }
+    // A failed wait shows up in the next frame.
+    fn wait(state: u64) { with<()>(state) { p => p.wait() } }
+    fn report(state: u64, _detailed: bool) -> gfx.Report { with(state, { p => p.last.clone() }) }
     fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { p => p.finish()? }? }
 }
 

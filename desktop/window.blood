@@ -86,11 +86,19 @@ fn Native.present(mut n: Native, frame: gfx.Frame) -> Option<gfx.Backend> needs 
 }
 
 /// What the last finished frame took.
-pub fn Window.report(win: Window) -> gfx.Report needs { gfx.Driver } {
+pub fn Window.report(win: Window, detailed: bool = false) -> gfx.Report needs { gfx.Driver } {
     match win.native {
-        .Windows(w) => w.report()
-        .Mac { window, .. } => window.report()
-        .X11 { window, .. } => window.report()
+        .Windows(w) => w.report(detailed)
+        .Mac { window, .. } => window.report(detailed)
+        .X11 { window, .. } => window.report(detailed)
+    }
+}
+/// Waits until the graphics card has finished every frame. For measuring only.
+pub fn Window.wait(win: Window) needs { gfx.Driver } {
+    match win.native {
+        .Windows(w) => w.wait()
+        .Mac { window, .. } => window.wait()
+        .X11 { window, .. } => window.wait()
     }
 }
 

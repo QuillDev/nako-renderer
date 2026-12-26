@@ -36,7 +36,8 @@ pub struct Pose { joints: Vec<[f32; 16]> = [] }
 pub struct MeshDraw { mesh: u64, inst: MeshInst, picture: Option<u64> = .None, shade_picture: Option<u64> = .None, outlined: bool = false, pose: Option<u64> = .None }
 
 /// `view_proj` maps to depth 0..1 with Y up. `sun` points towards the light and has length one. Size is in pixels.
-pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [], crowds: Vec<CrowdDraw> = [] }
+/// Without `smooth`, a renderer that can leaves the edges rough. `Report.samples` says what it did.
+pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [], crowds: Vec<CrowdDraw> = [], smooth: bool = true }
 
 /// Draw a scene before this frame's commands. Show it with `image` and `SCENE`.
 pub fn Frame.scene(mut f: Frame, move s: Scene) -> bool {

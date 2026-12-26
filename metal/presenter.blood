@@ -173,7 +173,7 @@ pub linear struct Presenter {
     priv draw: Draw = Draw {}
     priv next: u64 = 0
     priv open: Recording = Recording {}
-    priv last: gfx.Report = gfx.Report { backend: .Metal }
+    priv last: gfx.Report = gfx.Report { samples: 4, backend: .Metal }
 }
 
 /// The frame between `begin` and `finish`. `pool` keeps its temporary objects alive.
@@ -207,7 +207,7 @@ pub fn Presenter.open(layer: u64) -> Presenter needs { Metal } fails { Unavailab
     Metal.set_format(target, BGRA_SRGB)
     Metal.framebuffer_only(target, 0)
     Metal.transactional(target, 0)
-    Presenter { layer: Metal.retain(target), device, queue, limit: Metal.limit(device), last: gfx.Report { backend: .Metal, card: card(device) } }
+    Presenter { layer: Metal.retain(target), device, queue, limit: Metal.limit(device), last: gfx.Report { samples: 4, backend: .Metal, card: card(device) } }
 }
 
 fn card(device: Object) -> str needs { Metal } {
@@ -230,6 +230,10 @@ fn Upload.finish(mut slot: Upload) -> bool needs { Metal } {
     slot.gpu_ms = if ok { .Some(((Metal.ended(commands) - Metal.started(commands)) * 1000.0).to_f32()) } else { .None }
     Metal.release(commands)
     ok
+}
+
+fn Presenter.wait(mut p: Presenter) needs { Metal } {
+    for i in 0..2u64 { let _ = p.uploads[i].finish() }
 }
 
 pub fn Presenter.close(move p: Presenter) needs { Metal } {
