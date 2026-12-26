@@ -1,6 +1,7 @@
 namespace webgl
 
 pub extern service Gl {
+    /// Which context this is, from 1. 0 while there is none.
     fn ready() -> u32 = "webgl_ready";
     fn size(w: u32, h: u32) = "webgl_size";
     fn program(@ptr vs: [u8], vn: u32, @ptr fs: [u8], count: u32) -> u32 = "webgl_program";

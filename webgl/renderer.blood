@@ -45,6 +45,9 @@ pub struct Renderer {
     priv textures: Vec<u32> = []
     priv shapes: Vec<Shape> = []
     priv failed: bool = false
+    /// The context everything here belongs to.
+    priv context: u32 = 0
+    priv fresh: bool = true
     priv software: Option<paint.Surface> = .None
     priv sheet: u32 = 0
 }
@@ -81,7 +84,11 @@ fn texture(w: u32, h: u32, px: [u8]) -> u32 needs { Gl } {
 }
 
 fn Renderer.prepare(mut r: Renderer) -> bool needs { Gl } {
-    if r.failed || Gl.ready() == 0 { return false }
+    let context = Gl.ready()
+    if context == 0 { return false }
+    // Nothing made in a lost context can be used or deleted in the next.
+    if context != r.context { r = Renderer { context } }
+    if r.failed { return false }
     if r.white != 0 { return true }
     r.mesh = mesh_program(MESH_VS, MESH_FS)
     r.edge = mesh_program(EDGE_VS, EDGE_FS)
@@ -112,18 +119,23 @@ fn shape(m: gfx.Mesh) -> Shape needs { Gl } {
 }
 
 fn Renderer.sync(mut r: Renderer, mut resources: gfx.Resources) needs { Gl } {
-    for i in resources.updates() {
+    let pictures = if r.fresh { r.textures.len() } else { resources.updates().len() }
+    for n in 0..pictures {
+        let i = if r.fresh { n } else { resources.updates()[n] }
         let b = resources.pictures()[i]
         Gl.delete_texture(r.textures[i])
         r.textures[i] = if b.w == 0 { 0 } else { texture(b.w.to_u32(), b.h.to_u32(), b.px) }
     }
-    for i in resources.mesh_updates() {
+    let meshes = if r.fresh { r.shapes.len() } else { resources.mesh_updates().len() }
+    for n in 0..meshes {
+        let i = if r.fresh { n } else { resources.mesh_updates()[n] }
         let old = r.shapes[i]
         Gl.delete_vertex_array(old.array)
         Gl.delete_buffer(old.points)
         Gl.delete_buffer(old.indices)
         r.shapes[i] = if resources.meshes()[i].points.is_empty() { Shape {} } else { shape(resources.meshes()[i]) }
     }
+    r.fresh = false
     resources.synced()
 }
 
@@ -236,7 +248,7 @@ fn Renderer.replay(mut r: Renderer, frame: gfx.Frame, resources: gfx.Resources, 
 fn share(v: u32) -> f32 { (v & 255).to_f32() / 255.0 }
 
 /// Draws a frame at `w` by `h` physical pixels.
-/// None means nothing was drawn, as when the browser has no WebGL 2.
+/// None means nothing was drawn, as when the browser has no WebGL 2 or took it away. Later frames draw again once it is back.
 pub fn Renderer.present(mut r: Renderer, frame: gfx.Frame, mut resources: gfx.Resources, w: u32, h: u32) -> Option<gfx.Backend> needs { Gl } {
     if w == 0 || h == 0 || !r.prepare() { return .None }
     for s in frame.steps() { if s.what != gfx.IMAGE && s.from != s.to { return r.replay(frame, resources, w, h) } }
