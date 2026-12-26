@@ -62,6 +62,10 @@ pub fn Window.forget(mut win: Window, slot: u64) -> bool { win.renderer.forget(s
 
 /// Keep a mesh for scenes across device loss. An empty one frees the slot.
 pub fn Window.mesh(mut win: Window, slot: u64, move m: gfx.Mesh) -> bool { win.renderer.mesh(slot, move m) }
+/// Keep a crowd for scenes across device loss. An empty one frees the slot.
+pub fn Window.crowd(mut win: Window, slot: u64, move spots: Vec<gfx.Spot>) -> bool { win.renderer.crowd(slot, move spots) }
+/// Change part of a crowd, starting at `from`.
+pub fn Window.respot(mut win: Window, slot: u64, from: u64, spots: [gfx.Spot]) -> bool { win.renderer.respot(slot, from, spots) }
 
 /// Replace the 2048 by 2048 single-channel glyph mask.
 pub fn Window.atlas(mut win: Window, move mask: Vec<u8>) -> bool { win.renderer.atlas(move mask) }
