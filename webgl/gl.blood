@@ -17,11 +17,15 @@ pub extern service Gl {
     fn points(target: u32, @ptr data: [gfx.MeshPoint], bytes: u32, usage: u32) = "webgl_buffer_data";
     fn indices(target: u32, @ptr data: [u32], bytes: u32, usage: u32) = "webgl_buffer_data";
     fn floats(target: u32, @ptr data: [f32], bytes: u32, usage: u32) = "webgl_buffer_data";
+    fn spots(target: u32, @ptr data: [gfx.Spot], bytes: u32, usage: u32) = "webgl_buffer_data";
+    fn spots_at(target: u32, from: u32, @ptr data: [gfx.Spot], bytes: u32) = "webgl_buffer_sub_data";
     fn bind_buffer_range(target: u32, slot: u32, buffer: u32, from: u32, bytes: u32) = "webgl_bind_buffer_range";
     fn create_vertex_array() -> u32 = "webgl_create_vertex_array";
     fn delete_vertex_array(array: u32) = "webgl_delete_vertex_array";
     fn bind_vertex_array(array: u32) = "webgl_bind_vertex_array";
     fn attribute(slot: u32, size: u32, stride: u32, from: u32) = "webgl_attribute";
+    /// One value for each instance. A whole number stays whole.
+    fn own_attribute(slot: u32, size: u32, whole: u32, stride: u32, from: u32) = "webgl_own_attribute";
     fn create_texture() -> u32 = "webgl_create_texture";
     fn delete_texture(texture: u32) = "webgl_delete_texture";
     fn bind_texture(unit: u32, texture: u32) = "webgl_bind_texture";
@@ -47,6 +51,7 @@ pub extern service Gl {
     fn blend(from: u32, to: u32) = "webgl_blend";
     fn draw_arrays(count: u32) = "webgl_draw_arrays";
     fn draw_elements(count: u32) = "webgl_draw_elements";
+    fn draw_many(count: u32, instances: u32) = "webgl_draw_many";
 }
 
 const ARRAY: u32 = 0x8892

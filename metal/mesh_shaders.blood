@@ -425,3 +425,141 @@ fragment crowd_fsOutput crowd_fs(
     return crowd_fsOutput { metal::float4(_e34, 1.0) };
 }
 """
+
+const CULL_SOURCE: str = """
+// language: metal2.0
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using metal::uint;
+
+struct _mslBufferSizes {
+    uint size1;
+    uint size2;
+};
+
+struct Spot {
+    metal::packed_float3 at;
+    uint color;
+    metal::float4 turn;
+    metal::packed_float3 size;
+    uint shade;
+};
+struct type_3 {
+    metal::float4 inner[6];
+};
+struct Look {
+    type_3 planes;
+    metal::float4 eye;
+    metal::float4 ball;
+    metal::float4 least;
+    uint count;
+    uint details;
+    uint room;
+    uint spare;
+};
+struct Call {
+    uint indices;
+    metal::atomic_uint instances;
+    uint first;
+    int base;
+    uint start;
+};
+typedef Spot type_6[1];
+typedef uint type_7[1];
+struct type_8 {
+    Call inner[4];
+};
+
+metal::float3 turned(
+    metal::float4 q,
+    metal::float3 p
+) {
+    metal::float3 t = 2.0 * metal::cross(q.xyz, p);
+    return (p + (t * q.w)) + metal::cross(q.xyz, t);
+}
+
+struct cullInput {
+};
+kernel void cull(
+  metal::uint3 id [[thread_position_in_grid]]
+, constant Look& look [[buffer(0)]]
+, device type_6 const& spots [[buffer(1)]]
+, device type_7& shown [[buffer(2)]]
+, device type_8& calls [[buffer(3)]]
+, constant _mslBufferSizes& _buffer_sizes [[buffer(4)]]
+) {
+    uint k = 0u;
+    uint d = 0u;
+    uint i = id.x;
+    uint _e4 = look.count;
+    if (i >= _e4) {
+        return;
+    }
+    Spot s = spots[i];
+    metal::float3 size = metal::abs(s.size);
+    float _e14 = look.ball.w;
+    float r = _e14 * metal::max(size.x, metal::max(size.y, size.z));
+    metal::float4 _e25 = look.ball;
+    metal::float3 _e29 = turned(s.turn, _e25.xyz * s.size);
+    metal::float3 mid = s.at + _e29;
+    uint2 loop_bound = uint2(4294967295u);
+    bool loop_init = true;
+    while(true) {
+        if (metal::all(loop_bound == uint2(0u))) { break; }
+        loop_bound -= uint2(loop_bound.y == 0u, 1u);
+        if (!loop_init) {
+            uint _e53 = k;
+            k = _e53 + 1u;
+        }
+        loop_init = false;
+        uint _e33 = k;
+        if (_e33 < 6u) {
+        } else {
+            break;
+        }
+        {
+            uint _e38 = k;
+            metal::float4 _e40 = look.planes.inner[_e38];
+            uint _e45 = k;
+            float _e48 = look.planes.inner[_e45].w;
+            if ((metal::dot(_e40.xyz, mid) + _e48) < -(r)) {
+                return;
+            }
+        }
+    }
+    float _e58 = look.eye.w;
+    metal::float4 _e62 = look.eye;
+    float share = (r * _e58) / metal::max(metal::distance(mid, _e62.xyz) - r, 0.0001);
+    uint2 loop_bound_1 = uint2(4294967295u);
+    bool loop_init_1 = true;
+    while(true) {
+        if (metal::all(loop_bound_1 == uint2(0u))) { break; }
+        loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
+        if (!loop_init_1) {
+            uint _e97 = d;
+            d = _e97 + 1u;
+        }
+        loop_init_1 = false;
+        uint _e71 = d;
+        uint _e74 = look.details;
+        if (_e71 < _e74) {
+        } else {
+            break;
+        }
+        {
+            uint _e78 = d;
+            float _e80 = look.least[_e78];
+            if (share >= _e80) {
+                uint _e83 = d;
+                uint _e86 = look.room;
+                uint _e89 = d;
+                uint _e93 = metal::atomic_fetch_add_explicit(&calls.inner[_e89].instances, 1u, metal::memory_order_relaxed);
+                shown[(_e83 * _e86) + _e93] = i;
+                return;
+            }
+        }
+    }
+    return;
+}
+"""

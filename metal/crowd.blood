@@ -1,0 +1,124 @@
+/// Crowds stay in the card's memory. A compute pass picks who shows and with which mesh, and each mesh is then one indirect draw.
+namespace metal
+
+const AT_SHOWN: u64 = 256
+const CALL: u64 = 20
+/// Where `gfx/build-shaders.py` puts the spots and their size, then the places picked.
+const SPOTS_SLOT: u64 = 4
+const SIZES_SLOT: u64 = 5
+const PICKED_SLOT: u64 = 6
+
+/// Changed spots waiting to be copied. A frame still being drawn may be reading the old ones.
+@derive(Copy)
+struct Change { spots: Object, at: u64, bytes: u64 }
+
+/// An empty slot has a count of 0.
+struct Crowd { count: u64 = 0, spots: Option<Object> = .None, picked: Option<Object> = .None, sent: Vec<Change> = [] }
+
+fn drop_crowd(c: Crowd) needs { Metal } {
+    for one in c.sent { Metal.release(one.spots) }
+    drop(c.spots)
+    drop(c.picked)
+}
+
+fn Stage.load_crowd(mut s: Stage, device: Object, slot: u64, spots: [gfx.Spot]) -> bool needs { Metal } {
+    if s.crowds.is_empty() { s.crowds = Vec.from_fn<Crowd>(gfx.CROWDS) { _ => Crowd {} } }
+    let next = Crowd {}
+    if !spots.is_empty() {
+        let own = Metal.spots(device, spots, spots.len() * std.mem.size_of<gfx.Spot>(), 0) ?? return false
+        // Only the card touches it.
+        let picked = Metal.buffer(device, AT_SHOWN + gfx.MOST_DETAILS * spots.len() * 4, 32) ?? { Metal.release(own); return false }
+        next = Crowd { count: spots.len(), spots: .Some(own), picked: .Some(picked) }
+    }
+    let old = std.mem.replace(mut s.crowds[slot], move next)
+    drop_crowd(old)
+    true
+}
+
+fn Stage.load_spots(mut s: Stage, device: Object, slot: u64, from: u64, spots: [gfx.Spot]) -> bool needs { Metal } {
+    if spots.is_empty() { return true }
+    if slot >= s.crowds.len() || from + spots.len() > s.crowds[slot].count { return false }
+    let step = std.mem.size_of<gfx.Spot>()
+    let own = Metal.spots(device, spots, spots.len() * step, 0) ?? return false
+    s.crowds[slot].sent.push(Change { spots: own, at: from * step, bytes: spots.len() * step })
+    true
+}
+
+fn Stage.prepare_picker(mut s: Stage, device: Object) -> bool needs { Metal } {
+    if s.picker.is_some() { return true }
+    let library = compile(device, CULL_SOURCE) ?? return false
+    defer Metal.release(library)
+    let cull = Metal.function(library, text("cull")) ?? return false
+    defer Metal.release(cull)
+    s.picker = Metal.compute_pipeline(device, cull, 0)
+    s.picker.is_some()
+}
+
+/// Sends what changed and picks who shows. Goes ahead of the scene's pass.
+fn Stage.pick(mut s: Stage, device: Object, commands: Object, scene: gfx.Scene) -> bool needs { Metal } {
+    if scene.crowds.is_empty() || s.crowds.is_empty() { return true }
+    let picker = s.picker ?? return false
+    let copy = Metal.encoder(commands) ?? return false
+    for d in scene.crowds {
+        let (.Some(spots), .Some(picked)) = (s.crowds[d.crowd].spots, s.crowds[d.crowd].picked) else { continue }
+        for one in s.crowds[d.crowd].sent {
+            Metal.copy_buffer(copy, one.spots, 0, spots, one.at, one.bytes)
+            Metal.release(one.spots)
+        }
+        s.crowds[d.crowd].sent.clear()
+        // A mesh that isn't there draws nothing.
+        let calls: Vec<u32> = Vec.filled(gfx.MOST_DETAILS * 5, 0)
+        for k in 0..d.details.len() { if !s.shapes.is_empty() { if s.shapes[d.details[k].mesh] is .Some(shape) { calls[k * 5] = shape.count.to_u32() } } }
+        let fresh = Metal.indices(device, calls, gfx.MOST_DETAILS * CALL, 0) ?? { Metal.end(copy); return false }
+        Metal.copy_buffer(copy, fresh, 0, picked, 0, gfx.MOST_DETAILS * CALL)
+        Metal.release(fresh)
+    }
+    Metal.end(copy)
+    let sight = scene.sight()
+    let encoder = Metal.compute(commands) ?? return false
+    Metal.select_compute(encoder, picker)
+    for d in scene.crowds {
+        let (.Some(spots), .Some(picked)) = (s.crowds[d.crowd].spots, s.crowds[d.crowd].picked) else { continue }
+        let count = s.crowds[d.crowd].count
+        if s.shapes.is_empty() { continue }
+        let ball = if s.shapes[d.details[0].mesh] is .Some(shape) { shape.ball } else { gfx.Ball {} }
+        let look: Vec<u32> = []
+        for p in sight.planes { for n in p { look.push(n.to_bits()) } }
+        for n in sight.eye { look.push(n.to_bits()) }
+        for n in [ball.at[0], ball.at[1], ball.at[2], ball.r] { look.push(n.to_bits()) }
+        for k in 0..gfx.MOST_DETAILS { look.push(if k < d.details.len() { d.details[k].least.to_bits() } else { 0 }) }
+        for n in [count.to_u32(), d.details.len().to_u32(), count.to_u32(), 0] { look.push(n) }
+        Metal.compute_bytes(encoder, look, look.len() * 4, 0)
+        Metal.compute_buffer(encoder, spots, 0, 1)
+        Metal.compute_buffer(encoder, picked, AT_SHOWN, 2)
+        Metal.compute_buffer(encoder, picked, 0, 3)
+        Metal.compute_bytes(encoder, [(count * std.mem.size_of<gfx.Spot>()).to_u32(), (gfx.MOST_DETAILS * count * 4).to_u32()], 8, 4)
+        Metal.dispatch(encoder, Size { width: (count + 63) / 64, height: 1, depth: 1 }, Size { width: 64, height: 1, depth: 1 })
+    }
+    Metal.end(encoder)
+    true
+}
+
+fn Stage.draw_crowds(s: Stage, encoder: Object, scene: gfx.Scene, kind: u64, textures: [Option<Object>], white: Object) needs { Metal } {
+    if scene.crowds.is_empty() || s.crowds.is_empty() || s.shapes.is_empty() { return }
+    let .Some(pipeline) = s.pipelines[2 + kind] else { return }
+    Metal.select_pipeline(encoder, pipeline)
+    for d in scene.crowds {
+        let (.Some(spots), .Some(picked)) = (s.crowds[d.crowd].spots, s.crowds[d.crowd].picked) else { continue }
+        let count = s.crowds[d.crowd].count
+        if kind == 1 && !d.outlined { continue }
+        let size = std.mem.size_of<gfx.MeshInst>()
+        Metal.vertex_inst(encoder, [d.inst], size, 1)
+        Metal.fragment_inst(encoder, [d.inst], size, 1)
+        Metal.bind(encoder, if d.picture is .Some(i) { textures[i] ?? white } else { white }, 0)
+        Metal.bind(encoder, if d.shade_picture is .Some(i) { textures[i] ?? white } else { white }, 1)
+        Metal.verts(encoder, spots, 0, SPOTS_SLOT)
+        Metal.vertex_bytes(encoder, [(count * std.mem.size_of<gfx.Spot>()).to_u32()], 4, SIZES_SLOT)
+        for k in 0..d.details.len() {
+            let .Some(shape) = s.shapes[d.details[k].mesh] else { continue }
+            Metal.verts(encoder, shape.points, 0, POINTS_SLOT)
+            Metal.verts(encoder, picked, AT_SHOWN + k * count * 4, PICKED_SLOT)
+            Metal.draw_picked(encoder, 3, 1, shape.indices, 0, picked, k * CALL)
+        }
+    }
+}

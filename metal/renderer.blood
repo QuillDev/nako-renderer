@@ -30,6 +30,12 @@ pub layer Renderer: gfx.Driver needs { Metal } {
     fn mesh(state: u64, slot: u64, m: gfx.Mesh) fails { gfx.Lost } {
         if !with(state, { p => p.draw.stage.load(p.device, slot, m) }) { fail gfx.Lost {} }
     }
+    fn crowd(state: u64, slot: u64, spots: [gfx.Spot]) fails { gfx.Lost } {
+        if !with(state, { p => p.draw.stage.load_crowd(p.device, slot, spots) }) { fail gfx.Lost {} }
+    }
+    fn respot(state: u64, slot: u64, from: u64, spots: [gfx.Spot]) fails { gfx.Lost } {
+        if !with(state, { p => p.draw.stage.load_spots(p.device, slot, from, spots) }) { fail gfx.Lost {} }
+    }
     fn atlas(state: u64, mask: [u8]) fails { gfx.Lost } {
         if !with(state, { p => p.draw.replace(p.device, ATLAS_SLOT, gfx.ATLAS, gfx.ATLAS, mask) }) { fail gfx.Lost {} }
     }
