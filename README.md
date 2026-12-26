@@ -27,6 +27,12 @@ The layers are `vulkan.Renderer`, `metal.Renderer`, `webgl.Renderer` and `gfx.Dr
 | `webgl` | WebGL 2 in a browser. Frames with 2D commands other than images are drawn on the CPU and shown as a picture |
 | `gfx`, `paint` | The CPU, with no driver |
 
+### Draw a crowd
+
+Use a crowd for many things with one shape, such as the blocks of a city. Give `gfx.Resources.crowd` a `Spot` for each, then add a `CrowdDraw` to the scene. The spots stay with the renderer, and `respot` sends only the ones that change. On Vulkan and Metal the graphics card picks which ones show. WebGL skips groups of 256 that are out of view, so keep neighbours next to each other in the list.
+
+`blood build bench -o bench-vulkan` builds a test without a window: `bench-vulkan city 100000` or `bench-vulkan cubes 1000000`.
+
 ### What has been tested
 
 "Written" means the code is there and nobody has seen it run. "Tested before" means it worked, then the drawing code was rearranged and nobody has run it since.
@@ -39,6 +45,8 @@ The layers are `vulkan.Renderer`, `metal.Renderer`, `webgl.Renderer` and `gfx.Dr
 | Cel shading and outlines | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Meshes bent by joints | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Smoothed 3D edges | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Not supported |
+| Crowds: many things with one mesh | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
+| Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Not supported | Not supported |
 
 ## One desktop app on Windows, Linux and macOS
 
