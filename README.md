@@ -51,7 +51,7 @@ Use a crowd for many things with one shape, such as the blocks of a city. Give `
 
 ## One desktop app on Windows, Linux and macOS
 
-Use Blood 0.0.23 on a 64-bit target. Build with the Windows SDK, the Linux X11 and xkbcommon development libraries or the macOS SDK. On Windows and Linux the Vulkan loader is optional. The CPU draws the same commands if the driver is missing or lost. A later frame retries Vulkan. On macOS, Metal draws the frame on the GPU. If the shaders fail, the CPU draws it instead. If Metal cannot open, Core Graphics presents the CPU pixels. No UI kit or Vulkan SDK is needed.
+Use Blood 0.0.24 on a 64-bit target. Build with the Windows SDK, the Linux X11 and xkbcommon development libraries or the macOS SDK. On Windows and Linux the Vulkan loader is optional. The CPU draws the same commands if the driver is missing or lost. A later frame retries Vulkan. On macOS, Metal draws the frame on the GPU. If the shaders fail, the CPU draws it instead. If Metal cannot open, Core Graphics presents the CPU pixels. No UI kit or Vulkan SDK is needed.
 
 For a separate workspace, include `desktop`, `gfx`, `paint`, `input`, `recovery`, `presenter`, `vulkan`, `win32`, `win32_vulkan`, `x11`, `x11_input`, `x11_text`, `x11_vulkan`, `appkit` and `metal`. Only the target's libraries are linked. Give the app `ffi: Ffi {}` and these dependencies:
 
@@ -199,7 +199,7 @@ fn run() needs { x11.Xlib, std.Unsafe } {
 
 `touch` is an arm64 `NativeActivity` example. Tap to move the square and change its colour, drag it, or press A to switch colours. The manifest uses the activity provided by Android. The app has no C, Java, Kotlin or widget toolkit code.
 
-With Blood 0.0.23 and the Android NDK:
+With Blood 0.0.24 and the Android NDK:
 
 ```
 blood build touch --target android-arm64 --emit cdylib -o libtouch.so
