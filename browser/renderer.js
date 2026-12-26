@@ -45,28 +45,29 @@ async function connect(canvas, scenes) {
 }
 
 // `scenes` gets ready for 3D. With `needsGpu` it returns null without WebGPU and leaves the canvas unclaimed.
-export async function openRenderer(canvas, { redraw = () => {}, lost = console.error, scenes = false, needsGpu = false } = {}) {
+// `transparent` shows the page behind the canvas wherever a UI frame draws nothing.
+export async function openRenderer(canvas, { redraw = () => {}, lost = console.error, scenes = false, needsGpu = false, transparent = false } = {}) {
   const gpu = await connect(canvas, scenes)
   if (!gpu && needsGpu) return null
   const pictures = createPictures(redraw)
   let closed = false
   let draw
   if (gpu) {
-    try { draw = createWebGPU(gpu, pictures) }
+    try { draw = createWebGPU(gpu, pictures, transparent) }
     catch (error) { gpu.context.unconfigure(); gpu.device.destroy(); throw error }
     gpu.device.lost.then(info => {
       if (!closed) lost(Error(`The graphics stopped (${info.reason}). Reload to start again.`))
     })
   } else {
     const { createCanvas } = await import('./canvas.js')
-    draw = createCanvas(canvas, pictures)
+    draw = createCanvas(canvas, pictures, transparent)
   }
   return {
     ...draw,
     gpu: !!gpu,
     // Adapter for the UI host. Shaping takes place at the destination scale.
     frame(buffer, lanes, w, h, scale, done) {
-      return !draw.busy() && draw.submit(prepare(buffer, lanes), w, h, scale, 0xff161618, done)
+      return !draw.busy() && draw.submit(prepare(buffer, lanes), w, h, scale, transparent ? 0 : 0xff161618, done)
     },
     close() {
       if (closed) return

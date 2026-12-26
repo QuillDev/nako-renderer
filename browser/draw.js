@@ -57,10 +57,49 @@ function straight(f, { slot, w, h, background }, clear, scaleX, scaleY, wide, hi
   return { x, y, wide, high }
 }
 
-export function createWebGPU({ device, context, code, scenes: shaders, smooths, card }, pictures) {
+// Frames blend in linear light, but the page blends encoded colors. Encode each color before its alpha is applied.
+const PAGE = `
+@group(0) @binding(0) var frame: texture_2d<f32>;
+@vertex
+fn page_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+  return vec4<f32>(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+}
+@fragment
+fn page_fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+  let c = textureLoad(frame, vec2<i32>(at.xy), 0);
+  let l = clamp(c.rgb / max(c.a, 1e-6), vec3<f32>(0.0), vec3<f32>(1.0));
+  let s = select(1.055 * pow(l, vec3<f32>(1.0 / 2.4)) - 0.055, l * 12.92, l <= vec3<f32>(0.0031308));
+  return vec4<f32>(s * c.a, c.a);
+}`
+
+function createPage(device, format, view) {
+  const module = device.createShaderModule({ code: PAGE })
+  const pipeline = device.createRenderPipeline({ layout: 'auto', vertex: { module, entryPoint: 'page_vs' }, fragment: { module, entryPoint: 'page_fs', targets: [{ format }] } })
+  let frame, group
+  return {
+    target({ width, height }) {
+      if (frame?.width !== width || frame.height !== height) {
+        frame?.destroy()
+        frame = device.createTexture({ size: [width, height], format: view, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING })
+        group = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: frame.createView() }] })
+      }
+      return frame.createView()
+    },
+    show(encoder, canvas) {
+      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: canvas.createView(), loadOp: 'clear', storeOp: 'store' }] })
+      pass.setPipeline(pipeline)
+      pass.setBindGroup(0, group)
+      pass.draw(3)
+      pass.end()
+    },
+  }
+}
+
+export function createWebGPU({ device, context, code, scenes: shaders, smooths, card }, pictures, transparent = false) {
   device.onuncapturederror = e => console.error(e.error.message)
   const format = navigator.gpu.getPreferredCanvasFormat(), view = `${format}-srgb`
-  context.configure({ device, format, viewFormats: [view], alphaMode: 'opaque' })
+  context.configure({ device, format, viewFormats: [view], alphaMode: transparent ? 'premultiplied' : 'opaque' })
+  const page = transparent ? createPage(device, format, view) : null
   const module = device.createShaderModule({ code }), text = createText(pictures)
   const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, seen = GPUShaderStage.FRAGMENT
   const store = binding => ({ binding, visibility: both, buffer: { type: 'read-only-storage' } })
@@ -171,11 +210,12 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
       const encoder = device.createCommandEncoder()
       clock?.begin()
       const clearValue = [linear(clear >>> 16 & 255), linear(clear >>> 8 & 255), linear(clear & 255), (clear >>> 24) / 255]
-      const canvas = context.getCurrentTexture(), shown = canvas.createView({ format: view })
+      const canvas = context.getCurrentTexture(), shown = page ? page.target(canvas) : canvas.createView({ format: view })
       const scene = scenes?.about()
-      const place = scene && smooths ? straight(f, scene, clearValue, canvas.width / w, canvas.height / h, canvas.width, canvas.height) : null
+      const place = scene && smooths && !page ? straight(f, scene, clearValue, canvas.width / w, canvas.height / h, canvas.width, canvas.height) : null
       if (scene) scenes.draw(encoder, clock, place && { ...place, view: shown })
       if (!place) drawFlat(encoder, shown, clearValue, f)
+      page?.show(encoder, canvas)
       clock?.end(encoder)
       device.queue.submit([encoder.finish()])
       clock?.sent()

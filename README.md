@@ -59,6 +59,7 @@ fn run() needs { gfx.Driver } {
 |---|---|---|
 | UI frames, text, clipping and overlays | Tested in Chromium, software driver | Tested in Chromium and Firefox, including denied WebGPU in Chromium |
 | `gfx.show`, ordered quads, picture slot zero, glyph mask and scene background | Tested in Chromium, software driver | Tested in Chromium |
+| `transparent`: see-through fills over the page | Tested in Chromium, software driver | Tested in Chromium |
 | 3D meshes, joints, outlines and crowds | Tested in Chrome, software driver | Written, CPU rasterization |
 | Drawing a scene in one pass | Tested in Chrome, software driver, and on a Mali-G715 phone | Not supported |
 | Drawing a scene straight on the canvas, where the browser smooths it right | Tested in Chrome, software driver, for placement only | Not supported |
