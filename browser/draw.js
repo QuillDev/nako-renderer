@@ -1,0 +1,145 @@
+import { ATLAS, COLORS, createText, half } from './text.js'
+import { groups, STRIDE } from './frame.js'
+const GLYPH = STRIDE.glyph
+const linear = c => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+
+// Expand unshaped runs in place in the draw order, keeping color glyphs separate.
+function shape(text, f) {
+  for (let tries = 0; tries < 2; tries++) {
+    if (text.full) text.forget()
+    f.clips.length = f.clipCount * 8
+    let words = new DataView(new ArrayBuffer(4096 * GLYPH)), n = 0
+    const steps = [], own = []
+    function put(x, y, g, ink, clip) {
+      if ((n + 1) * GLYPH > words.byteLength) {
+        const more = new Uint8Array(words.byteLength * 2)
+        more.set(new Uint8Array(words.buffer))
+        words = new DataView(more.buffer)
+      }
+      own.push(g.own === true)
+      const o = n++ * GLYPH
+      words.setFloat32(o, x, true); words.setFloat32(o + 4, y, true)
+      ink.forEach((v, i) => words.setUint16(o + 8 + i * 2, v, true))
+      const size = [g.width ?? g.w, g.height ?? g.h, g.x / g.side, g.y / g.side, g.w / g.side, g.h / g.side]
+      size.forEach((v, i) => words.setUint16(o + 16 + i * 2, half(v), true))
+      words.setUint32(o + 28, clip, true)
+    }
+    for (const step of f.steps) {
+      const [kind, start, count] = step
+      if (kind !== 'run') { steps.push(step); continue }
+      const first = n
+      for (let i = start; i < start + count; i++) text.run(f.run.mem, i * STRIDE.run, f.text, f.clips, f.clipCount, put)
+      groups(first, n - first, i => own[i], (color, i, many) => steps.push([color ? 'emoji' : 'glyph', i, many]))
+    }
+    // A full atlas starts over once, with only what this frame shows.
+    if (!text.full || tries === 1) {
+      f.steps = steps
+      f.glyph = { bytes: new Uint8Array(words.buffer, 0, n * GLYPH) }
+      f.clip = { bytes: new Float32Array(f.clips) }
+      return
+    }
+  }
+}
+
+export function createWebGPU({ device, context, code }, pictures) {
+  device.onuncapturederror = e => console.error(e.error.message)
+  const format = navigator.gpu.getPreferredCanvasFormat(), view = `${format}-srgb`
+  context.configure({ device, format, viewFormats: [view], alphaMode: 'opaque' })
+  const module = device.createShaderModule({ code }), text = createText(pictures)
+  const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, seen = GPUShaderStage.FRAGMENT
+  const store = binding => ({ binding, visibility: both, buffer: { type: 'read-only-storage' } })
+  const frameLayout = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: both, buffer: {} }, store(1), store(2), store(3), store(4), store(5),
+    { binding: 6, visibility: seen, texture: {} }, { binding: 7, visibility: seen, sampler: {} }, store(8),
+    { binding: 9, visibility: seen, texture: {} },
+  ] })
+  const imageLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: seen, texture: {} }, { binding: 1, visibility: seen, sampler: {} }] })
+  const pipe = (name, groups, src = 'one', fragment = `${name}_fs`) => {
+    const blend = { srcFactor: src, dstFactor: 'one-minus-src-alpha' }
+    return device.createRenderPipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: groups }), vertex: { module, entryPoint: `${name}_vs` }, fragment: { module, entryPoint: fragment, targets: [{ format: view, blend: { color: blend, alpha: blend } }] } })
+  }
+  const pipes = {
+    quad: pipe('quad', [frameLayout]),
+    hole: pipe('quad', [frameLayout], 'zero', 'vibrancy_fs'),
+    glyph: pipe('glyph', [frameLayout]),
+    emoji: pipe('glyph', [frameLayout], 'one', 'emoji_fs'),
+    tri: pipe('tri', [frameLayout]),
+    stroke: pipe('stroke', [frameLayout]),
+    image: pipe('image', [frameLayout, imageLayout]),
+  }
+  const atlas = device.createTexture({ size: [ATLAS, ATLAS], format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
+  const colors = device.createTexture({ size: [COLORS, COLORS], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
+  const nearest = device.createSampler(), smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
+  const uniforms = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+  const buffers = {}, images = new Map()
+  let group = null, nextImage = 1, count = 0, waiting = 0
+  function upload(name, bytes) {
+    if (!buffers[name] || buffers[name].size < bytes.byteLength) {
+      buffers[name]?.destroy()
+      buffers[name] = device.createBuffer({ size: Math.max(4096, Math.ceil(bytes.byteLength * 1.5 / 16) * 16), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST })
+      group = null
+    }
+    if (bytes.byteLength) device.queue.writeBuffer(buffers[name], 0, bytes)
+  }
+  function reset() {
+    for (const image of images.values()) image.texture.destroy()
+    images.clear()
+  }
+  return {
+    text, reset,
+    busy: () => waiting > 1,
+    atlas(mask) { device.queue.writeTexture({ texture: atlas }, mask, { bytesPerRow: ATLAS }, [ATLAS, ATLAS]) },
+    close() { context.unconfigure(); device.destroy() },
+    image(id, bytes, w, h) {
+      if (!w || !h || w * h * 4 > bytes.length || Math.max(w, h) > device.limits.maxTextureDimension2D) return 0
+      const texture = device.createTexture({ size: [w, h], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
+      device.queue.writeTexture({ texture }, bytes, { bytesPerRow: w * 4 }, [w, h])
+      id ||= nextImage++
+      images.get(id)?.texture.destroy()
+      images.set(id, { texture, group: device.createBindGroup({ layout: imageLayout, entries: [{ binding: 0, resource: texture.createView() }, { binding: 1, resource: smooth }] }) })
+      return id
+    },
+    release(id) { images.get(id)?.texture.destroy(); images.delete(id) },
+
+    submit(f, w, h, scale, clear, done) {
+      if (f.run) {
+        text.scale(scale)
+        shape(text, f)
+      }
+      for (const [texture, { side, depth, pixels, dirty }] of [[atlas, text.inks], [colors, text.colors]]) {
+        const [from, to] = dirty.splice(0, 2, side, 0)
+        if (to > from) device.queue.writeTexture({ texture, origin: [0, from] }, pixels, { offset: from * side * depth, bytesPerRow: side * depth }, [side, to - from])
+      }
+      for (const name of ['quad', 'glyph', 'clip', 'stroke', 'image', 'tri']) upload(name, f[name].bytes)
+      const about = new DataView(new ArrayBuffer(16))
+      about.setFloat32(0, w, true); about.setFloat32(4, h, true); about.setFloat32(8, scale, true); about.setUint32(12, count++, true)
+      device.queue.writeBuffer(uniforms, 0, about)
+      if (!group) {
+        const entries = [uniforms, buffers.quad, buffers.glyph, buffers.clip, buffers.stroke, buffers.image]
+          .map((buffer, binding) => ({ binding, resource: { buffer } }))
+        entries.push({ binding: 6, resource: atlas.createView() }, { binding: 7, resource: nearest },
+          { binding: 8, resource: { buffer: buffers.tri } }, { binding: 9, resource: colors.createView() })
+        group = device.createBindGroup({ layout: frameLayout, entries })
+      }
+      const encoder = device.createCommandEncoder()
+      const clearValue = [linear(clear >>> 16 & 255), linear(clear >>> 8 & 255), linear(clear & 255), (clear >>> 24) / 255]
+      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView({ format: view }), loadOp: 'clear', storeOp: 'store', clearValue }] })
+      pass.setBindGroup(0, group)
+      for (const [kind, first, many, id] of f.steps) {
+        if (kind === 'image') {
+          const image = images.get(id)
+          if (!image) continue
+          pass.setBindGroup(1, image.group)
+        }
+        pass.setPipeline(pipes[kind])
+        pass.draw(kind === 'tri' ? 3 : 6, many, 0, first)
+      }
+      pass.end()
+      device.queue.submit([encoder.finish()])
+      waiting++
+      const end = () => { waiting--; done?.() }
+      device.queue.onSubmittedWorkDone().then(end, end)
+      return true
+    },
+  }
+}

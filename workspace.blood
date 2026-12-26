@@ -6,6 +6,7 @@ Workspace {
         "bench",
         "vulkan",
         "webgl",
+        "browser",
         "presenter",
         "desktop",
         "input",
