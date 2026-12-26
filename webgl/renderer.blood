@@ -59,6 +59,11 @@ struct Canvas {
     direct: Option<(i32, i32)> = .None
     around: [f32; 4] = [0.0; 4]
     card: str = ""
+    /// What drawing the scene took on our side, when someone asked.
+    detailed: bool = false
+    wants_detail: bool = false
+    steps: Vec<gfx.Pass> = []
+    since: f64 = 0.0
     calls: u64 = 0, triangles: u64 = 0, spots: u64 = 0
     w: u32 = 0
     h: u32 = 0
@@ -248,6 +253,14 @@ fn Canvas.draw_crowds(r: Canvas, s: gfx.Scene, outline: bool, first: u64, runs: 
     Gl.cull_face(FRONT)
 }
 
+/// Ends one part of our own work, for `Report.steps`.
+fn Canvas.step(mut r: Canvas, name: str) needs { Gl } {
+    if !r.detailed { return }
+    let now = Gl.now()
+    r.steps.push(gfx.Pass { name: name.clone(), ms: (now - r.since).to_f32() })
+    r.since = now
+}
+
 /// `around` is the linear colour of what the scene doesn't cover, when it goes straight to the canvas.
 fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], around: [f32; 4]) -> bool needs { Gl } {
     if r.direct.is_none() && !r.fit(s.w, s.h, if s.smooth { SAMPLES } else { 0 }) { return false }
@@ -265,6 +278,7 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], aroun
     let (calls, triangles) = s.mesh_work { i => r.shapes[i].count.to_u64() }
     r.calls = calls
     r.triangles = triangles
+    if r.detailed { r.steps.clear(); r.since = Gl.now() }
     let sight = s.sight()
     let runs: Vec<Vec<gfx.Run>> = []
     for c in s.crowds {
@@ -280,12 +294,14 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], aroun
         }
         runs.push(move own)
     }
+    r.step("Choose what shows")
     Gl.bind_buffer(UNIFORMS, r.uniforms)
     Gl.floats(UNIFORMS, numbers, (numbers.len() * 4).to_u32(), STREAM)
     Gl.bind_buffer_range(UNIFORMS, 0, r.uniforms, 0, 80)
     let joints = s.joints()
     Gl.bind_buffer(UNIFORMS, r.poses)
     Gl.floats(UNIFORMS, joints, (joints.len() * 4).to_u32(), STREAM)
+    r.step("Send places and poses")
     Gl.toggle(BLEND, 0)
     Gl.toggle(SCISSOR_TEST, 0)
     if r.direct is .Some((x, y)) {
@@ -322,6 +338,7 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], aroun
         }
         if !s.crowds.is_empty() { Gl.time_pass(if outline { 4 } else { 2 }); r.draw_crowds(s, outline, s.draws.len() + 1, runs) }
     }
+    r.step("Draw calls")
     Gl.time_pass(5)
     Gl.toggle(CULL_FACE, 0)
     Gl.toggle(DEPTH_TEST, 0)
@@ -368,6 +385,9 @@ fn Canvas.begin(mut r: Canvas, f: gfx.Frame, w: u32, h: u32) -> bool needs { Gl 
     r.check()?
     // Frames that pile up come out in bursts, with a long stall between them.
     if Gl.is_behind() != 0 { return false }
+    // Someone has to ask again for each frame.
+    r.detailed = r.wants_detail
+    r.wants_detail = false
     r.calls = 0
     r.triangles = 0
     r.spots = 0
@@ -436,11 +456,12 @@ fn Canvas.finish(mut r: Canvas) -> bool needs { Gl } fails { gfx.Lost } {
     true
 }
 
-fn Canvas.report(r: Canvas, detailed: bool) -> gfx.Report needs { Gl } {
+fn Canvas.report(mut r: Canvas, detailed: bool) -> gfx.Report needs { Gl } {
+    r.wants_detail = detailed
     let ms = Gl.gpu_ms(if detailed { 1 } else { 0 })
     let passes: Vec<gfx.Pass> = []
     if detailed { for i in 0..PASSES.len() { let part = Gl.pass_ms(i.to_u32()); if part >= 0.0 { passes.push(gfx.Pass { name: PASSES[i].clone(), ms: part }) } } }
-    gfx.Report { backend: .WebGl, card: r.card.clone(), gpu_ms: if ms < 0.0 { .None } else { .Some(ms) }, calls: .Some(r.calls), triangles: .Some(r.triangles), spots: .Some(r.spots), passes: move passes, samples: std.num.max(if r.direct.is_some() { r.samples } else { r.target.samples }, 1) }
+    gfx.Report { backend: .WebGl, card: r.card.clone(), gpu_ms: if ms < 0.0 { .None } else { .Some(ms) }, calls: .Some(r.calls), triangles: .Some(r.triangles), spots: .Some(r.spots), passes: move passes, is_rough: Gl.is_rough() != 0, steps: r.steps.clone(), samples: std.num.max(if r.direct.is_some() { r.samples } else { r.target.samples }, 1) }
 }
 
 /// Runs one step on what a state number stands for. It goes back even when the step fails.

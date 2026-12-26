@@ -14,6 +14,10 @@ pub extern service Gl {
     fn gpu_ms(detailed: u32) -> f32 = "webgl_gpu_ms";
     fn pass_ms(i: u32) -> f32 = "webgl_pass_ms";
     fn wait() = "webgl_wait";
+    /// Whether `gpu_ms` is only worked out from when frames came back.
+    fn is_rough() -> u32 = "webgl_is_rough";
+    /// In milliseconds.
+    fn now() -> f64 = "webgl_now";
     /// `linear` is whether the canvas takes linear colours and stores them as sRGB itself.
     fn size(w: u32, h: u32, linear: u32) = "webgl_size";
     /// How many samples the canvas smooths edges with, or 0 when it can't do that with linear colours.

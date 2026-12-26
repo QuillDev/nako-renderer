@@ -1,7 +1,7 @@
 /// What the last finished frame took.
 namespace gfx
 
-/// One part of the graphics card's work.
+/// One part of the graphics card's work, or of the renderer's own.
 pub struct Pass { name: str, ms: f32 }
 
 /// `card` is what drew it, or empty when unknown. None is what a renderer can't tell.
@@ -16,6 +16,10 @@ pub struct Report {
     spots: Option<u64> = .None
     /// The parts of `gpu_ms` in order, where the renderer can tell them apart.
     passes: Vec<Pass> = []
+    /// Whether `gpu_ms` was worked out from when frames came back, to within about 4 ms.
+    is_rough: bool = false
+    /// What the renderer itself did for the scene, when `detailed` was asked for before it.
+    steps: Vec<Pass> = []
     /// How many samples smooth the edges of the scene.
     samples: u32 = 1
 }
