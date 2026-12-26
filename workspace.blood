@@ -20,5 +20,5 @@ Workspace {
         "metal_frame",
         "appkit",
     ]
-    toolchain: "0.0.23"
+    toolchain: "0.0.24"
 }
