@@ -9,6 +9,7 @@ pub linear struct Presenter {
     priv software: paint.Surface
     priv retry: recovery.Policy
     priv resources: Resources
+    priv cpu: bool = false
 }
 
 pub fn Presenter.new() -> Presenter {
@@ -18,6 +19,16 @@ pub fn Presenter.new() -> Presenter {
 pub fn Presenter.close(move p: Presenter) needs { vulkan.Driver, std.Unsafe } {
     let Presenter { device, .. } = p
     if move device is .Some(gpu) { vulkan.Device.close(move gpu) }
+}
+
+/// Draw on the CPU even with a working driver, or go back to trying Vulkan. Applies to the next frame.
+pub fn Presenter.prefer_cpu(mut p: Presenter, on: bool) needs { vulkan.Driver, std.Unsafe } {
+    if p.cpu == on { return }
+    p.cpu = on
+    p.retry = recovery.Policy.new()
+    if !on { return }
+    p.retry.disable()
+    if p.device.take() is .Some(gpu) { vulkan.Device.close(move gpu) }
 }
 
 /// Zero-based slot. Supply tight RGBA pixels. Changes take effect on the next frame.

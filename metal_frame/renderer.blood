@@ -5,6 +5,7 @@ pub linear struct Renderer {
     priv output: Option<metal.Presenter> = .None
     priv surface: paint.Surface
     priv resources: presenter.Resources
+    priv cpu: bool = false
 }
 
 pub fn Renderer.new() -> Renderer {
@@ -25,6 +26,9 @@ pub fn Renderer.detach(mut r: Renderer) needs { metal.Metal } {
     r.surface.reset()
 }
 
+/// Draw the next frames on the CPU, or with Metal again. Metal shows them either way.
+pub fn Renderer.prefer_cpu(mut r: Renderer, on: bool) { r.cpu = on }
+
 pub fn Renderer.close(move r: Renderer) needs { metal.Metal } {
     let Renderer { output, .. } = r
     if move output is .Some(p) { metal.Presenter.close(move p) }
@@ -39,15 +43,15 @@ pub fn Renderer.atlas(mut r: Renderer, move mask: Vec<u8>) -> bool { r.resources
 
 /// Draw in physical pixels. None means no frame was submitted.
 pub fn Renderer.present(mut r: Renderer, frame: vulkan.Frame, width: u32, height: u32) -> Option<presenter.Backend> needs { metal.Metal } {
-    submit(mut r.output, frame, mut r.resources, mut r.surface, width, height)
+    submit(mut r.output, frame, mut r.resources, mut r.surface, width, height, !r.cpu)
 }
 
 priv fn submit(mut output: Option<metal.Presenter>, frame: vulkan.Frame, mut resources: presenter.Resources,
-    mut surface: paint.Surface, width: u32, height: u32) -> Option<presenter.Backend> needs { metal.Metal } {
+    mut surface: paint.Surface, width: u32, height: u32, gpu: bool) -> Option<presenter.Backend> needs { metal.Metal } {
     match move output {
         .None => { output = .None; .None }
         .Some(p) => {
-            let shown = p.present_frame(frame, mut resources, mut surface, width, height)
+            let shown = p.present_frame(frame, mut resources, mut surface, width, height, gpu)
             output = .Some(move p)
             shown
         }

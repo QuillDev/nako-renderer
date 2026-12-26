@@ -7,6 +7,7 @@ pub linear struct Renderer {
     priv cpu: paint.Surface
     priv resources: presenter.Resources
     priv policy: recovery.Policy = recovery.Policy.new()
+    priv cpu_only: bool = false
 }
 
 pub fn Renderer.new() -> Renderer { Renderer { cpu: paint.Surface.new(), resources: presenter.Resources.new() } }
@@ -22,6 +23,18 @@ pub fn Renderer.detach(mut r: Renderer) needs { std.Unsafe, vulkan.Driver } {
     }
     r.cpu.reset()
     r.window = 0
+}
+
+/// Draw on the CPU even with a working driver, or go back to trying Vulkan.
+/// Releases the window. Present to a new one next: Android won't give a window the CPU drew on back to Vulkan.
+pub fn Renderer.prefer_cpu(mut r: Renderer, on: bool) needs { std.Unsafe, vulkan.Driver } {
+    if r.cpu_only == on { return }
+    r.detach()
+    r.cpu_only = on
+    r.policy = recovery.Policy.new()
+    if !on { return }
+    r.policy.disable()
+    if r.device.take() is .Some(d) { vulkan.Device.close(move d) }
 }
 
 pub fn Renderer.close(move r: Renderer) needs { std.Unsafe, vulkan.Driver } {
