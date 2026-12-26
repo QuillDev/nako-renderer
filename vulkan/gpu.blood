@@ -90,6 +90,7 @@ struct Gpu {
     target_w: u32 = 0
     target_h: u32 = 0
     readback: Block = Block {}
+    stage: Stage = Stage {}
 }
 
 fn good(code: i32) fails { Trouble } { if code < 0 { fail .Vulkan } }
@@ -293,15 +294,15 @@ fn Gpu.drop_block(g: Gpu, b: Block) needs { Driver } {
     let _ = call(g.f.drop_buffer, g.device, b.buffer, 0)
     let _ = call(g.f.drop_memory, g.device, b.memory, 0)
 }
-fn Gpu.view(mut g: Gpu, image: u64, format: u32) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
+fn Gpu.view(mut g: Gpu, image: u64, format: u32, aspect: u32 = 1) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
     let info = g.z.start(15)
     g.z.u32(0); g.z.u64(image)
-    for v in [1u32, format, 0, 0, 0, 0, 1, 0, 1, 0, 1] { g.z.u32(v) }
+    for v in [1u32, format, 0, 0, 0, 0, aspect, 0, 1, 0, 1] { g.z.u32(v) }
     g.make(g.f.view, info)?
 }
-fn Gpu.picture(mut g: Gpu, format: u32, w: u32, h: u32, usage: u32) -> Picture needs { std.Unsafe, Driver } fails { Trouble } {
+fn Gpu.picture(mut g: Gpu, format: u32, w: u32, h: u32, usage: u32, samples: u32 = 1, aspect: u32 = 1) -> Picture needs { std.Unsafe, Driver } fails { Trouble } {
     let info = g.z.start(14)
-    for v in [0u32, 1, format, w, h, 1, 1, 1, 1, 0, usage, 0, 0] { g.z.u32(v) }
+    for v in [0u32, 1, format, w, h, 1, 1, 1, samples, 0, usage, 0, 0] { g.z.u32(v) }
     g.z.u64(0); g.z.u32(0)
     let image = g.make(g.f.image, info)?
     let wants = g.z.zeros(24)
@@ -310,7 +311,7 @@ fn Gpu.picture(mut g: Gpu, format: u32, w: u32, h: u32, usage: u32) -> Picture n
     errdefer g.drop_picture(Picture { image: image, memory: memory })
     memory = g.reserve(wants, 1, 0)?
     good(call(g.f.bind_image, g.device, image, memory, 0))?
-    Picture { image: image, memory: memory, view: g.view(image, format)?, set: 0 }
+    Picture { image: image, memory: memory, view: g.view(image, format, aspect)?, set: 0 }
 }
 fn Gpu.drop_picture(mut g: Gpu, p: Picture) needs { std.Unsafe, Driver } {
     if p.set != 0 { let _ = call(g.f.drop_sets, g.device, g.pool, 1, g.z.list([p.set])) }
@@ -351,8 +352,8 @@ fn Gpu.make_layouts(mut g: Gpu, set: u64, pipeline: u64, pool: u64) needs { std.
     let info = g.z.start(30)
     g.z.u32(0); g.z.u32(2); g.z.u64(list); g.z.u32(0); g.z.u64(0)
     g.layout = g.make(pipeline, info)?
-    let most = (PICTURES + OUTSIDE + 4).to_u32()
-    let sizes = g.z.many([0, most, 2, most, 6, 1, 7, 6])
+    let most = (SCENE + 5).to_u32()
+    let sizes = g.z.many([0, most, 2, most, 6, 2, 7, 7])
     let info = g.z.start(33)
     g.z.u32(1); g.z.u32(most); g.z.u32(4); g.z.u64(sizes)
     g.pool = g.make(pool, info)?
@@ -456,7 +457,7 @@ fn Gpu.make_shared(mut g: Gpu, sampler: u64) needs { std.Unsafe, Driver } fails 
     g.point(g.set, 6, 2, at)
     let at = g.z.list([g.samplers[0], 0, 0])
     g.point(g.set, 7, 0, at)
-    g.pictures = Vec.filled(PICTURES + OUTSIDE, Picture {})
+    g.pictures = Vec.filled(SCENE + 1, Picture {})
     let info = g.z.start(9)
     g.z.u32(0)
     g.arrived = g.make(g.f.semaphore, info)?
@@ -487,6 +488,12 @@ fn Gpu.copy_rows(mut g: Gpu, buffer: u64, image: u64, w: u32, y0: u32, y1: u32, 
 
 /// Replaces picture `slot`. `rows` is the length of one row in bytes.
 fn Gpu.upload(mut g: Gpu, slot: u64, pixels: [u8], w: u32, h: u32, rows: u64, format: u32) needs { std.Unsafe, Driver } fails { Trouble } {
+    let p = g.load_picture(pixels, w, h, rows, format)?
+    let old = g.pictures[slot]
+    g.pictures[slot] = p
+    if old.image != 0 { g.drop_picture(old) }
+}
+fn Gpu.load_picture(mut g: Gpu, pixels: [u8], w: u32, h: u32, rows: u64, format: u32) -> Picture needs { std.Unsafe, Driver } fails { Trouble } {
     g.rest()?
     let hold = g.block(w.to_u64() * h.to_u64() * 4, 1, 0)?
     defer g.drop_block(hold)
@@ -503,14 +510,16 @@ fn Gpu.upload(mut g: Gpu, slot: u64, pixels: [u8], w: u32, h: u32, rows: u64, fo
     g.copy_rows(hold.buffer, p.image, w, 0, h, false)
     g.send(0, 0)?
     g.rest()?
-    p.set = g.new_set(g.layouts[1])?
-    let at = g.z.list([0, p.view, 5])
-    g.point(p.set, 0, 2, at)
+    p.set = g.picture_set(p.view)?
+    p
+}
+fn Gpu.picture_set(mut g: Gpu, view: u64) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
+    let set = g.new_set(g.layouts[1])?
+    let at = g.z.list([0, view, 5])
+    g.point(set, 0, 2, at)
     let at = g.z.list([g.samplers[1], 0, 0])
-    g.point(p.set, 1, 0, at)
-    let old = g.pictures[slot]
-    g.pictures[slot] = p
-    if old.image != 0 { g.drop_picture(old) }
+    g.point(set, 1, 0, at)
+    set
 }
 fn Gpu.forget(mut g: Gpu, slot: u64) needs { std.Unsafe, Driver } fails { Trouble } {
     g.rest()?
@@ -609,6 +618,7 @@ fn Gpu.render(mut g: Gpu, f: Frame, background: Background, atlas: [u8], rows: O
     g.rest()?
     g.prepare_pipelines(f)?
     g.fit_target(pw, ph, shown)?
+    if f.scene is .Some(s) { g.make_stage()?; g.fit_stage(s.w, s.h)? }
     let page: u64 = 0
     if shown {
         if !g.fit(pw, ph)? { return false }
@@ -639,6 +649,7 @@ fn Gpu.render(mut g: Gpu, f: Frame, background: Background, atlas: [u8], rows: O
         let _ = Driver.copy_in(g.atlas_up.at + from, atlas[from..to], to - from)
         g.copy_rows(g.atlas_up.buffer, g.atlas.image, ATLAS.to_u32(), r.0.to_u32(), r.1.to_u32(), true)
     }
+    if f.scene is .Some(s) { g.draw_scene(s) }
     let c = background.color
     let clear = g.z.many([bits(c[0]), bits(c[1]), bits(c[2]), bits(c[3])])
     let info = g.z.start(43)
@@ -712,6 +723,7 @@ fn Gpu.drop_resources(mut g: Gpu) needs { std.Unsafe, Driver } {
     let _ = call(g.f.idle, g.device)
     g.z.used = 0
     g.drop_pages()
+    g.drop_stage()
     for i in 0..g.pictures.len() { let p = g.pictures[i]; if p.image != 0 { g.drop_picture(p) } }
     g.drop_target()
     g.drop_picture(g.atlas)

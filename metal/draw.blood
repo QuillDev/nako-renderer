@@ -145,6 +145,8 @@ fn Draw.encode(d: Draw, device: Object, encoder: Object, f: vulkan.Frame, w: u32
     defer release_lists(lists)
     for s in f.steps() {
         if s.from == s.to { continue }
+        // Metal has no 3D pass yet, and the scene has no texture here.
+        if s.what == vulkan.IMAGE && s.slot == vulkan.SCENE { continue }
         let i = if s.what == vulkan.HOLE { vulkan.QUAD } else { s.what }
         if i == vulkan.IMAGE || i == vulkan.GLYPH {
             let slot = if i == vulkan.IMAGE { s.slot } else { ATLAS_SLOT }

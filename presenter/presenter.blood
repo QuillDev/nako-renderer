@@ -38,6 +38,9 @@ pub fn Presenter.upload(mut p: Presenter, slot: u64, move picture: paint.Bitmap)
 
 pub fn Presenter.forget(mut p: Presenter, slot: u64) -> bool { p.resources.forget(slot) }
 
+/// Keep a mesh for scenes across device loss. An empty one frees the slot.
+pub fn Presenter.mesh(mut p: Presenter, slot: u64, move m: vulkan.Mesh) -> bool { p.resources.mesh(slot, move m) }
+
 /// Replace the 2048 by 2048 single-channel glyph mask.
 pub fn Presenter.atlas(mut p: Presenter, move mask: Vec<u8>) -> bool { p.resources.atlas(move mask) }
 

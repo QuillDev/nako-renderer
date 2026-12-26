@@ -75,6 +75,7 @@ pub struct Frame {
     priv images: Vec<ImageInst> = []
     priv clips: Vec<ClipRect> = []
     priv steps: Vec<Step> = []
+    priv scene: Option<Scene> = .None
 }
 
 pub fn Frame.new(w: u32, h: u32, scale: f32) -> Frame { Frame { w: w, h: h, scale: scale } }
@@ -146,7 +147,7 @@ pub fn Frame.stroke(mut f: Frame, s: paint.Stroke, clip: paint.Clip) -> bool {
 }
 
 pub fn Frame.image(mut f: Frame, m: paint.Image, slot: u64, clip: paint.Clip) -> bool {
-    if slot >= PICTURES + OUTSIDE || f.images.len() >= MOST_IMAGES { return false }
+    if slot > SCENE || f.images.len() >= MOST_IMAGES { return false }
     let .Some(ix) = f.clip(clip) else { return false }
     f.append(IMAGE, f.images.len(), slot)
     f.images.push(ImageInst { rect: m.rect, clip: clip.rect, uv: m.uv, tint: m.tint, image: slot.to_u32(), flags: clip_flags(ix) })
