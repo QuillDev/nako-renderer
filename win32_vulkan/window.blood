@@ -30,6 +30,8 @@ pub fn Window.upload(mut win: Window, slot: u64, move picture: paint.Bitmap) -> 
     win.renderer.upload(slot, move picture)
 }
 pub fn Window.forget(mut win: Window, slot: u64) -> bool { win.renderer.forget(slot) }
+/// Keep a mesh for scenes across device loss. An empty one frees the slot.
+pub fn Window.mesh(mut win: Window, slot: u64, move m: vulkan.Mesh) -> bool { win.renderer.mesh(slot, move m) }
 pub fn Window.atlas(mut win: Window, move mask: Vec<u8>) -> bool { win.renderer.atlas(move mask) }
 
 /// Pass monotonic nanoseconds for device recovery. None means no frame was shown.

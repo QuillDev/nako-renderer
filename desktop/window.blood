@@ -165,10 +165,12 @@ pub fn Window.upload(mut win: Window, slot: u64, move picture: paint.Bitmap) -> 
     win.native.update(.Upload { slot, picture: move picture })
 }
 pub fn Window.forget(mut win: Window, slot: u64) -> bool { win.native.update(.Forget(slot)) }
+/// Keep a mesh for `vulkan.Frame.scene`. An empty one frees the slot. False on macOS, where Metal has no 3D pass yet.
+pub fn Window.mesh(mut win: Window, slot: u64, move m: vulkan.Mesh) -> bool { win.native.update(.Mesh { slot, mesh: move m }) }
 /// A 2048 by 2048 grayscale glyph atlas supplied by the framework.
 pub fn Window.atlas(mut win: Window, move mask: Vec<u8>) -> bool { win.native.update(.Atlas(move mask)) }
 
-enum Update { Upload { slot: u64, picture: paint.Bitmap }, Forget(u64), Atlas(Vec<u8>) }
+enum Update { Upload { slot: u64, picture: paint.Bitmap }, Forget(u64), Atlas(Vec<u8>), Mesh { slot: u64, mesh: vulkan.Mesh } }
 fn Native.update(mut n: Native, move change: Update) -> bool {
     match move n {
         .Windows(w) => {
@@ -176,6 +178,7 @@ fn Native.update(mut n: Native, move change: Update) -> bool {
                 .Upload { slot, picture } => w.upload(slot, move picture)
                 .Forget(slot) => w.forget(slot)
                 .Atlas(mask) => w.atlas(move mask)
+                .Mesh { slot, mesh } => w.mesh(slot, move mesh)
             }
             n = .Windows(move w)
             ok
@@ -185,6 +188,7 @@ fn Native.update(mut n: Native, move change: Update) -> bool {
                 .Upload { slot, picture } => resources.upload(slot, move picture)
                 .Forget(slot) => resources.forget(slot)
                 .Atlas(mask) => resources.atlas(move mask)
+                .Mesh { .. } => false
             }
             n = .Mac { window: move window, resources: move resources, surface: move surface }
             ok
@@ -194,6 +198,7 @@ fn Native.update(mut n: Native, move change: Update) -> bool {
                 .Upload { slot, picture } => window.upload(slot, move picture)
                 .Forget(slot) => window.forget(slot)
                 .Atlas(mask) => window.atlas(move mask)
+                .Mesh { slot, mesh } => window.mesh(slot, move mesh)
             }
             n = .X11 { window: move window, keyboard: move keyboard }
             ok
