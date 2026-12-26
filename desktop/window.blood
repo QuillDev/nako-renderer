@@ -165,7 +165,7 @@ pub fn Window.upload(mut win: Window, slot: u64, move picture: paint.Bitmap) -> 
     win.native.update(.Upload { slot, picture: move picture })
 }
 pub fn Window.forget(mut win: Window, slot: u64) -> bool { win.native.update(.Forget(slot)) }
-/// Keep a mesh for `gfx.Frame.scene`. An empty one frees the slot. False on macOS, where Metal has no 3D pass yet.
+/// Keep a mesh for `gfx.Frame.scene`. An empty one frees the slot.
 pub fn Window.mesh(mut win: Window, slot: u64, move m: gfx.Mesh) -> bool { win.native.update(.Mesh { slot, mesh: move m }) }
 /// A 2048 by 2048 grayscale glyph atlas supplied by the framework.
 pub fn Window.atlas(mut win: Window, move mask: Vec<u8>) -> bool { win.native.update(.Atlas(move mask)) }
@@ -188,7 +188,7 @@ fn Native.update(mut n: Native, move change: Update) -> bool {
                 .Upload { slot, picture } => resources.upload(slot, move picture)
                 .Forget(slot) => resources.forget(slot)
                 .Atlas(mask) => resources.atlas(move mask)
-                .Mesh { .. } => false
+                .Mesh { slot, mesh } => resources.mesh(slot, move mesh)
             }
             n = .Mac { window: move window, resources: move resources, surface: move surface }
             ok

@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Writes every renderer's 3D shaders from mesh.wgsl: BNAGA=path/to/bnaga python3 gfx/build-shaders.py"""
+import os, pathlib, re, struct, subprocess, tempfile
+
+root = pathlib.Path(__file__).resolve().parent.parent
+source = root / 'gfx/mesh.wgsl'
+note = "/// Made from `gfx/mesh.wgsl` by `gfx/build-shaders.py`. Don't edit.\n"
+tmp = pathlib.Path(tempfile.mkdtemp())
+
+
+def convert(name, *options):
+    out = tmp / name
+    subprocess.run([os.environ.get('BNAGA', 'bnaga'), '--keep-coordinate-space', *options, source, out], check=True)
+    return out
+
+
+words = [w for w, in struct.iter_unpack('<I', convert('mesh.spv').read_bytes())]
+rows = '\n'.join('    ' + ', '.join(map(hex, words[i:i + 16])) + ',' for i in range(0, len(words), 16))
+(root / 'vulkan/mesh_shaders.blood').write_text(f'{note}namespace vulkan\n\nconst MESH_SHADERS: [u32; {len(words)}] = [\n{rows}\n]\n')
+
+# The converter leaves Metal's slots open. `metal/mesh.blood` binds these.
+metal = convert('mesh.metal', '--metal-version', '2.0').read_text()
+for name, slot in {'scene': 'buffer(0)', 'item': 'buffer(1)', 'color_map': 'texture(0)', 'color_samp': 'sampler(0)', 'shade_map': 'texture(1)', 'shade_samp': 'sampler(1)'}.items():
+    metal = re.sub(rf'\b{name} \[\[user\(fake0\)\]\]', f'{name} [[{slot}]]', metal)
+assert 'fake0' not in metal
+(root / 'metal/mesh_shaders.blood').write_text(f'{note}namespace metal\n\nconst MESH_SOURCE: str = """\n{metal}"""\n')
+
+(root / 'webgl').mkdir(exist_ok=True)
+glsl = ''
+for entry, kind in (('mesh_vs', 'vert'), ('mesh_fs', 'frag'), ('edge_vs', 'vert'), ('edge_fs', 'frag')):
+    text = convert(f'{entry}.{kind}', '--profile', 'es300', '--entry-point', entry).read_text()
+    glsl += f'\nconst {entry.upper()}: str = """{text}"""\n'
+(root / 'webgl/mesh_shaders.blood').write_text(f'{note}namespace webgl\n{glsl}')

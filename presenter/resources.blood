@@ -44,7 +44,7 @@ pub fn Resources.atlas(mut r: Resources, move mask: Vec<u8>) -> bool {
     true
 }
 pub fn Resources.draw(r: Resources, frame: gfx.Frame, mut surface: paint.Surface, width: u32, height: u32) -> bool {
-    frame.draw_with(mut surface, width, height, r.pictures, r.mask, frame.clear_pixel())
+    frame.draw_with(mut surface, width, height, r.pictures, r.mask, frame.clear_pixel(), r.meshes)
 }
 /// Set opening only for a new device, not for a new window on a reused device.
 /// A false return preserves unsubmitted atlas rows. Close the device on error.
@@ -74,8 +74,11 @@ pub fn Resources.present(mut r: Resources, mut gpu: vulkan.Device, opening: bool
 pub fn Resources.pictures(r: Resources) -> [paint.Bitmap] { r.pictures.view_of() }
 pub fn Resources.updates(r: Resources) -> [u64] { r.updates.view_of() }
 pub fn Resources.mask(r: Resources) -> [u8] { r.mask.view_of() }
+pub fn Resources.meshes(r: Resources) -> [gfx.Mesh] { r.meshes.view_of() }
+pub fn Resources.mesh_updates(r: Resources) -> [u64] { r.mesh_updates.view_of() }
 pub fn Resources.changed(r: Resources) -> bool { r.changed }
 pub fn Resources.synced(mut r: Resources) {
     r.updates.clear()
+    r.mesh_updates.clear()
     r.changed = false
 }

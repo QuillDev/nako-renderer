@@ -1,0 +1,171 @@
+/// Draws a `gfx.Scene` into the picture at `gfx.SCENE`.
+namespace metal
+
+const DEPTH: u64 = 252
+const SAMPLES: u64 = 4
+/// Buffers 0 and 1 hold the scene and the draw, as `gfx/build-shaders.py` numbers them.
+const POINTS_SLOT: u64 = 2
+
+@derive(Copy)
+struct Shape { points: Object, indices: Object, count: u64 }
+
+/// Everything the 3D pass keeps. Nothing is made until the first scene, apart from meshes.
+struct Stage {
+    pipelines: [Option<Object>; 2] = [.None; 2]
+    depth_state: Option<Object> = .None
+    sampler: Option<Object> = .None
+    white: Option<Object> = .None
+    shapes: Vec<Option<Shape>> = []
+    color: Option<Object> = .None
+    depth: Option<Object> = .None
+    shown: Option<Object> = .None
+    w: u32 = 0
+    h: u32 = 0
+}
+
+fn drop(own: Option<Object>) needs { Metal } { if own is .Some(o) { Metal.release(o) } }
+fn drop_shape(own: Option<Shape>) needs { Metal } { if own is .Some(s) { Metal.release(s.points); Metal.release(s.indices) } }
+
+fn Stage.release(s: Stage) needs { Metal } {
+    for own in s.shapes { drop_shape(own) }
+    for own in s.pipelines { drop(own) }
+    for own in [s.depth_state, s.sampler, s.white, s.color, s.depth, s.shown] { drop(own) }
+}
+
+fn mesh_pipeline(device: Object, library: Object, name: str) -> Option<Object> needs { Metal } {
+    let vs = Metal.function(library, text("${name}_vs")) ?? return .None
+    defer Metal.release(vs)
+    let fs = Metal.function(library, text("${name}_fs")) ?? return .None
+    defer Metal.release(fs)
+    let layout = Metal.vertex_layout(Metal.vertex_desc())
+    // Float3 is 30, Float2 is 29 and Float is 28.
+    for (i, format, offset) in [(0u64, 30u64, 0u64), (1, 30, 12), (2, 29, 24), (3, 28, 32), (4, 28, 36)] {
+        let one = Metal.at(Metal.attributes(layout), i)
+        Metal.attribute_format(one, format)
+        Metal.attribute_offset(one, offset)
+        Metal.attribute_buffer(one, POINTS_SLOT)
+    }
+    Metal.stride(Metal.at(Metal.layouts(layout), POINTS_SLOT), std.mem.size_of<gfx.MeshPoint>())
+    let desc = Metal.make(Metal.pipeline_desc()) ?? return .None
+    defer Metal.release(desc)
+    Metal.vertex(desc, vs)
+    Metal.fragment(desc, fs)
+    Metal.set_vertex_layout(desc, layout)
+    Metal.pipeline_samples(desc, SAMPLES)
+    Metal.pipeline_depth(desc, DEPTH)
+    Metal.set_format(Metal.at(Metal.colors(desc), 0), RGBA_SRGB)
+    Metal.pipeline(device, desc, 0)
+}
+
+fn target(device: Object, format: u64, w: u32, h: u32, samples: u64) -> Option<Object> needs { Metal } {
+    let desc = Metal.two_d(Metal.texture_desc(), format, w.to_u64(), h.to_u64(), 0)
+    if samples > 1 { Metal.texture_type(desc, 4); Metal.texture_samples(desc, samples) }
+    // Drawn to and, for the finished picture, read by the frame. Only the GPU touches it.
+    Metal.usage(desc, if samples > 1 { 4 } else { 5 })
+    Metal.storage(desc, 2)
+    Metal.allocate(device, desc)
+}
+
+fn Stage.prepare(mut s: Stage, device: Object, scene: gfx.Scene) -> bool needs { Metal } {
+    if s.pipelines[0].is_none() || s.pipelines[1].is_none() {
+        let library = compile(device, MESH_SOURCE) ?? return false
+        defer Metal.release(library)
+        if s.pipelines[0].is_none() { s.pipelines[0] = mesh_pipeline(device, library, "mesh") }
+        if s.pipelines[1].is_none() { s.pipelines[1] = mesh_pipeline(device, library, "edge") }
+        if s.pipelines[0].is_none() || s.pipelines[1].is_none() { return false }
+    }
+    if s.depth_state.is_none() {
+        let desc = Metal.make(Metal.depth_desc()) ?? return false
+        defer Metal.release(desc)
+        Metal.depth_compare(desc, 1) // less
+        Metal.depth_write(desc, 1)
+        s.depth_state = Metal.depth_state(device, desc)
+    }
+    if s.sampler.is_none() {
+        let desc = Metal.make(Metal.sampler_desc()) ?? return false
+        defer Metal.release(desc)
+        Metal.min_filter(desc, 1)
+        Metal.mag_filter(desc, 1)
+        s.sampler = Metal.sampler(device, desc)
+    }
+    if s.white.is_none() {
+        let tex = Metal.allocate(device, Metal.two_d(Metal.texture_desc(), RGBA_SRGB, 1, 1, 0)) ?? return false
+        Metal.replace(tex, Region { origin: Origin {}, size: Size { width: 1, height: 1, depth: 1 } }, 0, [255, 255, 255, 255], 4)
+        s.white = .Some(tex)
+    }
+    if s.shown.is_none() || s.w != scene.w || s.h != scene.h {
+        for own in [s.color, s.depth, s.shown] { drop(own) }
+        s.color = target(device, RGBA_SRGB, scene.w, scene.h, SAMPLES)
+        s.depth = target(device, DEPTH, scene.w, scene.h, SAMPLES)
+        s.shown = target(device, RGBA_SRGB, scene.w, scene.h, 1)
+        s.w = scene.w
+        s.h = scene.h
+    }
+    s.depth_state.is_some() && s.sampler.is_some() && s.color.is_some() && s.depth.is_some() && s.shown.is_some()
+}
+
+fn Stage.sync(mut s: Stage, device: Object, resources: presenter.Resources, fresh: bool) -> bool needs { Metal } {
+    if s.shapes.is_empty() { s.shapes = Vec.filled(gfx.MESHES, .None) }
+    let count = if fresh { gfx.MESHES } else { resources.mesh_updates().len() }
+    for i in 0..count {
+        let slot = if fresh { i } else { resources.mesh_updates()[i] }
+        let m = resources.meshes()[slot]
+        let next: Option<Shape> = .None
+        if !m.points.is_empty() {
+            let points = Metal.points(device, m.points, m.points.len() * std.mem.size_of<gfx.MeshPoint>(), 0) ?? return false
+            let indices = Metal.indices(device, m.indices, m.indices.len() * 4, 0) ?? { Metal.release(points); return false }
+            next = .Some(Shape { points, indices, count: m.indices.len() })
+        }
+        drop_shape(s.shapes[slot])
+        s.shapes[slot] = next
+    }
+    true
+}
+
+/// Goes in the command buffer ahead of the frame's own pass.
+fn Stage.encode(s: Stage, commands: Object, scene: gfx.Scene, textures: [Option<Object>]) -> bool needs { Metal } {
+    let pass = Metal.pass(Metal.pass_desc())
+    let color = Metal.at(Metal.colors(pass), 0)
+    Metal.target(color, s.color ?? return false)
+    Metal.resolve(color, s.shown ?? return false)
+    Metal.load(color, 2) // clear
+    Metal.store(color, 2) // resolve
+    let c = scene.background
+    Metal.clear(color, Clear { red: c[0].to_f64(), green: c[1].to_f64(), blue: c[2].to_f64(), alpha: c[3].to_f64() })
+    let depth = Metal.depth(pass)
+    Metal.target(depth, s.depth ?? return false)
+    Metal.load(depth, 2)
+    Metal.store(depth, 0)
+    Metal.clear_depth(depth, 1.0)
+    let sampler = s.sampler ?? return false
+    let white = s.white ?? return false
+    let state = s.depth_state ?? return false
+    let encoder = Metal.render(commands, pass) ?? return false
+    Metal.select_depth(encoder, state)
+    Metal.winding(encoder, 1) // counterclockwise
+    let numbers: Vec<f32> = []
+    for n in scene.view_proj { numbers.push(n) }
+    for n in scene.sun { numbers.push(n) }
+    Metal.vertex_floats(encoder, numbers, 80, 0)
+    Metal.fragment_floats(encoder, numbers, 80, 0)
+    for i in 0..2u64 { Metal.bind_sampler(encoder, sampler, i) }
+    for kind in 0..2u64 {
+        let .Some(pipeline) = s.pipelines[kind] else { continue }
+        Metal.select_pipeline(encoder, pipeline)
+        // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
+        Metal.cull(encoder, kind)
+        for d in scene.draws {
+            let .Some(shape) = s.shapes[d.mesh] else { continue }
+            if kind == 1 && !d.outlined { continue }
+            let size = std.mem.size_of<gfx.MeshInst>()
+            Metal.vertex_inst(encoder, [d.inst], size, 1)
+            Metal.fragment_inst(encoder, [d.inst], size, 1)
+            Metal.bind(encoder, if d.picture is .Some(i) { textures[i] ?? white } else { white }, 0)
+            Metal.bind(encoder, if d.shade_picture is .Some(i) { textures[i] ?? white } else { white }, 1)
+            Metal.verts(encoder, shape.points, 0, POINTS_SLOT)
+            Metal.draw_indexed(encoder, 3, shape.count, 1, shape.indices, 0)
+        }
+    }
+    Metal.end(encoder)
+    true
+}

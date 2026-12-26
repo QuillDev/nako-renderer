@@ -113,7 +113,7 @@ fn Host.draw(h: Host, move f: Frame, mut t: Text, shown: bool) -> bool needs { s
     let p = std.hot.box_take<Plain>(at)
     defer std.hot.box_put<Plain>(at, move p)
     let behind: u32 = if shown && s.solid != .Yes { 0 } else { 0xff16_1618 }
-    if !frame.draw_with(mut p.surface, w, tall, p.pictures, t.atlas, behind) { return false }
+    if !frame.draw_with(mut p.surface, w, tall, p.pictures, t.atlas, behind, []) { return false }
     h.edit { mut s => s.capture_w = w; s.capture_h = tall }
     !shown || h.show(0, w, tall, p.surface.pixels())
 }

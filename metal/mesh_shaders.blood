@@ -1,0 +1,154 @@
+/// Made from `gfx/mesh.wgsl` by `gfx/build-shaders.py`. Don't edit.
+namespace metal
+
+const MESH_SOURCE: str = """
+// language: metal2.0
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using metal::uint;
+
+struct Scene {
+    metal::float4x4 view_proj;
+    metal::float4 sun;
+};
+struct Draw {
+    metal::float4x4 model;
+    metal::float4 color;
+    metal::float4 shade;
+    metal::float4 edge;
+    metal::float4 toon;
+};
+struct Corner {
+    metal::float3 pos;
+    metal::float3 normal;
+    metal::float2 uv;
+    float edge;
+    float shift;
+};
+struct Point {
+    metal::float4 at;
+    metal::float3 normal;
+    metal::float2 uv;
+    float shift;
+    char _pad4[4];
+};
+
+Point place(
+    Corner c_2,
+    float grow,
+    constant Scene& scene,
+    constant Draw& item
+) {
+    metal::float4x4 m = item.model;
+    metal::float3 n = metal::normalize(((m[0].xyz * (c_2.normal.x / metal::dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (c_2.normal.y / metal::dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (c_2.normal.z / metal::dot(m[2].xyz, m[2].xyz))));
+    metal::float3 world = (m * metal::float4(c_2.pos, 1.0)).xyz + (n * grow);
+    metal::float4x4 _e50 = scene.view_proj;
+    return Point {_e50 * metal::float4(world, 1.0), n, c_2.uv, c_2.shift, {0, 0, 0, 0}};
+}
+
+struct mesh_vsInput {
+    metal::float3 pos [[attribute(0)]];
+    metal::float3 normal [[attribute(1)]];
+    metal::float2 uv [[attribute(2)]];
+    float edge [[attribute(3)]];
+    float shift [[attribute(4)]];
+};
+struct mesh_vsOutput {
+    metal::float4 at [[position]];
+    metal::float3 normal [[user(loc0), center_perspective]];
+    metal::float2 uv [[user(loc1), center_perspective]];
+    float shift [[user(loc2), center_perspective]];
+};
+vertex mesh_vsOutput mesh_vs(
+  mesh_vsInput varyings [[stage_in]]
+, constant Scene& scene [[buffer(0)]]
+, constant Draw& item [[buffer(1)]]
+) {
+    const Corner c = { varyings.pos, varyings.normal, varyings.uv, varyings.edge, varyings.shift };
+    Point _e2 = place(c, 0.0, scene, item);
+    const auto _tmp = _e2;
+    return mesh_vsOutput { _tmp.at, _tmp.normal, _tmp.uv, _tmp.shift };
+}
+
+
+struct edge_vsInput {
+    metal::float3 pos [[attribute(0)]];
+    metal::float3 normal [[attribute(1)]];
+    metal::float2 uv [[attribute(2)]];
+    float edge [[attribute(3)]];
+    float shift [[attribute(4)]];
+};
+struct edge_vsOutput {
+    metal::float4 at [[position]];
+    metal::float3 normal [[user(loc0), center_perspective]];
+    metal::float2 uv [[user(loc1), center_perspective]];
+    float shift [[user(loc2), center_perspective]];
+};
+vertex edge_vsOutput edge_vs(
+  edge_vsInput varyings_1 [[stage_in]]
+, constant Scene& scene [[buffer(0)]]
+, constant Draw& item [[buffer(1)]]
+) {
+    const Corner c_1 = { varyings_1.pos, varyings_1.normal, varyings_1.uv, varyings_1.edge, varyings_1.shift };
+    Point _e2 = place(c_1, c_1.edge, scene, item);
+    const auto _tmp_1 = _e2;
+    return edge_vsOutput { _tmp_1.at, _tmp_1.normal, _tmp_1.uv, _tmp_1.shift };
+}
+
+
+struct mesh_fsInput {
+    metal::float3 normal [[user(loc0), center_perspective]];
+    metal::float2 uv [[user(loc1), center_perspective]];
+    float shift [[user(loc2), center_perspective]];
+};
+struct mesh_fsOutput {
+    metal::float4 member_2 [[color(0)]];
+};
+fragment mesh_fsOutput mesh_fs(
+  mesh_fsInput varyings_2 [[stage_in]]
+, metal::float4 at [[position]]
+, bool front [[front_facing]]
+, constant Scene& scene [[buffer(0)]]
+, constant Draw& item [[buffer(1)]]
+, metal::texture2d<float, metal::access::sample> color_map [[texture(0)]]
+, metal::sampler color_samp [[sampler(0)]]
+, metal::texture2d<float, metal::access::sample> shade_map [[texture(1)]]
+, metal::sampler shade_samp [[sampler(1)]]
+) {
+    const Point p = { at, varyings_2.normal, varyings_2.uv, varyings_2.shift };
+    Draw d = item;
+    metal::float2 uv = metal::fract(p.uv);
+    metal::float4 _e9 = color_map.sample(color_samp, uv, metal::level(0.0));
+    metal::float4 lit = _e9 * d.color;
+    if (lit.w < 0.5) {
+        metal::discard_fragment();
+    }
+    metal::float4 _e18 = shade_map.sample(shade_samp, uv, metal::level(0.0));
+    metal::float3 dark = _e18.xyz * d.shade.xyz;
+    metal::float3 n_1 = metal::normalize(p.normal) * (front ? 1.0 : -1.0);
+    float soft = metal::max(1.0 - d.toon.y, 0.001);
+    metal::float4 _e37 = scene.sun;
+    float amount = metal::clamp((((metal::dot(n_1, _e37.xyz) + d.toon.x) + p.shift) + soft) / (2.0 * soft), 0.0, 1.0);
+    return mesh_fsOutput { metal::float4(metal::mix(dark, lit.xyz, amount), 1.0) };
+}
+
+
+struct edge_fsInput {
+    metal::float3 normal [[user(loc0), center_perspective]];
+    metal::float2 uv [[user(loc1), center_perspective]];
+    float shift [[user(loc2), center_perspective]];
+};
+struct edge_fsOutput {
+    metal::float4 member_3 [[color(0)]];
+};
+fragment edge_fsOutput edge_fs(
+  edge_fsInput varyings_3 [[stage_in]]
+, metal::float4 at_1 [[position]]
+, constant Draw& item [[buffer(1)]]
+) {
+    const Point p_1 = { at_1, varyings_3.normal, varyings_3.uv, varyings_3.shift };
+    metal::float4 _e3 = item.edge;
+    return edge_fsOutput { metal::float4(_e3.xyz, 1.0) };
+}
+"""

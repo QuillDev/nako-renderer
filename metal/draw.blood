@@ -16,11 +16,13 @@ struct Draw {
     library: Option<Object> = .None
     pipelines: [Option<Object>; 6] = [.None; 6]
     textures: Vec<Option<Object>> = []
+    stage: Stage = Stage {}
     fresh: bool = true
     disabled: bool = false
 }
 
 fn Draw.release(d: Draw) needs { Metal } {
+    d.stage.release()
     for entry in d.textures { if entry is .Some(texture) { Metal.release(texture) } }
     for entry in d.pipelines { if entry is .Some(pipeline) { Metal.release(pipeline) } }
     if d.library is .Some(library) { Metal.release(library) }
@@ -31,11 +33,11 @@ fn text(s: str) -> Object needs { Metal } {
     Metal.text(Metal.string(), units, units.len())
 }
 
-fn compile(device: Object) -> Option<Object> needs { Metal } {
+fn compile(device: Object, source: str) -> Option<Object> needs { Metal } {
     let options = Metal.make(Metal.options()) ?? return .None
     defer Metal.release(options)
     Metal.fast(options, 0)
-    Metal.library(device, text(SOURCE), options, 0)
+    Metal.library(device, text(source), options, 0)
 }
 
 /// Quads and holes use the same dual-source fragment output. Its second
@@ -71,7 +73,7 @@ fn pipeline(device: Object, library: Object, kind: u64) -> Option<Object> needs 
 
 fn Draw.prepare(mut d: Draw, device: Object, frame: gfx.Frame) -> bool needs { Metal } {
     if d.disabled { return false }
-    if d.library.is_none() { d.library = compile(device) }
+    if d.library.is_none() { d.library = compile(device, SOURCE) }
     let library = d.library ?? return false
     for s in frame.steps() {
         if s.from == s.to { continue }
@@ -81,6 +83,7 @@ fn Draw.prepare(mut d: Draw, device: Object, frame: gfx.Frame) -> bool needs { M
             if d.pipelines[i].is_none() { return false }
         }
     }
+    if frame.scene_view() is .Some(s) { return d.stage.prepare(device, s) }
     true
 }
 
@@ -112,6 +115,7 @@ fn Draw.sync(mut d: Draw, device: Object, mut resources: presenter.Resources) ->
     if d.fresh || resources.changed() {
         if !d.replace(device, ATLAS_SLOT, gfx.ATLAS, gfx.ATLAS, resources.mask()) { return false }
     }
+    if !d.stage.sync(device, resources, d.fresh) { return false }
     resources.synced()
     d.fresh = false
     true
@@ -145,12 +149,10 @@ fn Draw.encode(d: Draw, device: Object, encoder: Object, f: gfx.Frame, w: u32, h
     defer release_lists(lists)
     for s in f.steps() {
         if s.from == s.to { continue }
-        // Metal has no 3D pass yet, and the scene has no texture here.
-        if s.what == gfx.IMAGE && s.slot == gfx.SCENE { continue }
         let i = if s.what == gfx.HOLE { gfx.QUAD } else { s.what }
         if i == gfx.IMAGE || i == gfx.GLYPH {
-            let slot = if i == gfx.IMAGE { s.slot } else { ATLAS_SLOT }
-            let .Some(tex) = d.textures[slot] else { continue }
+            let own = if i == gfx.GLYPH { d.textures[ATLAS_SLOT] } else if s.slot == gfx.SCENE { d.stage.shown } else { d.textures[s.slot] }
+            let .Some(tex) = own else { continue }
             Metal.bind(encoder, tex, 0)
         }
         if lists[i].is_none() { lists[i] = instances(device, f, i) }
@@ -177,6 +179,7 @@ fn Presenter.render(mut p: Presenter, frame: gfx.Frame, mut resources: presenter
     if !p.uploads[p.next].finish() || !p.draw.sync(p.device, mut resources) { return false }
     let .Some((drawable, texture)) = p.acquire(w, h) else { return false }
     let commands = Metal.commands(p.queue) ?? return false
+    if frame.scene_view() is .Some(s) && !p.draw.stage.encode(commands, s, p.draw.textures) { return false }
     let pass = Metal.pass(Metal.pass_desc())
     let color = Metal.at(Metal.colors(pass), 0)
     Metal.target(color, texture)
