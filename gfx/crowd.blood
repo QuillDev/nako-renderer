@@ -35,6 +35,19 @@ pub fn Mesh.ball(m: Mesh) -> Ball {
     out
 }
 
+/// Half the size of a mesh's box, then how far its outline stands off. The box has the same middle as the ball.
+pub fn Mesh.half(m: Mesh, outlined: bool) -> [f32; 4] {
+    let (mid, out) = (m.ball().at, [0.0f32, 0.0, 0.0, 0.0])
+    for p in m.points {
+        for i in 0..3u64 { out[i] = std.f32.max(out[i], std.f32.abs(p.pos[i] - mid[i])) }
+        if outlined { out[3] = std.f32.max(out[3], p.edge) }
+    }
+    out
+}
+
+/// Crowds smaller than this are drawn without looking for what hides them.
+pub const WORTH_HIDING: u64 = 1024
+
 fn turned(q: [f32; 4], p: [f32; 3]) -> [f32; 3] {
     let t = [2.0 * (q[1] * p[2] - q[2] * p[1]), 2.0 * (q[2] * p[0] - q[0] * p[2]), 2.0 * (q[0] * p[1] - q[1] * p[0])]
     [p[0] + t[0] * q[3] + q[1] * t[2] - q[2] * t[1], p[1] + t[1] * q[3] + q[2] * t[0] - q[0] * t[2], p[2] + t[2] * q[3] + q[0] * t[1] - q[1] * t[0]]

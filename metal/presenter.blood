@@ -120,6 +120,7 @@ pub extern service Metal {
     @objc("setComputePipelineState:") priv fn select_compute(encoder: Object, pipeline: Object);
     @objc("setBuffer:offset:atIndex:") priv fn compute_buffer(encoder: Object, buffer: Object, offset: u64, slot: u64);
     @objc("setBytes:length:atIndex:") priv fn compute_bytes(encoder: Object, @ptr data: [u32], length: u64, slot: u64);
+    @objc("setTexture:atIndex:") priv fn compute_texture(encoder: Object, texture: Object, slot: u64);
     @objc("dispatchThreadgroups:threadsPerThreadgroup:") priv fn dispatch(encoder: Object, move groups: Size, move each: Size);
     @objc("setStepFunction:") priv fn step(layout: Object, kind: u64);
     @objc("drawIndexedPrimitives:indexType:indexBuffer:indexBufferOffset:indirectBuffer:indirectBufferOffset:") priv fn draw_picked(encoder: Object, kind: u64, index: u64, indices: Object, offset: u64, calls: Object, at: u64);

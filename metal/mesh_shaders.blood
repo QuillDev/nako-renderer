@@ -436,6 +436,8 @@ using metal::uint;
 struct _mslBufferSizes {
     uint size1;
     uint size2;
+    uint size4;
+    uint size5;
 };
 
 struct Spot {
@@ -445,18 +447,24 @@ struct Spot {
     metal::packed_float3 size;
     uint shade;
 };
-struct type_3 {
+struct type_4 {
     metal::float4 inner[6];
 };
 struct Look {
-    type_3 planes;
+    type_4 planes;
     metal::float4 eye;
     metal::float4 ball;
     metal::float4 least;
+    metal::float4x4 view_proj;
+    metal::float4 half_;
     uint count;
     uint details;
     uint room;
-    uint spare;
+    uint late;
+    uint wide;
+    uint high;
+    uint spare_a;
+    uint spare_b;
 };
 struct Call {
     uint indices;
@@ -465,11 +473,12 @@ struct Call {
     int base;
     uint start;
 };
-typedef Spot type_6[1];
-typedef uint type_7[1];
-struct type_8 {
+typedef Spot type_8[1];
+typedef uint type_9[1];
+struct type_10 {
     Call inner[4];
 };
+typedef float type_11[1];
 
 metal::float3 turned(
     metal::float4 q,
@@ -479,87 +488,425 @@ metal::float3 turned(
     return (p + (t * q.w)) + metal::cross(q.xyz, t);
 }
 
-struct cullInput {
-};
-kernel void cull(
-  metal::uint3 id [[thread_position_in_grid]]
-, constant Look& look [[buffer(0)]]
-, device type_6 const& spots [[buffer(1)]]
-, device type_7& shown [[buffer(2)]]
-, device type_8& calls [[buffer(3)]]
-, constant _mslBufferSizes& _buffer_sizes [[buffer(4)]]
+metal::uint2 naga_f2u32(metal::float2 value) {
+    return static_cast<metal::uint2>(metal::clamp(value, 0.0, 4294967000.0));
+}
+
+uint naga_div(uint lhs, uint rhs) {
+    return lhs / metal::select(rhs, 1u, rhs == 0u);
+}
+
+metal::uint2 naga_div(metal::uint2 lhs, metal::uint2 rhs) {
+    return lhs / metal::select(rhs, 1u, rhs == 0u);
+}
+
+bool hidden(
+    Spot s,
+    metal::float3 mid,
+    constant Look& look,
+    device type_11 const& deep,
+    constant _mslBufferSizes& _buffer_sizes
 ) {
-    uint k = 0u;
-    uint d = 0u;
-    uint i = id.x;
-    uint _e4 = look.count;
-    if (i >= _e4) {
-        return;
-    }
-    Spot s = spots[i];
-    metal::float3 size = metal::abs(s.size);
-    float _e14 = look.ball.w;
-    float r = _e14 * metal::max(size.x, metal::max(size.y, size.z));
-    metal::float4 _e25 = look.ball;
-    metal::float3 _e29 = turned(s.turn, _e25.xyz * s.size);
-    metal::float3 mid = s.at + _e29;
+    metal::float3 low = metal::float3(1000000000.0);
+    metal::float3 high = metal::float3(-1000000000.0);
+    uint k_1 = 0u;
+    bool local_2 = {};
+    uint start = 0u;
+    uint row = {};
+    uint rows = {};
+    metal::uint2 a = {};
+    metal::uint2 b = {};
     uint2 loop_bound = uint2(4294967295u);
     bool loop_init = true;
     while(true) {
         if (metal::all(loop_bound == uint2(0u))) { break; }
         loop_bound -= uint2(loop_bound.y == 0u, 1u);
         if (!loop_init) {
-            uint _e53 = k;
-            k = _e53 + 1u;
+            uint _e78 = k_1;
+            k_1 = _e78 + 1u;
         }
         loop_init = false;
-        uint _e33 = k;
-        if (_e33 < 6u) {
+        uint _e10 = k_1;
+        if (_e10 < 8u) {
         } else {
             break;
         }
         {
-            uint _e38 = k;
-            metal::float4 _e40 = look.planes.inner[_e38];
-            uint _e45 = k;
-            float _e48 = look.planes.inner[_e45].w;
-            if ((metal::dot(_e40.xyz, mid) + _e48) < -(r)) {
-                return;
+            uint _e13 = k_1;
+            uint _e14 = k_1;
+            uint _e17 = k_1;
+            metal::float3 side = (static_cast<metal::float3>(metal::uint3(_e13, _e14 >> 1u, _e17 >> 2u) & metal::uint3(1u)) * 2.0) - metal::float3(1.0);
+            metal::float4 _e33 = look.half_;
+            float _e41 = look.half_.w;
+            metal::float3 _e45 = turned(s.turn, side * ((_e33.xyz * metal::abs(s.size)) + metal::float3(_e41)));
+            metal::float3 corner = mid + _e45;
+            metal::float4x4 _e49 = look.view_proj;
+            metal::float4 p_1 = _e49 * metal::float4(corner, 1.0);
+            if (!((p_1.z <= 0.0))) {
+                local_2 = p_1.w <= 0.0;
+            } else {
+                local_2 = true;
             }
+            bool _e63 = local_2;
+            if (_e63) {
+                return false;
+            }
+            metal::float3 _e65 = low;
+            low = metal::min(_e65, p_1.xyz / metal::float3(p_1.w));
+            metal::float3 _e71 = high;
+            high = metal::max(_e71, p_1.xyz / metal::float3(p_1.w));
         }
     }
-    float _e58 = look.eye.w;
-    metal::float4 _e62 = look.eye;
-    float share = (r * _e58) / metal::max(metal::distance(mid, _e62.xyz) - r, 0.0001);
+    uint _e82 = look.wide;
+    uint _e86 = look.high;
+    metal::float2 size = metal::float2(static_cast<float>(_e82), static_cast<float>(_e86));
+    float _e90 = low.x;
+    float _e94 = high.y;
+    metal::uint2 first = naga_f2u32(metal::clamp((metal::float2(_e90 + 1.0, 1.0 - _e94) * 0.5) * size, metal::float2(0.0), size - metal::float2(1.0)));
+    float _e109 = high.x;
+    float _e113 = low.y;
+    metal::uint2 last = naga_f2u32(metal::clamp((metal::float2(_e109 + 1.0, 1.0 - _e113) * 0.5) * size, metal::float2(0.0), size - metal::float2(1.0)));
+    uint _e131 = look.wide;
+    row = naga_div(_e131 + 1u, 2u);
+    uint _e139 = look.high;
+    rows = naga_div(_e139 + 1u, 2u);
+    a = naga_div(first, metal::uint2(2u));
+    b = naga_div(last, metal::uint2(2u));
     uint2 loop_bound_1 = uint2(4294967295u);
-    bool loop_init_1 = true;
     while(true) {
         if (metal::all(loop_bound_1 == uint2(0u))) { break; }
         loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
-        if (!loop_init_1) {
-            uint _e97 = d;
-            d = _e97 + 1u;
-        }
-        loop_init_1 = false;
-        uint _e71 = d;
-        uint _e74 = look.details;
-        if (_e71 < _e74) {
+        metal::uint2 _e153 = b;
+        metal::uint2 _e154 = a;
+        if (metal::any((_e153 - _e154) > metal::uint2(1u))) {
         } else {
             break;
         }
         {
-            uint _e78 = d;
-            float _e80 = look.least[_e78];
-            if (share >= _e80) {
-                uint _e83 = d;
-                uint _e86 = look.room;
-                uint _e89 = d;
-                uint _e93 = metal::atomic_fetch_add_explicit(&calls.inner[_e89].instances, 1u, metal::memory_order_relaxed);
-                shown[(_e83 * _e86) + _e93] = i;
+            uint _e160 = start;
+            uint _e161 = row;
+            uint _e162 = rows;
+            start = _e160 + (_e161 * _e162);
+            uint _e165 = row;
+            row = naga_div(_e165 + 1u, 2u);
+            uint _e170 = rows;
+            rows = naga_div(_e170 + 1u, 2u);
+            metal::uint2 _e175 = a;
+            a = naga_div(_e175, metal::uint2(2u));
+            metal::uint2 _e179 = b;
+            b = naga_div(_e179, metal::uint2(2u));
+        }
+    }
+    uint _e184 = start;
+    uint _e186 = a.y;
+    uint _e187 = row;
+    uint _e191 = a.x;
+    float _e194 = deep[(_e184 + (_e186 * _e187)) + _e191];
+    uint _e196 = start;
+    uint _e198 = a.y;
+    uint _e199 = row;
+    uint _e203 = b.x;
+    float _e206 = deep[(_e196 + (_e198 * _e199)) + _e203];
+    uint _e209 = start;
+    uint _e211 = b.y;
+    uint _e212 = row;
+    uint _e216 = a.x;
+    float _e219 = deep[(_e209 + (_e211 * _e212)) + _e216];
+    uint _e221 = start;
+    uint _e223 = b.y;
+    uint _e224 = row;
+    uint _e228 = b.x;
+    float _e231 = deep[(_e221 + (_e223 * _e224)) + _e228];
+    float far = metal::max(metal::max(_e194, _e206), metal::max(_e219, _e231));
+    float _e235 = low.z;
+    return _e235 > far;
+}
+
+struct cullInput {
+};
+kernel void cull(
+  metal::uint3 id [[thread_position_in_grid]]
+, constant Look& look [[buffer(0)]]
+, device type_8 const& spots [[buffer(1)]]
+, device type_9& shown [[buffer(2)]]
+, device type_10& calls [[buffer(3)]]
+, device type_9& seen [[buffer(5)]]
+, device type_11 const& deep [[buffer(6)]]
+, constant _mslBufferSizes& _buffer_sizes [[buffer(4)]]
+) {
+    uint k = 0u;
+    uint d = 0u;
+    bool local = {};
+    bool local_1 = {};
+    uint i = id.x;
+    uint _e4 = look.count;
+    if (i >= _e4) {
+        return;
+    }
+    Spot s_1 = spots[i];
+    metal::float3 size_1 = metal::abs(s_1.size);
+    float _e14 = look.ball.w;
+    float _e24 = look.half_.w;
+    float r = (_e14 * metal::max(size_1.x, metal::max(size_1.y, size_1.z))) + _e24;
+    metal::float4 _e30 = look.ball;
+    metal::float3 _e34 = turned(s_1.turn, _e30.xyz * s_1.size);
+    metal::float3 mid_1 = s_1.at + _e34;
+    uint2 loop_bound_2 = uint2(4294967295u);
+    bool loop_init_1 = true;
+    while(true) {
+        if (metal::all(loop_bound_2 == uint2(0u))) { break; }
+        loop_bound_2 -= uint2(loop_bound_2.y == 0u, 1u);
+        if (!loop_init_1) {
+            uint _e66 = k;
+            k = _e66 + 1u;
+        }
+        loop_init_1 = false;
+        uint _e38 = k;
+        if (_e38 < 6u) {
+        } else {
+            break;
+        }
+        {
+            uint _e43 = k;
+            metal::float4 _e45 = look.planes.inner[_e43];
+            uint _e50 = k;
+            float _e53 = look.planes.inner[_e50].w;
+            if ((metal::dot(_e45.xyz, mid_1) + _e53) < -(r)) {
+                uint _e59 = look.late;
+                if (_e59 == 1u) {
+                    seen[i] = 0u;
+                }
                 return;
             }
         }
     }
+    float _e71 = look.eye.w;
+    metal::float4 _e75 = look.eye;
+    float share = (r * _e71) / metal::max(metal::distance(mid_1, _e75.xyz) - r, 0.0001);
+    uint2 loop_bound_3 = uint2(4294967295u);
+    bool loop_init_2 = true;
+    while(true) {
+        if (metal::all(loop_bound_3 == uint2(0u))) { break; }
+        loop_bound_3 -= uint2(loop_bound_3.y == 0u, 1u);
+        if (!loop_init_2) {
+            uint _e143 = d;
+            d = _e143 + 1u;
+        }
+        loop_init_2 = false;
+        uint _e84 = d;
+        uint _e87 = look.details;
+        if (_e84 < _e87) {
+        } else {
+            break;
+        }
+        {
+            uint _e91 = d;
+            float _e93 = look.least[_e91];
+            if (share >= _e93) {
+                uint _e97 = seen[i];
+                bool was = _e97 == 1u;
+                uint _e102 = look.late;
+                if (_e102 == 1u) {
+                    bool _e105 = hidden(s_1, mid_1, look, deep, _buffer_sizes);
+                    bool shows = !(_e105);
+                    seen[i] = shows ? 1u : 0u;
+                    if (!(was)) {
+                        local = !(shows);
+                    } else {
+                        local = true;
+                    }
+                    bool _e117 = local;
+                    if (_e117) {
+                        return;
+                    }
+                } else {
+                    uint _e120 = look.late;
+                    if (_e120 == 0u) {
+                        local_1 = !(was);
+                    } else {
+                        local_1 = false;
+                    }
+                    bool _e127 = local_1;
+                    if (_e127) {
+                        return;
+                    }
+                }
+                uint _e129 = d;
+                uint _e132 = look.room;
+                uint _e135 = d;
+                uint _e139 = metal::atomic_fetch_add_explicit(&calls.inner[_e135].instances, 1u, metal::memory_order_relaxed);
+                shown[(_e129 * _e132) + _e139] = i;
+                return;
+            }
+        }
+    }
+    uint _e147 = look.late;
+    if (_e147 == 1u) {
+        seen[i] = 0u;
+        return;
+    } else {
+        return;
+    }
+}
+"""
+
+const DEPTH_SOURCE: str = """
+// language: metal2.0
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using metal::uint;
+
+struct _mslBufferSizes {
+    uint size1;
+};
+
+struct Level {
+    uint wide;
+    uint high;
+    uint source;
+    uint start;
+};
+typedef float type_2[1];
+
+uint naga_div(uint lhs, uint rhs) {
+    return lhs / metal::select(rhs, 1u, rhs == 0u);
+}
+
+void put(
+    metal::uint2 at,
+    float v,
+    constant Level& level,
+    device type_2& deep,
+    constant _mslBufferSizes& _buffer_sizes
+) {
+    uint _e5 = level.start;
+    uint _e9 = level.wide;
+    deep[(_e5 + (at.y * naga_div(_e9 + 1u, 2u))) + at.x] = v;
+    return;
+}
+
+bool outside(
+    metal::uint2 at_1,
+    constant Level& level
+) {
+    uint _e5 = level.wide;
+    uint _e8 = level.high;
+    return metal::any((at_1 * 2u) >= metal::uint2(_e5, _e8));
+}
+
+struct depth_firstInput {
+};
+kernel void depth_first(
+  metal::uint3 id [[thread_position_in_grid]]
+, constant Level& level [[buffer(0)]]
+, device type_2& deep [[buffer(1)]]
+, metal::depth2d_ms<float, metal::access::read> drawn [[texture(0)]]
+, constant _mslBufferSizes& _buffer_sizes [[buffer(2)]]
+) {
+    float far = 0.0;
+    uint k = 0u;
+    int n = {};
+    bool _e2 = outside(id.xy, level);
+    if (_e2) {
+        return;
+    }
+    uint2 loop_bound = uint2(4294967295u);
+    bool loop_init = true;
+    while(true) {
+        if (metal::all(loop_bound == uint2(0u))) { break; }
+        loop_bound -= uint2(loop_bound.y == 0u, 1u);
+        if (!loop_init) {
+            uint _e47 = k;
+            k = _e47 + 1u;
+        }
+        loop_init = false;
+        uint _e7 = k;
+        if (_e7 < 4u) {
+        } else {
+            break;
+        }
+        {
+            uint _e13 = k;
+            uint _e16 = k;
+            uint _e23 = level.wide;
+            uint _e26 = level.high;
+            metal::uint2 p = metal::min((id.xy * 2u) + metal::uint2(_e13 & 1u, _e16 >> 1u), metal::uint2(_e23, _e26) - metal::uint2(1u));
+            n = 0;
+            uint2 loop_bound_1 = uint2(4294967295u);
+            bool loop_init_1 = true;
+            while(true) {
+                if (metal::all(loop_bound_1 == uint2(0u))) { break; }
+                loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
+                if (!loop_init_1) {
+                    int _e44 = n;
+                    n = as_type<int>(as_type<uint>(_e44) + as_type<uint>(1));
+                }
+                loop_init_1 = false;
+                int _e34 = n;
+                if (_e34 < 4) {
+                } else {
+                    break;
+                }
+                {
+                    float _e37 = far;
+                    int _e40 = n;
+                    float _e41 = drawn.read(metal::uint2(static_cast<metal::int2>(p)), _e40);
+                    far = metal::max(_e37, _e41);
+                }
+            }
+        }
+    }
+    float _e50 = far;
+    put(id.xy, _e50, level, deep, _buffer_sizes);
+    return;
+}
+
+
+struct depth_nextInput {
+};
+kernel void depth_next(
+  metal::uint3 id_1 [[thread_position_in_grid]]
+, constant Level& level [[buffer(0)]]
+, device type_2& deep [[buffer(1)]]
+, constant _mslBufferSizes& _buffer_sizes [[buffer(2)]]
+) {
+    float far_1 = 0.0;
+    uint k_1 = 0u;
+    bool _e2 = outside(id_1.xy, level);
+    if (_e2) {
+        return;
+    }
+    uint2 loop_bound_2 = uint2(4294967295u);
+    bool loop_init_2 = true;
+    while(true) {
+        if (metal::all(loop_bound_2 == uint2(0u))) { break; }
+        loop_bound_2 -= uint2(loop_bound_2.y == 0u, 1u);
+        if (!loop_init_2) {
+            uint _e49 = k_1;
+            k_1 = _e49 + 1u;
+        }
+        loop_init_2 = false;
+        uint _e7 = k_1;
+        if (_e7 < 4u) {
+        } else {
+            break;
+        }
+        {
+            uint _e13 = k_1;
+            uint _e16 = k_1;
+            uint _e23 = level.wide;
+            uint _e26 = level.high;
+            metal::uint2 p_1 = metal::min((id_1.xy * 2u) + metal::uint2(_e13 & 1u, _e16 >> 1u), metal::uint2(_e23, _e26) - metal::uint2(1u));
+            float _e32 = far_1;
+            uint _e36 = level.source;
+            uint _e40 = level.wide;
+            float _e46 = deep[(_e36 + (p_1.y * _e40)) + p_1.x];
+            far_1 = metal::max(_e32, _e46);
+        }
+    }
+    float _e52 = far_1;
+    put(id_1.xy, _e52, level, deep, _buffer_sizes);
     return;
 }
 """

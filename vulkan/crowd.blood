@@ -4,7 +4,9 @@ namespace vulkan
 /// The indirect draws come first, then a list of places in the crowd for each detail.
 const AT_SHOWN: u64 = 256
 const CALL: u64 = 20
-const LOOK: u64 = 160
+const LOOK: u64 = 256
+/// More than halving 16384 pixels down to one takes.
+const MOST_LEVELS: u64 = 16
 
 /// `up` is the copy the processor writes. `sent` are the parts of it the card still has to copy.
 struct Crowd {
@@ -12,6 +14,9 @@ struct Crowd {
     up: Block = Block {}
     spots: Block = Block {}
     picked: Block = Block {}
+    /// Whether each spot showed in the last frame. `is_new` until the card has cleared it.
+    seen: Block = Block {}
+    is_new: bool = true
     sent: Vec<(u64, u64)> = []
     set: u64 = 0
     pick: u64 = 0
@@ -21,7 +26,7 @@ struct Crowd {
 pub fn Device.crowd(mut d: Device, slot: u64, spots: [gfx.Spot]) needs { std.Unsafe, Driver } fails { Trouble } { d.gpu.load_crowd(slot, spots)? }
 
 @derive(Copy)
-struct CrowdCalls { copy: u64, update: u64, dispatch: u64, draw: u64 }
+struct CrowdCalls { copy: u64, update: u64, dispatch: u64, draw: u64, fill: u64 }
 
 /// A buffer only the card can reach.
 fn Gpu.store(mut g: Gpu, size: u64, usage: u32) -> Block needs { std.Unsafe, Driver } fails { Trouble } {
@@ -40,7 +45,7 @@ fn Gpu.store(mut g: Gpu, size: u64, usage: u32) -> Block needs { std.Unsafe, Dri
 fn Gpu.drop_crowd(mut g: Gpu, slot: u64) needs { std.Unsafe, Driver } {
     let c = std.mem.replace(mut g.stage.crowds[slot], Crowd {})
     for set in [c.set, c.pick] { if set != 0 { let _ = call(g.f.drop_sets, g.device, g.pool, 1, g.z.list([set])) } }
-    for b in [c.up, c.spots, c.picked] { if b.buffer != 0 { g.drop_block(b) } }
+    for b in [c.up, c.spots, c.picked, c.seen] { if b.buffer != 0 { g.drop_block(b) } }
 }
 
 fn Gpu.load_crowd(mut g: Gpu, slot: u64, spots: [gfx.Spot]) needs { std.Unsafe, Driver } fails { Trouble } {
@@ -56,6 +61,7 @@ fn Gpu.load_crowd(mut g: Gpu, slot: u64, spots: [gfx.Spot]) needs { std.Unsafe, 
         g.stage.crowds[slot].up = g.block(size, 1, 0)?
         g.stage.crowds[slot].spots = g.store(size, 0x22)?
         g.stage.crowds[slot].picked = g.store(AT_SHOWN + gfx.MOST_DETAILS * n * 4, 0x1a2)?
+        g.stage.crowds[slot].seen = g.store(n * 4, 0x22)?
         g.stage.crowds[slot].count = n
     }
     if n == 0 { return }
@@ -71,19 +77,27 @@ fn Gpu.load_spots(mut g: Gpu, slot: u64, from: u64, spots: [gfx.Spot]) needs { s
 }
 
 fn Gpu.make_picker(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
-    if g.stage.picker != 0 { return }
-    g.stage.c = CrowdCalls { copy: g.find(c"vkCmdCopyBuffer")?, update: g.find(c"vkCmdUpdateBuffer")?, dispatch: g.find(c"vkCmdDispatch")?, draw: g.find(c"vkCmdDrawIndexedIndirect")? }
-    if g.stage.pick_set == 0 { g.stage.pick_set = g.set_layout([(0, 8), (1, 7), (2, 7), (3, 7)], 0x20)? }
-    if g.stage.pick_layout == 0 {
-        let list = g.z.list([g.stage.pick_set])
-        let info = g.z.start(30)
-        g.z.u32(0); g.z.u32(1); g.z.u64(list); g.z.u32(0); g.z.u64(0)
-        g.stage.pick_layout = g.make(g.find(c"vkCreatePipelineLayout")?, info)?
-    }
-    let size = CULL_SHADERS.len() * 4
+    if g.stage.pickers[2] != 0 { return }
+    g.stage.c = CrowdCalls { copy: g.find(c"vkCmdCopyBuffer")?, update: g.find(c"vkCmdUpdateBuffer")?, dispatch: g.find(c"vkCmdDispatch")?, draw: g.find(c"vkCmdDrawIndexedIndirect")?, fill: g.find(c"vkCmdFillBuffer")? }
+    if g.stage.pick_set == 0 { g.stage.pick_set = g.set_layout([(0, 8), (1, 7), (2, 7), (3, 7), (4, 7), (5, 7)], 0x20)? }
+    if g.stage.level_set == 0 { g.stage.level_set = g.set_layout([(0, 8), (1, 7), (2, 2)], 0x20)? }
+    if g.stage.pick_layout == 0 { g.stage.pick_layout = g.compute_layout(g.stage.pick_set)? }
+    if g.stage.level_layout == 0 { g.stage.level_layout = g.compute_layout(g.stage.level_set)? }
+    if g.stage.pickers[0] == 0 { g.stage.pickers[0] = g.compute(CULL_SHADERS, c"cull", g.stage.pick_layout)? }
+    if g.stage.pickers[1] == 0 { g.stage.pickers[1] = g.compute(DEPTH_SHADERS, c"depth_first", g.stage.level_layout)? }
+    if g.stage.pickers[2] == 0 { g.stage.pickers[2] = g.compute(DEPTH_SHADERS, c"depth_next", g.stage.level_layout)? }
+}
+fn Gpu.compute_layout(mut g: Gpu, set: u64) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
+    let list = g.z.list([set])
+    let info = g.z.start(30)
+    g.z.u32(0); g.z.u32(1); g.z.u64(list); g.z.u32(0); g.z.u64(0)
+    g.make(g.find(c"vkCreatePipelineLayout")?, info)?
+}
+fn Gpu.compute(mut g: Gpu, words: [u32], name: std.ffi.CStr, layout: u64) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
+    let size = words.len() * 4
     let code = need(Driver.calloc(size, 1))?
     defer Driver.release(code)
-    put<u32>(code, CULL_SHADERS)
+    put<u32>(code, words)
     let info = g.z.start(16)
     g.z.u32(0); g.z.u64(size); g.z.u64(code)
     let shader = g.make(g.find(c"vkCreateShaderModule")?, info)?
@@ -91,11 +105,18 @@ fn Gpu.make_picker(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
     let info = g.z.start(29)
     g.z.u32(0)
     let _ = g.z.start(18)
-    g.z.u32(0); g.z.u32(0x20); g.z.u64(shader); g.z.u64(c"cull".as_ptr()); g.z.u64(0)
-    g.z.u64(g.stage.pick_layout); g.z.u64(0); g.z.u32(0xffff_ffff)
+    g.z.u32(0); g.z.u32(0x20); g.z.u64(shader); g.z.u64(name.as_ptr()); g.z.u64(0)
+    g.z.u64(layout); g.z.u64(0); g.z.u32(0xffff_ffff)
     let out = g.z.zeros(8)
     good(call(g.find(c"vkCreateComputePipelines")?, g.device, 0, 1, info, 0, out))?
-    g.stage.picker = need(peek64(out))?
+    need(peek64(out))?
+}
+
+/// Whether this scene has a crowd big enough to look for what hides it.
+fn Gpu.hides(g: Gpu, s: gfx.Scene) -> bool {
+    if g.stage.crowds.is_empty() { return false }
+    for d in s.crowds { if g.stage.crowds[d.crowd].count >= gfx.WORTH_HIDING { return true } }
+    false
 }
 
 /// Gives every crowd this scene draws its places to bind.
@@ -104,6 +125,7 @@ fn Gpu.fit_crowds(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } fails {
     g.make_picker()?
     for d in s.crowds {
         g.z.used = 0
+        let seen = g.stage.crowds[d.crowd].seen.buffer
         let (n, spots, picked) = (g.stage.crowds[d.crowd].count, g.stage.crowds[d.crowd].spots.buffer, g.stage.crowds[d.crowd].picked.buffer)
         if n == 0 { continue }
         let lists = g.stage.lists.buffer
@@ -119,12 +141,25 @@ fn Gpu.fit_crowds(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } fails {
         if g.stage.crowds[d.crowd].pick == 0 {
             let set = g.new_set(g.stage.pick_set)?
             g.stage.crowds[d.crowd].pick = set
-            for (slot, kind, buffer, at, size) in [(0u32, 8u32, lists, AT_LOOKS, LOOK), (1, 7, spots, 0u64, bytes), (2, 7, picked, AT_SHOWN, gfx.MOST_DETAILS * n * 4), (3, 7, picked, 0, gfx.MOST_DETAILS * CALL)] {
+            for (slot, kind, buffer, at, size) in [(0u32, 8u32, lists, AT_LOOKS, LOOK), (1, 7, spots, 0u64, bytes), (2, 7, picked, AT_SHOWN, gfx.MOST_DETAILS * n * 4), (3, 7, picked, 0, gfx.MOST_DETAILS * CALL), (4, 7, seen, 0, n * 4)] {
                 let what = g.z.list([buffer, at, size])
                 g.point(set, slot, kind, what)
             }
         }
+        // A resize replaces the depths.
+        let what = g.z.list([g.stage.deep.buffer, 0, g.stage.deep.size])
+        g.point(g.stage.crowds[d.crowd].pick, 5, 7, what)
     }
+    if g.stage.levels == 0 {
+        let set = g.new_set(g.stage.level_set)?
+        g.stage.levels = set
+        let what = g.z.list([g.stage.lists.buffer, AT_LEVELS, 16])
+        g.point(set, 0, 8, what)
+    }
+    let what = g.z.list([g.stage.deep.buffer, 0, g.stage.deep.size])
+    g.point(g.stage.levels, 1, 7, what)
+    let what = g.z.list([0, g.stage.depth.view, 4])
+    g.point(g.stage.levels, 2, 2, what)
     g.z.used = 0
 }
 
@@ -136,23 +171,40 @@ fn Gpu.settle(mut g: Gpu, before: u32, after: u32, wait: u64, hold: u64) needs {
     g.z.used = used
 }
 
-/// Sends what changed and picks who shows. Goes ahead of the scene's pass.
-fn Gpu.pick_crowds(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
-    if s.crowds.is_empty() || g.stage.crowds.is_empty() { return }
+/// Sends what changed.
+fn Gpu.send_crowds(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
+    if g.stage.crowds.is_empty() { return }
     let used = g.z.used
     let step = std.mem.size_of<gfx.Spot>()
+    for i in 0..s.crowds.len() {
+        let d = s.crowds[i].crowd
+        if g.stage.crowds[d].count == 0 { continue }
+        for (from, to) in g.stage.crowds[d].sent {
+            g.z.used = used
+            let area = g.z.list([from * step, from * step, (to - from) * step])
+            let _ = call(g.stage.c.copy, g.commands, g.stage.crowds[d].up.buffer, g.stage.crowds[d].spots.buffer, 1, area)
+        }
+        g.stage.crowds[d].sent.clear()
+        if g.stage.crowds[d].is_new {
+            g.stage.crowds[d].is_new = false
+            let _ = call(g.stage.c.fill, g.commands, g.stage.crowds[d].seen.buffer, 0, g.stage.crowds[d].seen.size, 0)
+        }
+        put<gfx.MeshInst>(g.stage.lists.at + AT_DRAWS + (gfx.MOST_DRAWS + i) * DRAW_STEP, [s.crowds[i].inst])
+    }
+    g.z.used = used
+}
+
+/// Picks who shows. `turn` is what `late` means in `cull.wgsl`.
+fn Gpu.pick_crowds(mut g: Gpu, s: gfx.Scene, turn: u32) needs { std.Unsafe, Driver } {
+    if s.crowds.is_empty() || g.stage.crowds.is_empty() { return }
+    let used = g.z.used
     let sight = s.sight()
-    let base = g.stage.lists.at
+    // The first draws may still be reading the calls and places the second replace.
+    if turn == 1 { g.settle(0x3, 0x1000, 0x6, 0x1000) }
     for i in 0..s.crowds.len() {
         let d = s.crowds[i]
         let n = g.stage.crowds[d.crowd].count
         if n == 0 { continue }
-        for (from, to) in g.stage.crowds[d.crowd].sent {
-            g.z.used = used
-            let area = g.z.list([from * step, from * step, (to - from) * step])
-            let _ = call(g.stage.c.copy, g.commands, g.stage.crowds[d.crowd].up.buffer, g.stage.crowds[d.crowd].spots.buffer, 1, area)
-        }
-        g.stage.crowds[d.crowd].sent.clear()
         g.z.used = used
         // A mesh that isn't there draws nothing.
         let calls: [u32; 20] = [0; 20]
@@ -160,28 +212,53 @@ fn Gpu.pick_crowds(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
         for k in 0..d.details.len() { calls[k * 5] = g.stage.shapes[d.details[k].mesh].count.to_u32(); least[k] = d.details[k].least }
         let fresh = g.z.many(calls)
         let _ = call(g.stage.c.update, g.commands, g.stage.crowds[d.crowd].picked.buffer, 0, gfx.MOST_DETAILS * CALL, fresh)
-        let look = base + AT_LOOKS + i * DRAW_STEP
-        let ball = g.stage.shapes[d.details[0].mesh].ball
+        let look = g.stage.lists.at + AT_LOOKS + (i * 2 + (turn % 2).to_u64()) * DRAW_STEP
+        let shape = g.stage.shapes[d.details[0].mesh]
+        let half = shape.half
+        if !d.outlined { half[3] = 0.0 }
         for k in 0..6u64 { put<f32>(look + k * 16, sight.planes[k]) }
         put<f32>(look + 96, sight.eye)
-        put<f32>(look + 112, [ball.at[0], ball.at[1], ball.at[2], ball.r])
+        put<f32>(look + 112, [shape.ball.at[0], shape.ball.at[1], shape.ball.at[2], shape.ball.r])
         put<f32>(look + 128, least)
-        put<u32>(look + 144, [n.to_u32(), d.details.len().to_u32(), n.to_u32(), 0])
-        put<gfx.MeshInst>(base + AT_DRAWS + (gfx.MOST_DRAWS + i) * DRAW_STEP, [d.inst])
+        put<f32>(look + 144, s.view_proj)
+        put<f32>(look + 208, half)
+        put<u32>(look + 224, [n.to_u32(), d.details.len().to_u32(), n.to_u32(), turn, s.w, s.h, 0, 0])
     }
-    g.settle(0x1000, 0x60, 0x1000, 0x808)
-    let _ = call(g.f.use_pipeline, g.commands, 1, g.stage.picker)
+    g.settle(0x1040, 0x60, 0x1800, 0x800)
+    let _ = call(g.f.use_pipeline, g.commands, 1, g.stage.pickers[0])
     for i in 0..s.crowds.len() {
         let slot = s.crowds[i].crowd
         if g.stage.crowds[slot].count == 0 { continue }
         g.z.used = used
         let hand = g.z.list([g.stage.crowds[slot].pick])
-        let offset = g.z.many([(i * DRAW_STEP).to_u32()])
+        let offset = g.z.many([((i * 2 + (turn % 2).to_u64()) * DRAW_STEP).to_u32()])
         let _ = call(g.f.use_sets, g.commands, 1, g.stage.pick_layout, 0, 1, hand, 1, offset)
         let _ = call(g.stage.c.dispatch, g.commands, (g.stage.crowds[slot].count + 63) / 64, 1, 1)
     }
     g.z.used = used
-    g.settle(0x40, 0x5, 0x800, 0x6)
+    g.settle(0x40, 0x65, 0x800, 0x80e)
+}
+
+/// Works out the farthest depth in ever bigger blocks of what is drawn so far.
+fn Gpu.sum_depth(mut g: Gpu, w: u32, h: u32) needs { std.Unsafe, Driver } {
+    let used = g.z.used
+    let (wide, high, source, start) = (w, h, 0u32, 0u32)
+    for i in 0..MOST_LEVELS {
+        g.z.used = used
+        put<u32>(g.stage.lists.at + AT_LEVELS + i * DRAW_STEP, [wide, high, source, start])
+        let _ = call(g.f.use_pipeline, g.commands, 1, g.stage.pickers[if i == 0 { 1u64 } else { 2u64 }])
+        let hand = g.z.list([g.stage.levels])
+        let offset = g.z.many([(i * DRAW_STEP).to_u32()])
+        let _ = call(g.f.use_sets, g.commands, 1, g.stage.level_layout, 0, 1, hand, 1, offset)
+        wide = (wide + 1) / 2
+        high = (high + 1) / 2
+        let _ = call(g.stage.c.dispatch, g.commands, ((wide + 7) / 8).to_u64(), ((high + 7) / 8).to_u64(), 1)
+        g.settle(0x40, 0x20, 0x800, 0x800)
+        source = start
+        start += wide * high
+        if wide == 1 && high == 1 { break }
+    }
+    g.z.used = used
 }
 
 fn Gpu.draw_crowds(mut g: Gpu, s: gfx.Scene, kind: u64) needs { std.Unsafe, Driver } {
