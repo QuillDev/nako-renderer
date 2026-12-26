@@ -3,7 +3,8 @@
 export function webgl(canvas, memory, restored = () => {}) {
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: true })
   const objects = [null], free = []
-  let context = 1
+  // `broken` is the context whose shaders didn't build. Trying them again every frame wouldn't help.
+  let context = 1, broken = 0
   canvas.addEventListener('webglcontextlost', v => v.preventDefault())
   canvas.addEventListener('webglcontextrestored', () => { objects.length = 1; free.length = 0; context += 1; restored() })
   const keep = own => { if (!own) return 0; const i = free.pop() ?? objects.length; objects[i] = own; return i }
@@ -11,7 +12,7 @@ export function webgl(canvas, memory, restored = () => {}) {
   const bytes = (at, n) => new Uint8Array(memory().buffer, at >>> 0, n >>> 0)
   const text = (at, n) => new TextDecoder().decode(bytes(at, n).slice())
   return {
-    webgl_ready: () => gl && !gl.isContextLost() ? context : 0,
+    webgl_ready: () => gl && !gl.isContextLost() && broken !== context ? context : 0,
     webgl_size: (w, h) => { if (canvas.width !== w) canvas.width = w; if (canvas.height !== h) canvas.height = h },
     webgl_program: (va, vn, fa, fn) => {
       const program = gl.createProgram()
@@ -21,7 +22,7 @@ export function webgl(canvas, memory, restored = () => {}) {
       }
       gl.linkProgram(program)
       if (gl.getProgramParameter(program, gl.LINK_STATUS)) return keep(program)
-      console.error(gl.getProgramInfoLog(program))
+      if (!gl.isContextLost()) { broken = context; console.error(gl.getProgramInfoLog(program)) }
       return 0
     },
     webgl_block: (p, at, n, slot) => { const i = gl.getUniformBlockIndex(objects[p], text(at, n)); if (i !== gl.INVALID_INDEX) gl.uniformBlockBinding(objects[p], i, slot) },
