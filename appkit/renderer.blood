@@ -60,7 +60,7 @@ priv fn bitmap(layer: Object, space: Object, pixels: [u32], w: u64, h: u64) -> b
     true
 }
 
-fn draw(mut renderer: Renderer, layer: Object, frame: vulkan.Frame, mut resources: presenter.Resources,
+fn draw(mut renderer: Renderer, layer: Object, frame: gfx.Frame, mut resources: presenter.Resources,
     mut surface: paint.Surface, w: u32, h: u32) -> Option<presenter.Backend> needs { AppKit, metal.Metal } {
     match move renderer {
         .Metal(p) => {

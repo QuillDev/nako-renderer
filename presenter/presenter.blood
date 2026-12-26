@@ -39,7 +39,7 @@ pub fn Presenter.upload(mut p: Presenter, slot: u64, move picture: paint.Bitmap)
 pub fn Presenter.forget(mut p: Presenter, slot: u64) -> bool { p.resources.forget(slot) }
 
 /// Keep a mesh for scenes across device loss. An empty one frees the slot.
-pub fn Presenter.mesh(mut p: Presenter, slot: u64, move m: vulkan.Mesh) -> bool { p.resources.mesh(slot, move m) }
+pub fn Presenter.mesh(mut p: Presenter, slot: u64, move m: gfx.Mesh) -> bool { p.resources.mesh(slot, move m) }
 
 /// Replace the 2048 by 2048 single-channel glyph mask.
 pub fn Presenter.atlas(mut p: Presenter, move mask: Vec<u8>) -> bool { p.resources.atlas(move mask) }
@@ -49,7 +49,7 @@ pub fn Presenter.pixels(p: Presenter) -> [u32] { p.software.pixels() }
 
 /// Keep the same target for the lifetime of the presenter. Time is monotonic nanoseconds.
 /// On Cpu blit pixels() to that window. None means retry after processing events.
-pub fn Presenter.present(mut p: Presenter, target: vulkan.Target, frame: vulkan.Frame, width: u32, height: u32, now_ns: u64) -> Option<Backend> needs { vulkan.Driver, std.Unsafe } {
+pub fn Presenter.present(mut p: Presenter, target: vulkan.Target, frame: gfx.Frame, width: u32, height: u32, now_ns: u64) -> Option<Backend> needs { vulkan.Driver, std.Unsafe } {
     if target is .Offscreen || target is .Android { .. } { return .None }
     if width == 0 || height == 0 || width > 16_384 || height > 16_384 { return .None }
     if p.device.is_some() || p.retry.can_open(now_ns) {
@@ -65,7 +65,7 @@ pub fn Presenter.present(mut p: Presenter, target: vulkan.Target, frame: vulkan.
 }
 
 /// A skipped frame retains both the device and any unsubmitted atlas update.
-fn render(mut device: Option<vulkan.Device>, mut resources: Resources, target: vulkan.Target, frame: vulkan.Frame, w: u32, h: u32) -> Option<bool> needs { vulkan.Driver, std.Unsafe } {
+fn render(mut device: Option<vulkan.Device>, mut resources: Resources, target: vulkan.Target, frame: gfx.Frame, w: u32, h: u32) -> Option<bool> needs { vulkan.Driver, std.Unsafe } {
     let opening = device.is_none()
     let gpu = if move device is .Some(current) { move current } else {
         vulkan.Device.open(target) ?? { device = .None; return .None }

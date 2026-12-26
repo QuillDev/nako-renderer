@@ -13,28 +13,25 @@ pub fn Device.close(move device: Device) needs { std.Unsafe, Driver } {
 
 /// Present in submission order. Offscreen devices write to memory instead.
 /// False means retry (minimized, resizing or busy); an error means close the device.
-pub fn Device.present(mut d: Device, f: Frame, w: u32, h: u32) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
+pub fn Device.present(mut d: Device, f: gfx.Frame, w: u32, h: u32) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
     let shown = d.gpu.android || d.gpu.surface != 0
     d.render(f, [], .None, shown, w, h, f.background())?
 }
 
-/// Use a clear instead of the first draw only for a matching opaque full-screen quad.
-@derive(Copy)
-pub struct Background { color: [f32; 4] = [0.0; 4], replaces_first: bool = false }
-
 /// A window device can also render offscreen. Only dirty 2048-byte rows of the glyph atlas are uploaded.
 /// The explicit background overrides the frame clear.
-pub fn Device.render(mut d: Device, f: Frame, atlas: [u8], rows: Option<(u64, u64)>, shown: bool, w: u32, h: u32, background: Background) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
-    if w == 0 || h == 0 || w > 16_384 || h > 16_384 || f.w == 0 || f.h == 0 || !std.f32.is_finite(f.scale) || f.scale <= 0.0 { return false }
+pub fn Device.render(mut d: Device, f: gfx.Frame, atlas: [u8], rows: Option<(u64, u64)>, shown: bool, w: u32, h: u32, background: gfx.Background) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
+    let (fw, fh, scale) = f.viewport()
+    if w == 0 || h == 0 || w > 16_384 || h > 16_384 || fw == 0 || fh == 0 || !std.f32.is_finite(scale) || scale <= 0.0 { return false }
     if shown && d.gpu.surface == 0 { return false }
-    if rows is .Some(r) && (r.0 >= r.1 || r.1 > ATLAS || atlas.len() < r.1 * ATLAS) { return false }
+    if rows is .Some(r) && (r.0 >= r.1 || r.1 > gfx.ATLAS || atlas.len() < r.1 * gfx.ATLAS) { return false }
     d.gpu.render(f, background, atlas, rows, shown, w, h)?
 }
 
 /// Draw for inspection. Keep the new BGRA pixels only if requested, otherwise
 /// leave any earlier capture of the same size available to `pixels`.
 /// Returns the callback decision, or `None` if rendering was skipped.
-pub fn Device.preview(mut d: Device, f: Frame, atlas: [u8], rows: Option<(u64, u64)>, w: u32, h: u32, background: Background,
+pub fn Device.preview(mut d: Device, f: gfx.Frame, atlas: [u8], rows: Option<(u64, u64)>, w: u32, h: u32, background: gfx.Background,
     keep: u64 -> bool) -> Option<bool> needs { std.Unsafe, Driver } fails { Trouble } {
     let saved = Block {}
     if d.gpu.target.image != 0 && d.gpu.target_w == w && d.gpu.target_h == h {
@@ -70,14 +67,14 @@ pub fn Device.readback(mut d: Device) -> u64 needs { std.Unsafe, Driver } fails 
 }
 
 pub fn Device.upload(mut d: Device, slot: u64, pixels: [u8], w: u32, h: u32, rows: u64, format: u32 = RGBA) needs { std.Unsafe, Driver } fails { Trouble } {
-    if slot >= PICTURES + OUTSIDE || w == 0 || h == 0 || w > 16_384 || h > 16_384 || (format != RGBA && format != BGRA) { fail .Vulkan }
+    if slot >= gfx.PICTURES + gfx.OUTSIDE || w == 0 || h == 0 || w > 16_384 || h > 16_384 || (format != RGBA && format != BGRA) { fail .Vulkan }
     let row = w.to_u64() * 4
     if rows < row || pixels.len() < row || (pixels.len() - row) / rows < h.to_u64() - 1 { fail .Vulkan }
     d.gpu.upload(slot, pixels, w, h, rows, format)?
 }
 
 pub fn Device.forget(mut d: Device, slot: u64) needs { std.Unsafe, Driver } fails { Trouble } {
-    if slot >= PICTURES + OUTSIDE { fail .Vulkan }
+    if slot >= gfx.PICTURES + gfx.OUTSIDE { fail .Vulkan }
     d.gpu.forget(slot)?
 }
 

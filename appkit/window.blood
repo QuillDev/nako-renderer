@@ -92,7 +92,7 @@ pub fn Window.present(mut win: Window, pixels: [u32], width: u32, height: u32) -
 }
 
 /// Replay a recorded frame on the same layer as raw pixel submissions.
-pub fn Window.present_frame(mut win: Window, frame: vulkan.Frame, mut resources: presenter.Resources, mut surface: paint.Surface) -> Option<presenter.Backend> needs { AppKit, metal.Metal } {
+pub fn Window.present_frame(mut win: Window, frame: gfx.Frame, mut resources: presenter.Resources, mut surface: paint.Surface) -> Option<presenter.Backend> needs { AppKit, metal.Metal } {
     let .Some((w, h)) = win.size() else { return .None }
     draw(mut win.renderer, win.layer, frame, mut resources, mut surface, w, h)
 }

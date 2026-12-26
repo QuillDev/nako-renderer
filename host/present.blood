@@ -99,7 +99,7 @@ fn Host.draw(h: Host, move f: Frame, mut t: Text, shown: bool) -> bool needs { s
     let (w, tall) = h.pixel_size()
     let steps = f.steps()
     let background = f.background(steps)
-    let .Some(frame) = vulkan.Frame.batched(f.w, f.h, f.scale, move f.quads.items, move f.tris.items,
+    let .Some(frame) = gfx.Frame.batched(f.w, f.h, f.scale, move f.quads.items, move f.tris.items,
         move f.strokes.items, move f.glyphs.items, move f.images.items, move f.clips, move steps) else { return false }
     if h.take_gpu(true) is .Some(g) {
         let result = try h.draw_gpu(mut g, frame, background, mut t, shown, w, tall)
@@ -118,7 +118,7 @@ fn Host.draw(h: Host, move f: Frame, mut t: Text, shown: bool) -> bool needs { s
     !shown || h.show(0, w, tall, p.surface.pixels())
 }
 
-fn Host.draw_gpu(h: Host, mut g: vulkan.Device, f: vulkan.Frame, background: Option<[f32; 4]>, mut t: Text, shown: bool, w: u32, tall: u32) -> bool needs { std.Unsafe, Win, vulkan.Driver } fails { vulkan.Trouble } {
+fn Host.draw_gpu(h: Host, mut g: vulkan.Device, f: gfx.Frame, background: Option<[f32; 4]>, mut t: Text, shown: bool, w: u32, tall: u32) -> bool needs { std.Unsafe, Win, vulkan.Driver } fails { vulkan.Trouble } {
     let s = h.read()
     // A new renderer has none of the atlas yet.
     if g.fresh() { t.from = 0; t.to = ATLAS }
@@ -127,7 +127,7 @@ fn Host.draw_gpu(h: Host, mut g: vulkan.Device, f: vulkan.Frame, background: Opt
     let see = shown && s.solid != .Yes
     let back = ui.srgb_u8_to_linear(22)
     let clear: [f32; 4] = if background is .Some(c) { c } else if see { [0.0; 4] } else { [back, back, ui.srgb_u8_to_linear(24), 1.0] }
-    let base = vulkan.Background { color: clear, replaces_first: background.is_some() }
+    let base = gfx.Background { color: clear, replaces_first: background.is_some() }
     if see && s.solid is .Unknown {
         let .Some(blit) = g.preview(f, t.atlas, rows, w, tall, base) { pixels =>
             !opaque(pixels, w.to_u64() * tall.to_u64())

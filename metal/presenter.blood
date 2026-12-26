@@ -85,12 +85,12 @@ pub extern service Metal {
     @objc("setFragmentBytes:length:atIndex:") priv fn fragment_bytes(encoder: Object, @ptr data: [u32], length: u64, slot: u64);
     @objc("setFragmentTexture:atIndex:") priv fn bind(encoder: Object, texture: Object, slot: u64);
     @objc("drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:") priv fn draw(encoder: Object, kind: u64, first: u64, count: u64, instances: u64, base: u64);
-    @objc("newBufferWithBytes:length:options:") priv fn quads(device: Object, @ptr data: [vulkan.QuadInst], bytes: u64, options: u64) -> Option<Object>;
-    @objc("newBufferWithBytes:length:options:") priv fn tris(device: Object, @ptr data: [vulkan.TriInst], bytes: u64, options: u64) -> Option<Object>;
-    @objc("newBufferWithBytes:length:options:") priv fn strokes(device: Object, @ptr data: [vulkan.StrokeInst], bytes: u64, options: u64) -> Option<Object>;
-    @objc("newBufferWithBytes:length:options:") priv fn glyphs(device: Object, @ptr data: [vulkan.GlyphInst], bytes: u64, options: u64) -> Option<Object>;
-    @objc("newBufferWithBytes:length:options:") priv fn images(device: Object, @ptr data: [vulkan.ImageInst], bytes: u64, options: u64) -> Option<Object>;
-    @objc("newBufferWithBytes:length:options:") priv fn clips(device: Object, @ptr data: [vulkan.ClipRect], bytes: u64, options: u64) -> Option<Object>;
+    @objc("newBufferWithBytes:length:options:") priv fn quads(device: Object, @ptr data: [gfx.QuadInst], bytes: u64, options: u64) -> Option<Object>;
+    @objc("newBufferWithBytes:length:options:") priv fn tris(device: Object, @ptr data: [gfx.TriInst], bytes: u64, options: u64) -> Option<Object>;
+    @objc("newBufferWithBytes:length:options:") priv fn strokes(device: Object, @ptr data: [gfx.StrokeInst], bytes: u64, options: u64) -> Option<Object>;
+    @objc("newBufferWithBytes:length:options:") priv fn glyphs(device: Object, @ptr data: [gfx.GlyphInst], bytes: u64, options: u64) -> Option<Object>;
+    @objc("newBufferWithBytes:length:options:") priv fn images(device: Object, @ptr data: [gfx.ImageInst], bytes: u64, options: u64) -> Option<Object>;
+    @objc("newBufferWithBytes:length:options:") priv fn clips(device: Object, @ptr data: [gfx.ClipRect], bytes: u64, options: u64) -> Option<Object>;
 }
 
 const WRITE_COMBINED: u64 = 1

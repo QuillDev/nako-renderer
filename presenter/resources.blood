@@ -1,6 +1,6 @@
 namespace presenter
 
-const SLOTS: u64 = vulkan.PICTURES + vulkan.OUTSIDE
+const SLOTS: u64 = gfx.PICTURES + gfx.OUTSIDE
 
 /// Keep the CPU copy first. A fresh device never depends on an upload to a lost one.
 pub struct Resources {
@@ -8,11 +8,11 @@ pub struct Resources {
     priv updates: Vec<u64> = []
     priv mask: Vec<u8> = []
     priv changed: bool = false
-    priv meshes: Vec<vulkan.Mesh>
+    priv meshes: Vec<gfx.Mesh>
     priv mesh_updates: Vec<u64> = []
 }
 pub fn Resources.new() -> Resources {
-    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, meshes: Vec.from_fn<vulkan.Mesh>(vulkan.MESHES) { _ => vulkan.Mesh {} } }
+    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, meshes: Vec.from_fn<gfx.Mesh>(gfx.MESHES) { _ => gfx.Mesh {} } }
 }
 fn Resources.mark(mut r: Resources, slot: u64) {
     for i in r.updates { if i == slot { return } }
@@ -31,24 +31,24 @@ pub fn Resources.forget(mut r: Resources, slot: u64) -> bool {
     true
 }
 /// An empty mesh frees its slot.
-pub fn Resources.mesh(mut r: Resources, slot: u64, move m: vulkan.Mesh) -> bool {
-    if slot >= vulkan.MESHES || (!m.points.is_empty() && !m.is_valid()) { return false }
+pub fn Resources.mesh(mut r: Resources, slot: u64, move m: gfx.Mesh) -> bool {
+    if slot >= gfx.MESHES || (!m.points.is_empty() && !m.is_valid()) { return false }
     r.meshes[slot] = move m
     if !r.mesh_updates.contains(slot) { r.mesh_updates.push(slot) }
     true
 }
 pub fn Resources.atlas(mut r: Resources, move mask: Vec<u8>) -> bool {
-    if mask.len() != vulkan.ATLAS * vulkan.ATLAS { return false }
+    if mask.len() != gfx.ATLAS * gfx.ATLAS { return false }
     r.mask = move mask
     r.changed = true
     true
 }
-pub fn Resources.draw(r: Resources, frame: vulkan.Frame, mut surface: paint.Surface, width: u32, height: u32) -> bool {
+pub fn Resources.draw(r: Resources, frame: gfx.Frame, mut surface: paint.Surface, width: u32, height: u32) -> bool {
     frame.draw_with(mut surface, width, height, r.pictures, r.mask, frame.clear_pixel())
 }
 /// Set opening only for a new device, not for a new window on a reused device.
 /// A false return preserves unsubmitted atlas rows. Close the device on error.
-pub fn Resources.present(mut r: Resources, mut gpu: vulkan.Device, opening: bool, frame: vulkan.Frame, w: u32, h: u32) -> bool needs { vulkan.Driver, std.Unsafe } fails { vulkan.Trouble } {
+pub fn Resources.present(mut r: Resources, mut gpu: vulkan.Device, opening: bool, frame: gfx.Frame, w: u32, h: u32) -> bool needs { vulkan.Driver, std.Unsafe } fails { vulkan.Trouble } {
     if opening {
         gpu.restore(r.pictures)?
         r.changed = !r.mask.is_empty()
@@ -63,7 +63,7 @@ pub fn Resources.present(mut r: Resources, mut gpu: vulkan.Device, opening: bool
     }
     r.updates.clear()
     r.mesh_updates.clear()
-    let rows: Option<(u64, u64)> = if r.changed { .Some((0, vulkan.ATLAS)) } else { .None }
+    let rows: Option<(u64, u64)> = if r.changed { .Some((0, gfx.ATLAS)) } else { .None }
     let shown = gpu.render(frame, r.mask, rows, true, w, h, frame.background())?
     if shown { r.changed = false }
     shown

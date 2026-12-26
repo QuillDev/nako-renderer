@@ -61,14 +61,14 @@ pub fn Window.upload(mut win: Window, slot: u64, move picture: paint.Bitmap) -> 
 pub fn Window.forget(mut win: Window, slot: u64) -> bool { win.renderer.forget(slot) }
 
 /// Keep a mesh for scenes across device loss. An empty one frees the slot.
-pub fn Window.mesh(mut win: Window, slot: u64, move m: vulkan.Mesh) -> bool { win.renderer.mesh(slot, move m) }
+pub fn Window.mesh(mut win: Window, slot: u64, move m: gfx.Mesh) -> bool { win.renderer.mesh(slot, move m) }
 
 /// Replace the 2048 by 2048 single-channel glyph mask.
 pub fn Window.atlas(mut win: Window, move mask: Vec<u8>) -> bool { win.renderer.atlas(move mask) }
 
 /// Pass monotonic nanoseconds for device retries. None means nothing was shown;
 /// process events before retrying, and stop on Close.
-pub fn Window.present(mut win: Window, frame: vulkan.Frame, now_ns: u64) -> Option<presenter.Backend> needs { x11.Xlib, vulkan.Driver, std.Unsafe } {
+pub fn Window.present(mut win: Window, frame: gfx.Frame, now_ns: u64) -> Option<presenter.Backend> needs { x11.Xlib, vulkan.Driver, std.Unsafe } {
     if win.status != .Open { return .None }
     let (display, window) = win.native()
     let shown = win.renderer.present(.Xlib { display, window }, frame, win.width, win.height, now_ns)
