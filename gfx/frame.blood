@@ -70,15 +70,14 @@ pub struct ImageInst {
     image: u32
     flags: u32
 }
+/// Every kind of 2D command.
+@derive(Copy, Eq, Show)
+pub enum Kind { Quad, Hole, Tri, Glyph, Stroke, Image }
+pub fn Kind.index(k: Kind) -> u64 { match k { .Quad => 0, .Hole => 1, .Tri => 2, .Glyph => 3, .Stroke => 4, .Image => 5 } }
+
 /// Things of one kind to draw in one go. `slot` is the picture they use.
 @derive(Copy)
-pub struct Step { what: u64, from: u64, to: u64, slot: u64 = 0 }
-pub const QUAD: u64 = 0
-pub const HOLE: u64 = 1
-pub const TRI: u64 = 2
-pub const GLYPH: u64 = 3
-pub const STROKE: u64 = 4
-pub const IMAGE: u64 = 5
+pub struct Step { what: Kind, from: u64, to: u64, slot: u64 = 0 }
 
 /// Ordered commands shared by the driver and the CPU. A false append leaves the frame intact.
 pub struct Frame {
@@ -112,7 +111,7 @@ pub fn Frame.background(f: Frame) -> Background {
     Background { color: [r, g, b, 1.0] }
 }
 
-fn Frame.append(mut f: Frame, what: u64, i: u64, slot: u64 = 0) {
+fn Frame.append(mut f: Frame, what: Kind, i: u64, slot: u64 = 0) {
     let n = f.steps.len()
     if n != 0 && f.steps[n - 1].what == what && f.steps[n - 1].slot == slot { f.steps[n - 1].to += 1 }
     else { f.steps.push(Step { what: what, from: i, to: i + 1, slot: slot }) }
@@ -132,7 +131,7 @@ fn clip_flags(ix: u32) -> u32 { if ix == NONE { 0 } else { 32 | (ix << 16) } }
 pub fn Frame.quad(mut f: Frame, q: paint.Quad, clip: paint.Clip) -> bool {
     if f.quads.len() >= MOST_QUADS { return false }
     let .Some(ix) = f.clip(clip) else { return false }
-    f.append(if q.kind == 1 { HOLE } else { QUAD }, f.quads.len())
+    f.append(if q.kind == 1 { .Hole } else { .Quad }, f.quads.len())
     f.quads.push(QuadInst {
         rect: q.rect, clip: clip.rect, kind: q.kind, flags: clip_flags(ix) | (if q.squircle { 1 } else { 0 }) | (if q.prism { 0 } else { 16 })
         radii: q.radii, border: q.border, fill: q.fill, second_ink: q.second_ink, shadow: q.shadow
@@ -143,7 +142,7 @@ pub fn Frame.quad(mut f: Frame, q: paint.Quad, clip: paint.Clip) -> bool {
 pub fn Frame.triangle(mut f: Frame, t: paint.Triangle, clip: paint.Clip) -> bool {
     if f.tris.len() >= MOST_TRIS { return false }
     let .Some(ix) = f.clip(clip) else { return false }
-    f.append(TRI, f.tris.len())
+    f.append(.Tri, f.tris.len())
     f.tris.push(TriInst {
         a: t.a, b: t.b, c: t.c, ink_a: t.ink_a, ink_b: t.ink_b, ink_c: t.ink_c
         meta: std.simd.u32x4.from_array([ix, t.flags, 0, 0])
@@ -154,7 +153,7 @@ pub fn Frame.triangle(mut f: Frame, t: paint.Triangle, clip: paint.Clip) -> bool
 pub fn Frame.stroke(mut f: Frame, s: paint.Stroke, clip: paint.Clip) -> bool {
     if f.strokes.len() >= MOST_STROKES { return false }
     let .Some(ix) = f.clip(clip) else { return false }
-    f.append(STROKE, f.strokes.len())
+    f.append(.Stroke, f.strokes.len())
     f.strokes.push(StrokeInst {
         ctrl: s.ctrl, end_w: s.end_w, arc: s.arc, ink: s.ink
         meta: std.simd.u32x4.from_array([ix, s.duty, s.caps, s.kind])
@@ -165,7 +164,7 @@ pub fn Frame.stroke(mut f: Frame, s: paint.Stroke, clip: paint.Clip) -> bool {
 pub fn Frame.image(mut f: Frame, m: paint.Image, slot: u64, clip: paint.Clip) -> bool {
     if slot > SCENE || f.images.len() >= MOST_IMAGES { return false }
     let .Some(ix) = f.clip(clip) else { return false }
-    f.append(IMAGE, f.images.len(), slot)
+    f.append(.Image, f.images.len(), slot)
     f.images.push(ImageInst { rect: m.rect, clip: clip.rect, uv: m.uv, tint: m.tint, image: slot.to_u32(), flags: clip_flags(ix) })
     true
 }
@@ -173,7 +172,7 @@ pub fn Frame.image(mut f: Frame, m: paint.Image, slot: u64, clip: paint.Clip) ->
 pub fn Frame.glyph(mut f: Frame, g: paint.Glyph, clip: paint.Clip) -> bool {
     if f.glyphs.len() >= MOST_GLYPHS || g.feather > 0x3fff || g.polarity > 2 { return false }
     let .Some(ix) = f.clip(clip) else { return false }
-    f.append(GLYPH, f.glyphs.len())
+    f.append(.Glyph, f.glyphs.len())
     let size = std.simd.f16x2.to_array(g.size)
     f.glyphs.push(GlyphInst {
         pos: g.pos, color: g.color, size: g.size, uv_pos: g.uv_pos
@@ -201,42 +200,45 @@ pub fn Frame.draw(f: Frame, mut p: paint.Surface, w: u32, h: u32) -> bool {
 pub fn Frame.draw_with(f: Frame, mut p: paint.Surface, w: u32, h: u32, pictures: [paint.Bitmap], atlas: [u8], background: u32, meshes: [Mesh]) -> bool {
     if !p.begin(w, h, (f.w, f.h), f.scale, background) { return false }
     let scene = if f.scene is .Some(own) { own.raster(meshes, pictures) } else { paint.Bitmap {} }
-    for s in f.steps {
-        for i in s.from..s.to {
-            match s.what {
-                QUAD | HOLE => {
-                    let q = f.quads[i]
-                    p.quad(paint.Quad {
-                        rect: q.rect, fill: q.fill, kind: q.kind, squircle: q.flags & 1 != 0, prism: q.flags & 16 == 0
-                        radii: q.radii, border: q.border, second_ink: q.second_ink, shadow: q.shadow
-                    }, f.cut_flags(q.flags, q.clip))
-                }
-                TRI => {
-                    let t = f.tris[i]
-                    let m = std.simd.u32x4.to_array(t.meta)
-                    p.triangle(paint.Triangle { a: t.a, b: t.b, c: t.c, ink_a: t.ink_a, ink_b: t.ink_b, ink_c: t.ink_c, flags: m[1] }, f.cut(m[0]))
-                }
-                IMAGE => {
-                    let m = f.images[i]
-                    let own = paint.Image { rect: m.rect, uv: m.uv, tint: m.tint }
-                    if s.slot == SCENE { p.image(own, scene, f.cut_flags(m.flags, m.clip)) }
-                    else if s.slot < pictures.len() { p.image(own, pictures[s.slot], f.cut_flags(m.flags, m.clip)) }
-                }
-                STROKE => {
-                    let k = f.strokes[i]
-                    let m = std.simd.u32x4.to_array(k.meta)
-                    p.stroke(paint.Stroke { ctrl: k.ctrl, end_w: k.end_w, arc: k.arc, ink: k.ink, duty: m[1], caps: m[2], kind: m[3] }, f.cut(m[0]))
-                }
-                _ => {
-                    let g = f.glyphs[i]
-                    p.glyph(paint.Glyph {
-                        pos: g.pos, size: g.size, uv_pos: g.uv_pos, color: g.color, polarity: g.clip_ix >> 30, feather: (g.clip_ix >> 16) & 0x3fff
-                    }, atlas, f.cut(g.clip_ix & 0xffff))
-                }
+    for s in f.steps { f.replay(mut p, s, pictures, atlas, scene) }
+    true
+}
+
+/// Draw one run of commands on the CPU.
+pub fn Frame.replay(f: Frame, mut p: paint.Surface, s: Step, pictures: [paint.Bitmap], atlas: [u8], scene: paint.Bitmap) {
+    for i in s.from..s.to {
+        match s.what {
+            .Quad | .Hole => {
+                let q = f.quads[i]
+                p.quad(paint.Quad {
+                    rect: q.rect, fill: q.fill, kind: q.kind, squircle: q.flags & 1 != 0, prism: q.flags & 16 == 0
+                    radii: q.radii, border: q.border, second_ink: q.second_ink, shadow: q.shadow
+                }, f.cut_flags(q.flags, q.clip))
+            }
+            .Tri => {
+                let t = f.tris[i]
+                let m = std.simd.u32x4.to_array(t.meta)
+                p.triangle(paint.Triangle { a: t.a, b: t.b, c: t.c, ink_a: t.ink_a, ink_b: t.ink_b, ink_c: t.ink_c, flags: m[1] }, f.cut(m[0]))
+            }
+            .Image => {
+                let m = f.images[i]
+                let own = paint.Image { rect: m.rect, uv: m.uv, tint: m.tint }
+                if s.slot == SCENE { p.image(own, scene, f.cut_flags(m.flags, m.clip)) }
+                else if s.slot < pictures.len() { p.image(own, pictures[s.slot], f.cut_flags(m.flags, m.clip)) }
+            }
+            .Stroke => {
+                let k = f.strokes[i]
+                let m = std.simd.u32x4.to_array(k.meta)
+                p.stroke(paint.Stroke { ctrl: k.ctrl, end_w: k.end_w, arc: k.arc, ink: k.ink, duty: m[1], caps: m[2], kind: m[3] }, f.cut(m[0]))
+            }
+            .Glyph => {
+                let g = f.glyphs[i]
+                p.glyph(paint.Glyph {
+                    pos: g.pos, size: g.size, uv_pos: g.uv_pos, color: g.color, polarity: g.clip_ix >> 30, feather: (g.clip_ix >> 16) & 0x3fff
+                }, atlas, f.cut(g.clip_ix & 0xffff))
             }
         }
     }
-    true
 }
 
 /// Import pre-batched commands. The ranges and buffer sizes must fit the same
@@ -265,7 +267,7 @@ pub fn Frame.batched(w: u32, h: u32, scale: f32, move quads: Vec<QuadInst>, move
     }
     let lengths = [quads.len(), quads.len(), tris.len(), glyphs.len(), strokes.len(), images.len()]
     for s in steps {
-        if s.what >= lengths.len() || s.from > s.to || s.to > lengths[s.what] || s.slot >= PICTURES + OUTSIDE { return .None }
+        if s.from > s.to || s.to > lengths[s.what.index()] || s.slot >= PICTURES + OUTSIDE { return .None }
     }
     .Some(Frame {
         w: w, h: h, scale: scale, quads: move quads, tris: move tris, strokes: move strokes

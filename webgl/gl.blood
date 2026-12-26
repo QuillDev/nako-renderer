@@ -9,6 +9,7 @@ pub extern service Gl {
     fn uniform(program: u32, @ptr name: [u8], n: u32) -> u32 = "webgl_uniform";
     fn uniform1i(at: u32, v: i32) = "webgl_uniform1i";
     fn uniform4f(at: u32, a: f32, b: f32, c: f32, d: f32) = "webgl_uniform4f";
+    fn delete_program(program: u32) = "webgl_delete_program";
     fn use_program(program: u32) = "webgl_use_program";
     fn create_buffer() -> u32 = "webgl_create_buffer";
     fn delete_buffer(buffer: u32) = "webgl_delete_buffer";

@@ -1,0 +1,99 @@
+/// The one way to reach a graphics API. Each renderer is a layer of `Driver`, and the build fails if it leaves an operation out.
+namespace gfx
+
+/// The renderer can't go on. Close it and open another.
+@derive(Copy)
+pub struct Lost {}
+
+/// Where a renderer draws. The caller keeps the window alive until the renderer closes.
+@derive(Copy)
+pub enum Target {
+    Win32 { instance: u64, window: u64 }
+    Xlib { display: u64, window: u64 }
+    Xcb { connection: u64, window: u32 }
+    Wayland { display: u64, surface: u64 }
+    Android { window: u64 }
+    /// A `CAMetalLayer`.
+    Layer { layer: u64 }
+    /// The canvas the page gave the renderer.
+    Canvas
+    Memory
+}
+
+/// Everything a renderer must do. `state` is what `open` returned.
+/// A frame is `begin`, `scene` if it has one, `flat`, its 2D commands in order, then `finish`.
+pub service Driver {
+    fn backend() -> Backend;
+    fn open(target: Target) -> u64 fails { Lost };
+    fn close(state: u64);
+    /// An empty picture or mesh frees its slot.
+    fn picture(state: u64, slot: u64, b: paint.Bitmap) fails { Lost };
+    fn mesh(state: u64, slot: u64, m: Mesh) fails { Lost };
+    fn atlas(state: u64, mask: [u8]) fails { Lost };
+    /// False when there is nothing to draw on right now.
+    fn begin(state: u64, f: Frame, w: u32, h: u32) -> bool fails { Lost };
+    fn scene(state: u64, s: Scene, r: Resources) fails { Lost };
+    fn flat(state: u64, f: Frame) fails { Lost };
+    fn quads(state: u64, f: Frame, from: u64, to: u64) fails { Lost };
+    fn holes(state: u64, f: Frame, from: u64, to: u64) fails { Lost };
+    fn triangles(state: u64, f: Frame, from: u64, to: u64) fails { Lost };
+    fn strokes(state: u64, f: Frame, from: u64, to: u64) fails { Lost };
+    fn glyphs(state: u64, f: Frame, r: Resources, from: u64, to: u64) fails { Lost };
+    fn images(state: u64, f: Frame, r: Resources, slot: u64, from: u64, to: u64) fails { Lost };
+    fn finish(state: u64) -> bool fails { Lost };
+}
+
+/// An open renderer. Use it with the layer that opened it.
+pub linear struct Renderer { priv state: u64, priv fresh: bool = true }
+
+pub fn Renderer.open(target: Target) -> Renderer needs { Driver } fails { Lost } { Renderer { state: Driver.open(target)? } }
+pub fn Renderer.close(move r: Renderer) needs { Driver } { let Renderer { state, .. } = r; Driver.close(state) }
+/// For what only one platform has, such as a replaced Android window.
+pub fn Renderer.state(r: Renderer) -> u64 { r.state }
+
+fn Renderer.sync(mut r: Renderer, mut own: Resources) needs { Driver } fails { Lost } {
+    let pictures = if r.fresh { own.pictures().len() } else { own.updates().len() }
+    for n in 0..pictures {
+        let i = if r.fresh { n } else { own.updates()[n] }
+        if !r.fresh || own.pictures()[i].w != 0 { Driver.picture(r.state, i, own.pictures()[i])? }
+    }
+    let meshes = if r.fresh { own.meshes().len() } else { own.mesh_updates().len() }
+    for n in 0..meshes {
+        let i = if r.fresh { n } else { own.mesh_updates()[n] }
+        if !r.fresh || !own.meshes()[i].points.is_empty() { Driver.mesh(r.state, i, own.meshes()[i])? }
+    }
+    if !own.mask().is_empty() && (r.fresh || own.changed()) { Driver.atlas(r.state, own.mask())? }
+    own.synced()
+    r.fresh = false
+}
+
+/// Draw a frame at `w` by `h` physical pixels with any renderer. False means nothing was shown: try again later.
+pub fn present(mut r: Renderer, f: Frame, mut own: Resources, w: u32, h: u32) -> bool needs { Driver } fails { Lost } {
+    let (x, y, scale) = f.viewport()
+    if w == 0 || h == 0 || w > 16_384 || h > 16_384 || x == 0 || y == 0 || !std.f32.is_finite(scale) || scale <= 0.0 { return false }
+    r.sync(mut own)?
+    if !Driver.begin(r.state, f, w, h)? { return false }
+    if f.scene_view() is .Some(s) { Driver.scene(r.state, s, own)? }
+    Driver.flat(r.state, f)?
+    for s in f.steps() {
+        if s.from >= s.to { continue }
+        match s.what {
+            .Quad => Driver.quads(r.state, f, s.from, s.to)?
+            .Hole => Driver.holes(r.state, f, s.from, s.to)?
+            .Tri => Driver.triangles(r.state, f, s.from, s.to)?
+            .Glyph => Driver.glyphs(r.state, f, own, s.from, s.to)?
+            .Stroke => Driver.strokes(r.state, f, s.from, s.to)?
+            .Image => Driver.images(r.state, f, own, s.slot, s.from, s.to)?
+        }
+    }
+    Driver.finish(r.state)?
+}
+
+/// Like `present`, but opens the renderer when there is none and closes it when it is lost.
+/// None means it couldn't be opened or was lost. The next call starts afresh.
+pub fn show(mut held: Option<Renderer>, target: Target, f: Frame, mut own: Resources, w: u32, h: u32) -> Option<bool> needs { Driver } {
+    let r = if move held is .Some(current) { move current } else { Renderer.open(target) ?? { held = .None; return .None } }
+    let shown: Option<bool> = try present(mut r, f, mut own, w, h)
+    if shown.is_some() { held = .Some(move r) } else { Renderer.close(move r); held = .None }
+    shown
+}

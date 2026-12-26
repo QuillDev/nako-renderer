@@ -23,7 +23,7 @@ priv fn notifications() -> Object needs { AppKit } {
 
 /// Request physical client pixels. Read size() or Resize for the actual backing
 /// size after AppKit applies window constraints and display rounding.
-pub fn Window.open(title: str, width: u32, height: u32) -> Window needs { std.Unsafe, AppKit, metal.Metal } fails { Unavailable } {
+pub fn Window.open(title: str, width: u32, height: u32) -> Window needs { std.Unsafe, AppKit, gfx.Driver, metal.Metal } fails { Unavailable } {
     if width == 0 || height == 0 || width > 16_384 || height > 16_384 { fail Unavailable {} }
     if AppKit.main_thread() != 1 || AppKit.current().read() != 0 { fail Unavailable {} }
     let pool = AppKit.pool()
@@ -69,7 +69,7 @@ pub fn Window.open(title: str, width: u32, height: u32) -> Window needs { std.Un
     move win
 }
 
-pub fn Window.close(move win: Window) needs { AppKit, metal.Metal } {
+pub fn Window.close(move win: Window) needs { AppKit, gfx.Driver, metal.Metal } {
     let Window { handle, view, closed, renderer, .. } = win
     let pool = AppKit.pool()
     defer AppKit.drain(pool)
@@ -86,13 +86,13 @@ pub fn Window.scale(win: Window) -> f32 { win.queue.scale.to_f32() }
 
 /// Present top-down premultiplied sRGB 0xAARRGGBB pixels. If Metal was
 /// unavailable at open, the window copies frames to a Core Graphics image.
-pub fn Window.present(mut win: Window, pixels: [u32], width: u32, height: u32) -> bool needs { AppKit, metal.Metal } {
+pub fn Window.present(mut win: Window, pixels: [u32], width: u32, height: u32) -> bool needs { AppKit, gfx.Driver, metal.Metal } {
     let .Some((w, h)) = win.size() else { return false }
     width == w && height == h && present_pixels(mut win.renderer, win.layer, pixels, w, h)
 }
 
 /// Replay a recorded frame on the same layer as raw pixel submissions.
-pub fn Window.present_frame(mut win: Window, frame: gfx.Frame, mut resources: gfx.Resources, mut surface: paint.Surface) -> Option<gfx.Backend> needs { AppKit, metal.Metal } {
+pub fn Window.present_frame(mut win: Window, frame: gfx.Frame, mut resources: gfx.Resources, mut surface: paint.Surface) -> Option<gfx.Backend> needs { AppKit, gfx.Driver, metal.Metal } {
     let .Some((w, h)) = win.size() else { return .None }
     draw(mut win.renderer, win.layer, frame, mut resources, mut surface, w, h)
 }

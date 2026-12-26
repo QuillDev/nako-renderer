@@ -2,7 +2,7 @@ namespace vulkan
 
 pub linear struct Device { priv gpu: Gpu }
 
-pub fn Device.open(target: Target) -> Device needs { std.Unsafe, Driver } fails { Trouble } {
+pub fn Device.open(target: gfx.Target) -> Device needs { std.Unsafe, Driver } fails { Trouble } {
     Device { gpu: Gpu.open(target)? }
 }
 

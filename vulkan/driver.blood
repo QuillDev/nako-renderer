@@ -1,16 +1,5 @@
 namespace vulkan
 
-/// The caller owns the native window and must keep it alive until close.
-@derive(Copy)
-pub enum Target {
-    Win32 { instance: u64, window: u64 }
-    Xlib { display: u64, window: u64 }
-    Xcb { connection: u64, window: u32 }
-    Wayland { display: u64, surface: u64 }
-    Android { window: u64 }
-    Offscreen
-}
-
 pub shareable extern service Driver {
     @target(os: "windows") fn load(name: std.ffi.CStr, file: u64, flags: u32) -> u64 = "LoadLibraryExA";
     @target(os: "windows") fn free_library(library: u64) -> i32 = "FreeLibrary";
@@ -43,17 +32,17 @@ fn unload(library: u64) needs { Driver } {
     else { let _ = Driver.unload(library) }
 }
 
-fn Target.extension(t: Target) -> u64 {
+fn extension(t: gfx.Target) -> u64 {
     match t {
         .Win32 { .. } => c"VK_KHR_win32_surface".as_ptr()
         .Xlib { .. } => c"VK_KHR_xlib_surface".as_ptr()
         .Xcb { .. } => c"VK_KHR_xcb_surface".as_ptr()
         .Wayland { .. } => c"VK_KHR_wayland_surface".as_ptr()
         .Android { .. } => c"VK_KHR_android_surface".as_ptr()
-        .Offscreen => 0
+        .Memory | .Layer { .. } | .Canvas => 0
     }
 }
-fn Target.create(t: Target, mut z: Zone, find: u64, instance: u64, out: u64) -> u64 needs { Driver, std.Unsafe } fails { Trouble } {
+fn create_surface(t: gfx.Target, mut z: Zone, find: u64, instance: u64, out: u64) -> u64 needs { Driver, std.Unsafe } fails { Trouble } {
     let (info, make) = match t {
         .Win32 { instance: program, window } => {
             let info = z.start(1_000_009_000)
@@ -81,7 +70,8 @@ fn Target.create(t: Target, mut z: Zone, find: u64, instance: u64, out: u64) -> 
             z.u32(0); z.u64(need(window)?)
             (info, Driver.find(find, instance, c"vkCreateAndroidSurfaceKHR"))
         }
-        .Offscreen => return 0
+        .Memory => return 0
+        .Layer { .. } | .Canvas => fail .Vulkan
     }
     good(call(need(make)?, instance, info, 0, out))?
     need(peek64(out))?

@@ -25,8 +25,8 @@ pub fn Device.attach_android(mut d: Device, window: u64) needs { std.Unsafe, Dri
 fn Gpu.bind_android(mut g: Gpu, window: u64) needs { std.Unsafe, Driver } fails { Trouble } {
     g.z.used = 0
     let out = g.z.zeros(8)
-    let target = Target.Android { window }
-    let surface = target.create(mut g.z, g.find, g.instance, out)?
+    let target = gfx.Target.Android { window }
+    let surface = create_surface(target, mut g.z, g.find, g.instance, out)?
     errdefer { let _ = call(g.f.drop_surface, g.instance, surface, 0) }
     let support = need(Driver.find(g.find, g.instance, c"vkGetPhysicalDeviceSurfaceSupportKHR"))?
     let shows = g.z.many([0])
@@ -41,3 +41,8 @@ fn Gpu.bind_android(mut g: Gpu, window: u64) needs { std.Unsafe, Driver } fails 
 pub fn Device.android_out_of_date(d: Device) -> bool {
     d.gpu.android && d.gpu.chain != 0 && d.gpu.stale
 }
+
+/// The same three for a renderer this package's layer opened.
+pub fn detach_android(r: gfx.Renderer) needs { std.Unsafe, Driver } fails { Trouble } { attempt<(), Trouble>(r.state()) { d => d.detach_android()? }? }
+pub fn attach_android(r: gfx.Renderer, window: u64) needs { std.Unsafe, Driver } fails { Trouble } { attempt<(), Trouble>(r.state()) { d => d.attach_android(window)? }? }
+pub fn android_out_of_date(r: gfx.Renderer) -> bool { with(r.state()) { d => d.android_out_of_date() } }

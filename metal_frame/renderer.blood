@@ -2,7 +2,7 @@ namespace metal_frame
 
 /// Own the layer binding separately from the images and glyphs. Use on the main thread.
 pub linear struct Renderer {
-    priv output: Option<metal.Presenter> = .None
+    priv output: Option<gfx.Renderer> = .None
     priv surface: paint.Surface
     priv resources: gfx.Resources
     priv cpu: bool = false
@@ -13,25 +13,25 @@ pub fn Renderer.new() -> Renderer {
 }
 
 /// Retain a dedicated live CAMetalLayer. A failed replacement leaves the old binding alone.
-pub fn Renderer.attach(mut r: Renderer, layer: u64) -> bool needs { metal.Metal } {
-    let p = metal.Presenter.open(layer) ?? return false
+pub fn Renderer.attach(mut r: Renderer, layer: u64) -> bool needs { gfx.Driver, metal.Metal } {
+    let p = gfx.Renderer.open(.Layer { layer }) ?? return false
     let prior = std.mem.replace(mut r.output, .Some(move p))
-    if move prior is .Some(old) { metal.Presenter.close(move old) }
+    if move prior is .Some(old) { gfx.Renderer.close(move old) }
     true
 }
 
 /// Finish outstanding uploads and release the layer without losing scene resources.
-pub fn Renderer.detach(mut r: Renderer) needs { metal.Metal } {
-    if r.output.take() is .Some(p) { metal.Presenter.close(move p) }
+pub fn Renderer.detach(mut r: Renderer) needs { gfx.Driver, metal.Metal } {
+    if r.output.take() is .Some(p) { gfx.Renderer.close(move p) }
     r.surface.reset()
 }
 
 /// Draw the next frames on the CPU, or with Metal again. Metal shows them either way.
 pub fn Renderer.prefer_cpu(mut r: Renderer, on: bool) { r.cpu = on }
 
-pub fn Renderer.close(move r: Renderer) needs { metal.Metal } {
+pub fn Renderer.close(move r: Renderer) needs { gfx.Driver, metal.Metal } {
     let Renderer { output, .. } = r
-    if move output is .Some(p) { metal.Presenter.close(move p) }
+    if move output is .Some(p) { gfx.Renderer.close(move p) }
 }
 
 pub fn Renderer.upload(mut r: Renderer, slot: u64, move picture: paint.Bitmap) -> bool {
@@ -42,16 +42,16 @@ pub fn Renderer.forget(mut r: Renderer, slot: u64) -> bool { r.resources.forget(
 pub fn Renderer.atlas(mut r: Renderer, move mask: Vec<u8>) -> bool { r.resources.atlas(move mask) }
 
 /// Draw in physical pixels. None means no frame was submitted.
-pub fn Renderer.present(mut r: Renderer, frame: gfx.Frame, width: u32, height: u32) -> Option<gfx.Backend> needs { metal.Metal } {
+pub fn Renderer.present(mut r: Renderer, frame: gfx.Frame, width: u32, height: u32) -> Option<gfx.Backend> needs { gfx.Driver, metal.Metal } {
     submit(mut r.output, frame, mut r.resources, mut r.surface, width, height, !r.cpu)
 }
 
-priv fn submit(mut output: Option<metal.Presenter>, frame: gfx.Frame, mut resources: gfx.Resources,
-    mut surface: paint.Surface, width: u32, height: u32, gpu: bool) -> Option<gfx.Backend> needs { metal.Metal } {
+priv fn submit(mut output: Option<gfx.Renderer>, frame: gfx.Frame, mut resources: gfx.Resources,
+    mut surface: paint.Surface, width: u32, height: u32, gpu: bool) -> Option<gfx.Backend> needs { gfx.Driver, metal.Metal } {
     match move output {
         .None => { output = .None; .None }
         .Some(p) => {
-            let shown = p.present_frame(frame, mut resources, mut surface, width, height, gpu)
+            let shown = metal.present(mut p, frame, mut resources, mut surface, width, height, gpu)
             output = .Some(move p)
             shown
         }

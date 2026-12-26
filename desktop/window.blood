@@ -19,7 +19,7 @@ pub linear struct Window {
 
 /// Open on the main thread. Initial dimensions are in client pixels.
 /// AppKit owns one window and the event pump.
-pub fn Window.open(title: str, w: u32, h: u32) -> Window needs { Host, std.Unsafe } fails { Unavailable } {
+pub fn Window.open(title: str, w: u32, h: u32) -> Window needs { Host, gfx.Driver, std.Unsafe } fails { Unavailable } {
     if std.os.target() is .Windows {
         let win = win32_vulkan.Window.open(title, w, h) ?? fail Unavailable {}
         return Window { native: .Windows(move win) }
@@ -37,7 +37,7 @@ pub fn Window.open(title: str, w: u32, h: u32) -> Window needs { Host, std.Unsaf
     } else { fail Unavailable {} }
 }
 
-pub fn Window.close(move window: Window) needs { Host, std.Unsafe } {
+pub fn Window.close(move window: Window) needs { Host, gfx.Driver, std.Unsafe } {
     let Window { native, .. } = window
     match move native {
         .Windows(win) => {
@@ -57,11 +57,11 @@ pub fn Window.close(move window: Window) needs { Host, std.Unsafe } {
 
 /// Reports the rasterizer, including CPU fallback on a Metal layer.
 /// None means nothing was shown. Handle queued events before retrying.
-pub fn Window.present(mut win: Window, frame: gfx.Frame) -> Option<gfx.Backend> needs { Host, std.Unsafe } {
+pub fn Window.present(mut win: Window, frame: gfx.Frame) -> Option<gfx.Backend> needs { Host, gfx.Driver, std.Unsafe } {
     win.native.present(frame)
 }
 
-fn Native.present(mut n: Native, frame: gfx.Frame) -> Option<gfx.Backend> needs { Host, std.Unsafe } {
+fn Native.present(mut n: Native, frame: gfx.Frame) -> Option<gfx.Backend> needs { Host, gfx.Driver, std.Unsafe } {
     let now = std.perf.now_ns()
     match move n {
         .Windows(w) => {
