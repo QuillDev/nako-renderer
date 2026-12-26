@@ -14,7 +14,10 @@ pub extern service Gl {
     fn gpu_ms(detailed: u32) -> f32 = "webgl_gpu_ms";
     fn pass_ms(i: u32) -> f32 = "webgl_pass_ms";
     fn wait() = "webgl_wait";
-    fn size(w: u32, h: u32) = "webgl_size";
+    /// `linear` is whether the canvas takes linear colours and stores them as sRGB itself.
+    fn size(w: u32, h: u32, linear: u32) = "webgl_size";
+    /// How many samples the canvas smooths edges with, or 0 when it can't do that with linear colours.
+    fn canvas_samples() -> u32 = "webgl_canvas_samples";
     fn program(@ptr vs: [u8], vn: u32, @ptr fs: [u8], count: u32) -> u32 = "webgl_program";
     fn block(program: u32, @ptr name: [u8], n: u32, slot: u32) = "webgl_block";
     fn uniform(program: u32, @ptr name: [u8], n: u32) -> u32 = "webgl_uniform";
@@ -55,7 +58,7 @@ pub extern service Gl {
     fn resolve(w: u32, h: u32) = "webgl_resolve";
     /// Says that nobody reads what the read frame holds at this point any more, so a phone never copies it out of its tile memory.
     fn forget(point: u32) = "webgl_forget";
-    /// Whether the card has fallen two frames behind. `sent` marks the end of a frame.
+    /// Whether to let the card catch up: it is two frames behind, or one when it has been slow in the last second. `sent` marks the end of a frame.
     fn is_behind() -> u32 = "webgl_is_behind";
     fn sent() = "webgl_sent";
     fn viewport(x: i32, y: i32, w: u32, h: u32) = "webgl_viewport";
@@ -96,5 +99,6 @@ const BLEND: u32 = 0xbe2
 const SCISSOR_TEST: u32 = 0xc11
 const FRONT: u32 = 0x404
 const CLOCKWISE: u32 = 0x900
+const COUNTERCLOCKWISE: u32 = 0x901
 const ONE: u32 = 1
 const ONE_MINUS_ALPHA: u32 = 0x303
