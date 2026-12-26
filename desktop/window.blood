@@ -167,10 +167,14 @@ pub fn Window.upload(mut win: Window, slot: u64, move picture: paint.Bitmap) -> 
 pub fn Window.forget(mut win: Window, slot: u64) -> bool { win.native.update(.Forget(slot)) }
 /// Keep a mesh for `gfx.Frame.scene`. An empty one frees the slot.
 pub fn Window.mesh(mut win: Window, slot: u64, move m: gfx.Mesh) -> bool { win.native.update(.Mesh { slot, mesh: move m }) }
+/// Keep a crowd for `gfx.Frame.scene`. An empty one frees the slot.
+pub fn Window.crowd(mut win: Window, slot: u64, move spots: Vec<gfx.Spot>) -> bool { win.native.update(.Crowd { slot, spots: move spots }) }
+/// Change part of a crowd, starting at `from`. Only these are sent.
+pub fn Window.respot(mut win: Window, slot: u64, from: u64, spots: [gfx.Spot]) -> bool { win.native.update(.Respot { slot, from, spots: spots.to_vec() }) }
 /// A 2048 by 2048 grayscale glyph atlas supplied by the framework.
 pub fn Window.atlas(mut win: Window, move mask: Vec<u8>) -> bool { win.native.update(.Atlas(move mask)) }
 
-enum Update { Upload { slot: u64, picture: paint.Bitmap }, Forget(u64), Atlas(Vec<u8>), Mesh { slot: u64, mesh: gfx.Mesh } }
+enum Update { Upload { slot: u64, picture: paint.Bitmap }, Forget(u64), Atlas(Vec<u8>), Mesh { slot: u64, mesh: gfx.Mesh }, Crowd { slot: u64, spots: Vec<gfx.Spot> }, Respot { slot: u64, from: u64, spots: Vec<gfx.Spot> } }
 fn Native.update(mut n: Native, move change: Update) -> bool {
     match move n {
         .Windows(w) => {
@@ -179,6 +183,8 @@ fn Native.update(mut n: Native, move change: Update) -> bool {
                 .Forget(slot) => w.forget(slot)
                 .Atlas(mask) => w.atlas(move mask)
                 .Mesh { slot, mesh } => w.mesh(slot, move mesh)
+                .Crowd { slot, spots } => w.crowd(slot, move spots)
+                .Respot { slot, from, spots } => w.respot(slot, from, spots)
             }
             n = .Windows(move w)
             ok
@@ -189,6 +195,8 @@ fn Native.update(mut n: Native, move change: Update) -> bool {
                 .Forget(slot) => resources.forget(slot)
                 .Atlas(mask) => resources.atlas(move mask)
                 .Mesh { slot, mesh } => resources.mesh(slot, move mesh)
+                .Crowd { slot, spots } => resources.crowd(slot, move spots)
+                .Respot { slot, from, spots } => resources.respot(slot, from, spots)
             }
             n = .Mac { window: move window, resources: move resources, surface: move surface }
             ok
@@ -199,6 +207,8 @@ fn Native.update(mut n: Native, move change: Update) -> bool {
                 .Forget(slot) => window.forget(slot)
                 .Atlas(mask) => window.atlas(move mask)
                 .Mesh { slot, mesh } => window.mesh(slot, move mesh)
+                .Crowd { slot, spots } => window.crowd(slot, move spots)
+                .Respot { slot, from, spots } => window.respot(slot, from, spots)
             }
             n = .X11 { window: move window, keyboard: move keyboard }
             ok

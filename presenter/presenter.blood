@@ -37,6 +37,8 @@ pub fn Presenter.forget(mut p: Presenter, slot: u64) -> bool { p.resources.forge
 
 /// Keep a mesh for scenes across device loss. An empty one frees the slot.
 pub fn Presenter.mesh(mut p: Presenter, slot: u64, move m: gfx.Mesh) -> bool { p.resources.mesh(slot, move m) }
+pub fn Presenter.crowd(mut p: Presenter, slot: u64, move spots: Vec<gfx.Spot>) -> bool { p.resources.crowd(slot, move spots) }
+pub fn Presenter.respot(mut p: Presenter, slot: u64, from: u64, spots: [gfx.Spot]) -> bool { p.resources.respot(slot, from, spots) }
 
 /// Replace the 2048 by 2048 single-channel glyph mask.
 pub fn Presenter.atlas(mut p: Presenter, move mask: Vec<u8>) -> bool { p.resources.atlas(move mask) }
