@@ -48,6 +48,10 @@ pub extern service Win {
     @target(os: "windows") fn dc(w: u64) -> u64 = "GetDC";
     @target(os: "windows") fn release(w: u64, dc: u64) -> i32 = "ReleaseDC";
     @target(os: "windows") fn blit(dc: u64, x: i32, y: i32, width: u32, height: u32, left: i32, top: i32, first: u32, rows: u32, @ptr pixels: [u32], info: Bitmap, usage: u32) -> i32 = "SetDIBitsToDevice";
+    @target(os: "windows") fn to_screen(w: u64, mut pt: Point) -> i32 = "ClientToScreen";
+    @target(os: "windows") fn pointer(mut pt: Point) -> i32 = "GetCursorPos";
+    @target(os: "windows") fn set_pointer(x: i32, y: i32) -> i32 = "SetCursorPos";
+    @target(os: "windows") fn show_pointer(on: i32) -> i32 = "ShowCursor";
     @target(os: "windows") fn to_client(w: u64, mut pt: Point) -> i32 = "ScreenToClient";
     @target(os: "windows") fn track(mut t: Track) -> i32 = "TrackMouseEvent";
     @target(os: "windows") fn capture(w: u64) -> u64 = "SetCapture";

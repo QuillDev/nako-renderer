@@ -10,6 +10,7 @@ Package {
             "CreateWindowExW", "ShowWindow", "UpdateWindow", "DestroyWindow", "GetClientRect", "GetWindowLongPtrW", "SetWindowLongPtrW"
             "DefWindowProcW", "PeekMessageW", "TranslateMessage", "GetKeyState", "DispatchMessageW", "MsgWaitForMultipleObjectsEx", "PostQuitMessage"
             "ValidateRect", "GetDC", "ReleaseDC", "SetDIBitsToDevice", "ScreenToClient", "TrackMouseEvent", "SetCapture", "GetCapture", "ReleaseCapture"
+            "ClientToScreen", "GetCursorPos", "SetCursorPos", "ShowCursor"
             "malloc", "memcpy", "free"
         ]
         windows: Link { libs: ["kernel32", "user32", "gdi32"] }

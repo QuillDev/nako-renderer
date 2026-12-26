@@ -60,6 +60,36 @@ pub fn Window.scale(win: Window) -> f32 needs { Xlib } {
     if dpi >= 48.0 && dpi <= 768.0 { dpi / 96.0 } else { 1.0 }
 }
 
+/// Hides the pointer and keeps it in the window, or gives it back. False when another program has it.
+pub fn Window.hold_pointer(win: Window, on: bool, w: u32, h: u32) -> bool needs { Xlib } {
+    let d = win.display
+    if !on { let _ = Xlib.ungrab(d, 0); let _ = Xlib.flush(d); return true }
+    // A cursor of one see-through pixel. An XColor takes two words.
+    let none: [u8; 1] = [0]
+    let ink: [u64; 2] = [0, 0]
+    let bits = Xlib.bits(d, win.id, none, 1, 1)
+    let cursor = Xlib.cursor(d, bits, bits, ink, ink, 0, 0)
+    // Button presses, releases and moves, without freezing either device.
+    let held = Xlib.grab(d, win.id, 1, 0x4c, 1, 1, win.id, cursor, 0) == 0
+    // The grab keeps the cursor until it ends.
+    let _ = Xlib.drop_cursor(d, cursor)
+    let _ = Xlib.drop_bits(d, bits)
+    if held { win.centre_pointer(w, h) }
+    held
+}
+priv fn Window.centre_pointer(win: Window, w: u32, h: u32) needs { Xlib } {
+    let _ = Xlib.warp(win.display, 0, win.id, 0, 0, 0, 0, (w / 2).to_i32(), (h / 2).to_i32())
+    let _ = Xlib.flush(win.display)
+}
+/// How far a held pointer went since the last call, in pixels.
+pub fn Window.pointer_drift(win: Window, w: u32, h: u32) -> (f32, f32) needs { Xlib } {
+    let (root, child, root_x, root_y, x, y, state) = (0u64, 0u64, 0i32, 0i32, 0i32, 0i32, 0u32)
+    if Xlib.pointer(win.display, win.id, mut root, mut child, mut root_x, mut root_y, mut x, mut y, mut state) == 0 { return (0.0, 0.0) }
+    let (dx, dy) = (x - (w / 2).to_i32(), y - (h / 2).to_i32())
+    if dx != 0 || dy != 0 { win.centre_pointer(w, h) }
+    (dx.to_f32(), dy.to_f32())
+}
+
 pub fn Window.close(move win: Window) needs { Xlib } {
     let Window { display, id: _, protocols: _, delete: _ } = win
     // XCloseDisplay destroys the window too, unless the server already did.

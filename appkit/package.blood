@@ -29,6 +29,7 @@ Package {
             "CALayer", "CATransaction", "begin", "setDisableActions:", "setContents:", "commit"
             "kCGColorSpaceSRGB", "CGColorSpaceCreateWithName", "CFDataCreate", "CGDataProviderCreateWithCFData"
             "CGImageCreate", "CFRelease"
+            "CGAssociateMouseAndMouseCursorPosition", "NSCursor", "hide", "unhide"
         ]
     }
 }

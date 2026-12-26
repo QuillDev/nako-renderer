@@ -13,6 +13,8 @@ pub linear struct Window {
     priv layer: Object
     priv closed: Object
     priv renderer: Renderer
+    /// How far the mouse went since `pointer_drift`, in points.
+    priv drift: Point = Point { x: 0.0, y: 0.0 }
     priv queue: Input = Input {}
     priv stopped: bool = false
 }
@@ -97,6 +99,20 @@ pub fn Window.present_frame(mut win: Window, frame: gfx.Frame, mut resources: gf
     draw(mut win.renderer, win.layer, frame, mut resources, mut surface, w, h)
 }
 
+/// Hides the pointer and leaves it where it is, or gives it back. Call it once for each change.
+pub fn Window.hold_pointer(mut win: Window, on: bool) -> bool needs { AppKit } {
+    if AppKit.tie_pointer(if on { 0 } else { 1 }) != 0 { return false }
+    if on { AppKit.hide(AppKit.cursor()) } else { AppKit.unhide(AppKit.cursor()) }
+    win.drift = Point { x: 0.0, y: 0.0 }
+    true
+}
+/// How far the mouse went since the last call, in pixels.
+pub fn Window.pointer_drift(mut win: Window) -> (f32, f32) {
+    let (d, k) = (win.drift, win.queue.scale)
+    win.drift = Point { x: 0.0, y: 0.0 }
+    ((d.x * k).to_f32(), (d.y * k).to_f32())
+}
+
 pub fn Window.report(win: Window) -> gfx.Report needs { gfx.Driver } {
     match win.renderer { .Metal(p) => p.report(), .Bitmap(_) => gfx.Report {} }
 }
@@ -140,6 +156,7 @@ priv fn Window.dispatch(mut win: Window, event: Object) needs { AppKit } {
             }
             1 | 2 | 3 | 4 | 5 | 6 | 7 | 22 | 25 | 26 | 27 => {
                 let point = AppKit.pixel(win.view, AppKit.local(win.view, AppKit.location(event), 0))
+                if kind == 5 || kind == 6 || kind == 7 || kind == 27 { win.drift = Point { x: win.drift.x + AppKit.dx(event), y: win.drift.y + AppKit.dy(event) } }
                 let button: u32 = if kind == 5 || kind == 22 { 0 } else { AppKit.button(event).to_u32() }
                 let dx = if kind == 22 { AppKit.dx(event) } else { 0.0 }
                 let dy = if kind == 22 { AppKit.dy(event) } else { 0.0 }

@@ -47,6 +47,12 @@ pub extern service AppKit {
     @objc("backingScaleFactor") priv fn scale(window: Object) -> f64;
     @objc("close") priv fn close(window: Object);
 
+    /// 0 leaves the pointer where it is while the mouse still reports its moves.
+    priv fn tie_pointer(on: u32) -> i32 = "CGAssociateMouseAndMouseCursorPosition";
+    @objc_class("NSCursor") priv fn cursor() -> Object;
+    @objc("hide") priv fn hide(cls: Object);
+    @objc("unhide") priv fn unhide(cls: Object);
+
     @objc_class("NSNotificationCenter") priv fn notifications() -> Object;
     @objc("defaultCenter") priv fn default_center(cls: Object) -> Object;
     @objc_class("NSMutableArray") priv fn array() -> Object;

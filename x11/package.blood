@@ -8,6 +8,8 @@ Package {
             "XInitThreads", "XOpenDisplay", "XDefaultScreen", "XDefaultRootWindow", "XCreateSimpleWindow", "XCloseDisplay"
             "XStoreName", "XInternAtom", "XSetWMProtocols", "XSelectInput", "XMapWindow", "XFlush", "XPending", "XNextEvent"
             "XCheckTypedWindowEvent", "XGetDefault", "XkbSetDetectableAutoRepeat"
+            "XGrabPointer", "XUngrabPointer", "XQueryPointer", "XWarpPointer"
+            "XCreateBitmapFromData", "XFreePixmap", "XCreatePixmapCursor", "XFreeCursor"
             "XDefaultVisual", "XDefaultDepth", "XDefaultGC", "XCreateImage", "XPutImage", "XDestroyImage"
             "malloc", "free", "memcpy", "strnlen"
         ]
