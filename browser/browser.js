@@ -69,5 +69,5 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
       return Number(draw.submit(ordered(memory().buffer, lanes, steps), w, h, scale, clear))
     },
   }
-  return { imports, close }
+  return { imports, close, get tune() { return draw.tune }, report: d => draw.report(d) }
 }

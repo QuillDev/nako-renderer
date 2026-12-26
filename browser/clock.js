@@ -3,9 +3,9 @@ const PARTS = 9, MOST = 32, CALL = 20, CALLS = 80
 /** The size of the scene's crowds, twice for the two times they are picked. */
 const COUNTS = 256 * 2 * CALLS
 
-export function createClock(device) {
+export function createClock(device, tune) {
   const has = device.features.has('timestamp-query'), U = GPUBufferUsage
-  const last = { ms: -1, detailed: false, rough: !has, calls: 0, triangles: 0, spots: 0, parts: Array(PARTS).fill(-1) }
+  const last = { ms: -1, count: 0, busy: -1, detailed: false, rough: !has, calls: 0, triangles: 0, spots: 0, parts: Array(PARTS).fill(-1) }
   const free = []
   let set, asked = 0, made = 0, frame = null, came = 0
   function take() {
@@ -19,7 +19,7 @@ export function createClock(device) {
     const all = own.read.getMappedRange()
     if (parts.length) {
       const stamps = new BigUint64Array(all, 0, parts.length * 2)
-      last.parts.fill(-1); last.ms = 0; last.detailed = detailed
+      last.parts.fill(-1); last.ms = 0; last.detailed = detailed; last.count++
       // A phone can begin a pass before the one ahead of it ends. That time counts once, for the earlier one.
       let end = 0n
       parts.forEach((part, i) => {
@@ -45,7 +45,7 @@ export function createClock(device) {
     ask(detailed) { asked = detailed ? 2 : 1; return last },
     begin() {
       const own = asked ? take() : null
-      frame = own && { own, detailed: has && asked > 1, parts: [], times: [], calls: 0, triangles: 0 }
+      frame = own && { own, detailed: has && asked > 1 && tune.splits, parts: [], times: [], calls: 0, triangles: 0 }
       asked = 0
     },
     /** What to add to a pass's description to time it. */
@@ -64,7 +64,7 @@ export function createClock(device) {
       encoder.copyBufferToBuffer(frame.own.raw, 0, frame.own.read, 0, n * 16)
     },
     /** Without a timer, the card was busy with a frame since it was sent or since the one before it came back. */
-    back(sent) { const now = performance.now(); if (!has) last.ms = now - Math.max(sent, came); came = now },
+    back(sent) { const now = performance.now(); last.busy = now - Math.max(sent, came); if (!has) last.ms = last.busy; came = now },
     sent() {
       if (!frame) return
       const one = frame

@@ -11,7 +11,7 @@ const MEMBER = { arrayStride: 4, stepMode: 'instance', attributes: [{ format: 'u
 // By number, as `PASSES` in renderer.blood names them.
 export const PART = { pick: 0, models: 1, crowds: 2, edges: 3, crowdEdges: 4, depth: 5, again: 6, smooth: 7, show: 8 }
 
-export function createScenes(device, format, { mesh, cull, depth }, { layout: pictureLayout, picture, keep }) {
+export function createScenes(device, format, stored, { mesh, cull, depth }, tune, { layout: pictureLayout, picture, keep }) {
   const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT, C = GPUShaderStage.COMPUTE, U = GPUBufferUsage
   const groupLayout = entries => device.createBindGroupLayout({ entries })
   const uniform = (binding, visibility, hasDynamicOffset = false) => ({ binding, visibility, buffer: { hasDynamicOffset } })
@@ -35,6 +35,12 @@ export function createScenes(device, format, { mesh, cull, depth }, { layout: pi
     crowdEdge: pipe('crowd_edge_vs', 'edge_fs', crowdLayout, [CORNER, MEMBER], 'front'),
     crowd: [crowdPipe('crowd_fs', 'none'), crowdPipe('crowd_fs', 'back'), crowdPipe('crowd_plain_fs', 'none'), crowdPipe('crowd_plain_fs', 'back')],
   }
+  // Only the depth of a closed crowd, or of an open one.
+  const depthPipe = cullMode => device.createRenderPipeline({
+    layout: layout([crowdLayout]), vertex: { module, entryPoint: 'crowd_vs', buffers: [CORNER, MEMBER] },
+    primitive: { cullMode }, multisample: { count: SAMPLES }, depthStencil: { format: DEPTH, depthWriteEnabled: true, depthCompare: 'less' },
+  })
+  const ahead = [depthPipe('none'), depthPipe('back')]
   const compute = (code, entryPoint, own) => device.createComputePipeline({ layout: layout([own]), compute: { module: code, entryPoint } })
   const deepen = device.createShaderModule({ code: depth })
   const pick = compute(device.createShaderModule({ code: cull }), 'cull', pickLayout)
@@ -58,29 +64,39 @@ export function createScenes(device, format, { mesh, cull, depth }, { layout: pi
 
   function dropTarget() {
     if (!target) return
-    for (const own of [target.color, target.depth, target.shown, target.deep, target.sizes]) own?.destroy()
+    for (const own of [target.color, target.depth, target.tested, target.shown, target.deep, target.sizes]) own?.destroy()
     target = null
     for (const c of crowds.values()) c.pick = null
   }
-  function fit(w, h) {
-    if (target?.w === w && target.h === h) return
+  /** The scene is `w` by `h`, and goes into a picture `wide` by `high`. */
+  function fit(w, h, wide, high, direct, split) {
+    const two = tune.way === 'two', half = tune.way === 'ahead'
+    if (target?.w === w && target.h === h && target.wide === wide && target.high === high && target.way === tune.way && target.direct === direct && !(target.brief && split)) return
     dropTarget()
-    const T = GPUTextureUsage, image = (own, usage) => device.createTexture({ size: [w, h], format: own, sampleCount: SAMPLES, usage })
-    target = { w, h, color: image(format, T.RENDER_ATTACHMENT), depth: image(DEPTH, T.RENDER_ATTACHMENT | T.TEXTURE_BINDING), shown: null, steps: [] }
+    const T = GPUTextureUsage, image = (own, usage, size = [wide, high]) => device.createTexture({ size, format: own, viewFormats: own === stored ? [format] : [], sampleCount: SAMPLES, usage })
+    target = { w, h, wide, high, direct, way: tune.way, shown: null, steps: [] }
+    // One pass never leaves a phone's tile memory, so it needs no other.
+    const brief = target.brief = two || split ? 0 : T.TRANSIENT_ATTACHMENT ?? 0
+    target.color = image(direct ? stored : format, T.RENDER_ATTACHMENT | (direct ? 0 : brief))
+    target.depth = image(DEPTH, T.RENDER_ATTACHMENT | (two ? T.TEXTURE_BINDING : brief))
+    // Four samples of half the size are one for each pixel.
+    target.tested = half ? image(DEPTH, T.RENDER_ATTACHMENT | T.TEXTURE_BINDING, [w + 1 >> 1, h + 1 >> 1]) : null
+    const read = target.tested ?? target.depth
     const sizes = []
-    let [wide, high, source, start] = [w, h, 0, 0]
+    let [x, y, source, start] = [half ? w + 1 >> 1 : w, half ? h + 1 >> 1 : h, 0, 0]
+    target.look = [x, y]
     do {
       const row = new Uint32Array(STEP / 4)
-      row.set([wide, high, source, start])
+      row.set([x, y, source, start])
       sizes.push(...row)
-      wide = wide + 1 >> 1; high = high + 1 >> 1
-      target.steps.push([wide + 7 >> 3, high + 7 >> 3])
-      source = start; start += wide * high
-    } while (wide > 1 || high > 1)
+      x = x + 1 >> 1; y = y + 1 >> 1
+      target.steps.push([x + 7 >> 3, y + 7 >> 3])
+      source = start; start += x * y
+    } while (x > 1 || y > 1)
     target.deep = buffer(start * 4, U.STORAGE)
     target.sizes = buffer(sizes.length * 4, U.UNIFORM | U.COPY_DST)
     device.queue.writeBuffer(target.sizes, 0, new Uint32Array(sizes))
-    target.levels = bind(levelLayout, [[0, { buffer: target.sizes, size: 16 }], [1, { buffer: target.deep }], [2, target.depth.createView()]])
+    if (two || half) target.levels = bind(levelLayout, [[0, { buffer: target.sizes, size: 16 }], [1, { buffer: target.deep }], [2, read.createView()]])
   }
   function shown() {
     if (!target.shown) {
@@ -107,14 +123,17 @@ export function createScenes(device, format, { mesh, cull, depth }, { layout: pi
       pass.setPipeline(outline ? pipes.crowdEdge : pipes.crowd[d.kind])
       pass.setBindGroup(0, d.own.draw, [d.at * STEP])
       pass.setBindGroup(1, picture(d.picture)); pass.setBindGroup(2, picture(d.shade))
-      d.details.forEach((mesh, k) => {
-        const shape = shapes.get(mesh)
-        if (!shape) return
-        pass.setVertexBuffer(0, shape.points); pass.setIndexBuffer(shape.indices, 'uint32')
-        pass.setVertexBuffer(1, d.own.picked, SHOWN + k * d.own.count * 4, d.own.count * 4)
-        pass.drawIndexedIndirect(d.own.picked, k * CALL)
-      })
+      drawDetails(pass, d)
     }
+  }
+  function drawDetails(pass, d) {
+    d.details.forEach((mesh, k) => {
+      const shape = shapes.get(mesh)
+      if (!shape) return
+      pass.setVertexBuffer(0, shape.points); pass.setIndexBuffer(shape.indices, 'uint32')
+      pass.setVertexBuffer(1, d.own.picked, SHOWN + k * d.own.count * 4, d.own.count * 4)
+      pass.drawIndexedIndirect(d.own.picked, k * CALL)
+    })
   }
 
   return {
@@ -144,7 +163,7 @@ export function createScenes(device, format, { mesh, cull, depth }, { layout: pi
       if (!count) return
       if (!own) {
         // `seen` starts at zero: nothing showed before the first frame.
-        own = { count, spots: buffer(count * SPOT, U.STORAGE | U.COPY_DST), picked: buffer(SHOWN + DETAILS * count * 4, U.STORAGE | U.INDIRECT | U.VERTEX | U.COPY_DST | U.COPY_SRC), seen: buffer(count * 4, U.STORAGE) }
+        own = { count, spots: buffer(count * SPOT, U.STORAGE | U.COPY_DST), picked: buffer(SHOWN + DETAILS * count * 4, U.STORAGE | U.INDIRECT | U.VERTEX | U.COPY_DST | U.COPY_SRC), seen: buffer(count * 4, U.STORAGE | U.COPY_DST) }
         crowds.set(slot, own)
       }
       device.queue.writeBuffer(own.spots, 0, spots)
@@ -153,7 +172,6 @@ export function createScenes(device, format, { mesh, cull, depth }, { layout: pi
 
     /** Sends what one frame shows. The arrays are Blood's and only last for this call. */
     prepare({ slot, view, sun, background, sight, insts, draws, crowds: many, joints, hides, w, h }) {
-      fit(w, h)
       const first = new Float32Array(20)
       first.set(view); first.set(sun, 16)
       device.queue.writeBuffer(about, 0, first)
@@ -175,18 +193,26 @@ export function createScenes(device, format, { mesh, cull, depth }, { layout: pi
         const details = [...row.subarray(5, 5 + row[4])], bounds = shapes.get(details[0])?.bounds ?? new Float32Array(8)
         const outlined = row[3] & 1
         details.forEach((mesh, k) => { fresh[(i * CALLS + k * CALL) / 4] = shapes.get(mesh)?.count ?? 0 })
+        hides &&= tune.way !== 'view'
         for (const late of [0, 1]) {
           const f = new Float32Array(looks, (i * 2 + late) * STEP, LOOK / 4), u = new Uint32Array(f.buffer, f.byteOffset, f.length)
           f.set(sight); f.set(bounds.subarray(0, 4), 28); f.set(least.subarray(i * 13 + 9, i * 13 + 13), 32)
           f.set(view, 36); f.set(bounds.subarray(4), 52)
           if (!outlined) f[55] = 0
           // 2 picks everything in view in one go.
-          u.set([own.count, details.length, own.count, hides ? late : 2, w, h], 56)
+          u.set([own.count, details.length, own.count, hides ? late : 2], 56)
         }
         next.crowds.push({ own, at: draws.length / 5 + i, look: i, picture: row[1], shade: row[2], outlined, kind: row[3] >> 1, details })
         next.calls += details.length * (outlined ? 2 : 1) * (hides ? 2 : 1)
       }
-      send('looks', new Uint8Array(looks)); send('fresh', fresh, U.COPY_SRC)
+      next.looks = looks; next.hides = hides
+      send('fresh', fresh, U.COPY_SRC)
+    },
+
+    place({ wide, high, view }, split) {
+      fit(next.w, next.h, wide, high, !!view, split)
+      for (let at = 0; at < next.looks.byteLength; at += STEP) new Uint32Array(next.looks, at).set(target.look, 60)
+      send('looks', new Uint8Array(next.looks))
       meshGroup ??= bind(meshLayout, [[0, { buffer: about }], [1, { buffer: lists.insts, size: 128 }], [2, { buffer: lists.poses, size: POSE }]])
       for (const { own } of next.crowds) {
         own.draw ??= bind(crowdLayout, [[0, { buffer: about }], [1, { buffer: lists.insts, size: 128 }], [3, { buffer: own.spots }]])
@@ -194,10 +220,13 @@ export function createScenes(device, format, { mesh, cull, depth }, { layout: pi
       }
     },
 
-    draw(encoder, clock) {
-      const resolveTarget = shown()
+    about: () => next,
+    draw(encoder, clock, straight) {
+      const at = straight ?? { x: 0, y: 0, wide: next.w, high: next.h }
+      this.place(at, clock.detailed)
+      const resolveTarget = straight?.view ?? shown()
       const [r, g, b, a] = next.background
-      const pickAll = (late, part) => {
+      const pickAll = (late, part, counts = true) => {
         if (!next.crowds.length) return
         for (const d of next.crowds) encoder.copyBufferToBuffer(lists.fresh, d.look * CALLS, d.own.picked, 0, CALLS)
         const pass = encoder.beginComputePass(clock.pass(part))
@@ -207,17 +236,18 @@ export function createScenes(device, format, { mesh, cull, depth }, { layout: pi
           pass.dispatchWorkgroups(Math.ceil(d.own.count / 64))
         }
         pass.end()
-        for (const d of next.crowds) clock.count(encoder, d.own.picked, d.outlined ? 2 : 1)
+        if (counts) for (const d of next.crowds) clock.count(encoder, d.own.picked, d.outlined ? 2 : 1)
       }
       // Colour and depth stay in a phone's tile memory unless a later pass needs them.
       let begun = false
       const paint = (part, last, keepsDepth, run) => {
         const pass = encoder.beginRenderPass({
           ...clock.pass(part),
-          colorAttachments: [{ view: target.color.createView(), loadOp: begun ? 'load' : 'clear', clearValue: { r, g, b, a }, storeOp: last ? 'discard' : 'store', ...last && { resolveTarget } }],
+          colorAttachments: [{ view: target.color.createView({ format }), loadOp: begun ? 'load' : 'clear', clearValue: { r, g, b, a }, storeOp: last ? 'discard' : 'store', ...last && { resolveTarget } }],
           depthStencilAttachment: { view: target.depth.createView(), depthLoadOp: begun ? 'load' : 'clear', depthClearValue: 1, depthStoreOp: keepsDepth ? 'store' : 'discard' },
         })
         begun = true
+        pass.setViewport(at.x, at.y, next.w, next.h, 0, 1)
         run(pass)
         pass.end()
       }
@@ -232,10 +262,7 @@ export function createScenes(device, format, { mesh, cull, depth }, { layout: pi
           if (last) paint(PART.smooth, true, false, () => {})
         } else paint(PART.models, last, !last, pass => { for (const [, run] of wanted(own)) run(pass) })
       }
-      pickAll(0, PART.pick)
-      stage(parts, !next.hides)
-      if (next.hides) {
-        // What showed last frame most likely shows now and hides much of the rest.
+      const sum = () => {
         const pass = encoder.beginComputePass(clock.pass(PART.depth))
         target.steps.forEach(([x, y], i) => {
           pass.setPipeline(levels[Math.min(i, 1)])
@@ -243,6 +270,29 @@ export function createScenes(device, format, { mesh, cull, depth }, { layout: pi
           pass.dispatchWorkgroups(x, y)
         })
         pass.end()
+      }
+      pickAll(0, PART.pick, !(next.hides && tune.way === 'ahead'))
+      if (next.hides && tune.way === 'ahead') {
+        const pass = encoder.beginRenderPass({ ...clock.pass(PART.depth), colorAttachments: [], depthStencilAttachment: { view: target.tested.createView(), depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'store' } })
+        for (const d of next.crowds) {
+          pass.setPipeline(ahead[d.kind & 1])
+          pass.setBindGroup(0, d.own.draw, [d.at * STEP])
+          drawDetails(pass, d)
+        }
+        pass.end()
+        sum()
+        // All that shows is picked again, not only what the first round missed.
+        for (const d of next.crowds) encoder.clearBuffer(d.own.seen)
+        pickAll(1, PART.again)
+        stage(parts, true)
+        clock.scene(next.calls, next.triangles)
+        next = null
+        return
+      }
+      stage(parts, !next.hides)
+      if (next.hides) {
+        // What showed last frame most likely shows now and hides much of the rest.
+        sum()
         pickAll(1, PART.again)
         stage(crowdParts, true)
       }
