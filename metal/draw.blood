@@ -104,7 +104,7 @@ fn Draw.replace(mut d: Draw, device: Object, slot: u64, w: u64, h: u64, data: [u
     true
 }
 
-fn Draw.sync(mut d: Draw, device: Object, mut resources: presenter.Resources) -> bool needs { Metal } {
+fn Draw.sync(mut d: Draw, device: Object, mut resources: gfx.Resources) -> bool needs { Metal } {
     if d.textures.is_empty() { d.textures = Vec.filled(ATLAS_SLOT + 1, .None) }
     let count = if d.fresh { ATLAS_SLOT } else { resources.updates().len() }
     for i in 0..count {
@@ -169,7 +169,7 @@ fn Draw.encode(d: Draw, device: Object, encoder: Object, f: gfx.Frame, w: u32, h
     true
 }
 
-fn Presenter.render(mut p: Presenter, frame: gfx.Frame, mut resources: presenter.Resources, w: u32, h: u32) -> bool needs { Metal } {
+fn Presenter.render(mut p: Presenter, frame: gfx.Frame, mut resources: gfx.Resources, w: u32, h: u32) -> bool needs { Metal } {
     let pool = Metal.pool()
     defer Metal.drain(pool)
     if !p.draw.prepare(p.device, frame) {
@@ -197,7 +197,7 @@ fn Presenter.render(mut p: Presenter, frame: gfx.Frame, mut resources: presenter
 
 /// Pair each presenter with one retained resource set. Report the rasterizer,
 /// not the final blit. A failed pipeline can still display software pixels.
-pub fn Presenter.present_frame(mut p: Presenter, f: gfx.Frame, mut resources: presenter.Resources, mut surface: paint.Surface, w: u32, h: u32, gpu: bool = true) -> Option<presenter.Backend> needs { Metal } {
+pub fn Presenter.present_frame(mut p: Presenter, f: gfx.Frame, mut resources: gfx.Resources, mut surface: paint.Surface, w: u32, h: u32, gpu: bool = true) -> Option<gfx.Backend> needs { Metal } {
     let (x, y, scale) = f.viewport()
     if w == 0 || h == 0 || w > 16_384 || h > 16_384 || x == 0 || y == 0 || !std.f32.is_finite(scale) || scale <= 0.0 { return .None }
     if gpu && p.render(f, mut resources, w, h) {

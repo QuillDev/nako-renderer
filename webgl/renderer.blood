@@ -1,0 +1,267 @@
+/// Draws frames on a canvas. Scenes and images use WebGL. A frame with any other command is drawn on the CPU and shown as one picture.
+namespace webgl
+
+const SAMPLES: u32 = 4
+/// WebGL never asks for uniform offsets coarser than this, in floats.
+const STEP: u64 = 64
+
+const IMAGE_VS: str = """
+#version 300 es
+uniform vec4 rect, part;
+out vec2 uv;
+void main() {
+  vec2 corner = vec2(gl_VertexID & 1, (gl_VertexID >> 1) & 1);
+  if (gl_VertexID > 2) corner = gl_VertexID == 3 ? vec2(1.0, 0.0) : gl_VertexID == 4 ? vec2(1.0, 1.0) : vec2(0.0, 1.0);
+  uv = mix(part.xy, part.zw, corner);
+  gl_Position = vec4((rect.xy + rect.zw * corner) * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+}
+"""
+const IMAGE_FS: str = """
+#version 300 es
+precision highp float;
+uniform sampler2D picture;
+uniform vec4 tint;
+in vec2 uv;
+out vec4 ink;
+void main() {
+  vec4 c = texture(picture, uv);
+  c = vec4(c.rgb * c.a, c.a) * tint;
+  vec3 plain = c.rgb / max(c.a, 0.0001);
+  ink = vec4(mix(plain * 12.92, 1.055 * pow(max(plain, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, plain)) * c.a, c.a);
+}
+"""
+
+@derive(Copy)
+struct Shape { array: u32 = 0, points: u32 = 0, indices: u32 = 0, count: u32 = 0 }
+@derive(Copy)
+struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 0, texture: u32 = 0, w: u32 = 0, h: u32 = 0 }
+
+/// One per canvas.
+pub struct Renderer {
+    priv mesh: u32 = 0, priv edge: u32 = 0, priv image: u32 = 0
+    priv rect: u32 = 0, priv part: u32 = 0, priv tint: u32 = 0
+    priv empty: u32 = 0, priv uniforms: u32 = 0, priv white: u32 = 0
+    priv target: Target = Target {}
+    priv textures: Vec<u32> = []
+    priv shapes: Vec<Shape> = []
+    priv failed: bool = false
+    priv software: Option<paint.Surface> = .None
+    priv sheet: u32 = 0
+}
+
+/// Opens nothing until the first frame.
+pub fn Renderer.new() -> Renderer { Renderer {} }
+
+fn program(vs: str, fs: str) -> u32 needs { Gl } {
+    let (v, f) = (std.bytes.of_str(vs), std.bytes.of_str(fs))
+    Gl.program(v, v.len().to_u32(), f, f.len().to_u32())
+}
+fn uniform(p: u32, name: str) -> u32 needs { Gl } { let n = std.bytes.of_str(name); Gl.uniform(p, n, n.len().to_u32()) }
+fn mesh_program(vs: str, fs: str) -> u32 needs { Gl } {
+    let p = program(vs, fs)
+    if p == 0 { return 0 }
+    // The converter numbers blocks by how many each shader uses.
+    for (name, slot) in [("Scene_block_0Vertex", 0u32), ("Draw_block_1Vertex", 1), ("Scene_block_0Fragment", 0), ("Draw_block_1Fragment", 1), ("Draw_block_0Fragment", 1)] {
+        let n = std.bytes.of_str(name)
+        Gl.block(p, n, n.len().to_u32(), slot)
+    }
+    Gl.use_program(p)
+    Gl.uniform1i(uniform(p, "_group_1_binding_0_fs"), 0)
+    Gl.uniform1i(uniform(p, "_group_2_binding_0_fs"), 1)
+    p
+}
+
+fn texture(w: u32, h: u32, px: [u8]) -> u32 needs { Gl } {
+    let t = Gl.create_texture()
+    Gl.bind_texture(0, t)
+    Gl.tex_storage(SRGB8_ALPHA8, w, h)
+    if !px.is_empty() { Gl.tex_sub_image(w, h, px, px.len().to_u32()) }
+    for (name, value) in [(MIN_FILTER, LINEAR), (MAG_FILTER, LINEAR), (WRAP_S, CLAMP), (WRAP_T, CLAMP)] { Gl.tex_parameter(name, value) }
+    t
+}
+
+fn Renderer.prepare(mut r: Renderer) -> bool needs { Gl } {
+    if r.failed || Gl.ready() == 0 { return false }
+    if r.white != 0 { return true }
+    r.mesh = mesh_program(MESH_VS, MESH_FS)
+    r.edge = mesh_program(EDGE_VS, EDGE_FS)
+    r.image = program(IMAGE_VS, IMAGE_FS)
+    if r.mesh == 0 || r.edge == 0 || r.image == 0 { r.failed = true; return false }
+    r.rect = uniform(r.image, "rect")
+    r.part = uniform(r.image, "part")
+    r.tint = uniform(r.image, "tint")
+    r.empty = Gl.create_vertex_array()
+    r.uniforms = Gl.create_buffer()
+    r.textures = Vec.filled(gfx.SCENE, 0)
+    r.shapes = Vec.filled(gfx.MESHES, Shape {})
+    r.white = texture(1, 1, [255, 255, 255, 255])
+    true
+}
+
+fn shape(m: gfx.Mesh) -> Shape needs { Gl } {
+    let s = Shape { array: Gl.create_vertex_array(), points: Gl.create_buffer(), indices: Gl.create_buffer(), count: m.indices.len().to_u32() }
+    let stride = std.mem.size_of<gfx.MeshPoint>()
+    Gl.bind_vertex_array(s.array)
+    Gl.bind_buffer(ARRAY, s.points)
+    Gl.points(ARRAY, m.points, (m.points.len() * stride).to_u32(), STATIC)
+    for (slot, size, from) in [(0u32, 3u32, 0u32), (1, 3, 12), (2, 2, 24), (3, 1, 32), (4, 1, 36)] { Gl.attribute(slot, size, stride.to_u32(), from) }
+    Gl.bind_buffer(ELEMENTS, s.indices)
+    Gl.indices(ELEMENTS, m.indices, s.count * 4, STATIC)
+    Gl.bind_vertex_array(0)
+    s
+}
+
+fn Renderer.sync(mut r: Renderer, mut resources: gfx.Resources) needs { Gl } {
+    for i in resources.updates() {
+        let b = resources.pictures()[i]
+        Gl.delete_texture(r.textures[i])
+        r.textures[i] = if b.w == 0 { 0 } else { texture(b.w.to_u32(), b.h.to_u32(), b.px) }
+    }
+    for i in resources.mesh_updates() {
+        let old = r.shapes[i]
+        Gl.delete_vertex_array(old.array)
+        Gl.delete_buffer(old.points)
+        Gl.delete_buffer(old.indices)
+        r.shapes[i] = if resources.meshes()[i].points.is_empty() { Shape {} } else { shape(resources.meshes()[i]) }
+    }
+    resources.synced()
+}
+
+fn Renderer.fit(mut r: Renderer, w: u32, h: u32) -> bool needs { Gl } {
+    let old = r.target
+    if old.w == w && old.h == h { return true }
+    Gl.delete_framebuffer(old.frame)
+    Gl.delete_framebuffer(old.resolved)
+    Gl.delete_renderbuffer(old.color)
+    Gl.delete_renderbuffer(old.depth)
+    Gl.delete_texture(old.texture)
+    let t = Target { frame: Gl.create_framebuffer(), color: Gl.create_renderbuffer(), depth: Gl.create_renderbuffer(), resolved: Gl.create_framebuffer(), texture: texture(w, h, []), w, h }
+    r.target = t
+    Gl.bind_framebuffer(FRAMEBUFFER, t.frame)
+    Gl.renderbuffer(t.color, SAMPLES, SRGB8_ALPHA8, w, h)
+    Gl.attach_renderbuffer(COLOR0, t.color)
+    Gl.renderbuffer(t.depth, SAMPLES, DEPTH24, w, h)
+    Gl.attach_renderbuffer(DEPTH_POINT, t.depth)
+    let ok = Gl.complete() != 0
+    Gl.bind_framebuffer(FRAMEBUFFER, t.resolved)
+    Gl.attach_texture(t.texture)
+    ok && Gl.complete() != 0
+}
+
+fn Renderer.picture(r: Renderer, slot: Option<u64>) -> u32 {
+    if slot is .Some(i) && r.textures[i] != 0 { r.textures[i] } else { r.white }
+}
+
+fn Renderer.draw_scene(mut r: Renderer, s: gfx.Scene) -> bool needs { Gl } {
+    if !r.fit(s.w, s.h) { return false }
+    let numbers: Vec<f32> = Vec.with_capacity((s.draws.len() + 1) * STEP)
+    for n in s.view_proj { numbers.push(n) }
+    for n in s.sun { numbers.push(n) }
+    for d in s.draws {
+        while numbers.len() % STEP != 0 { numbers.push(0.0) }
+        for n in d.inst.model { numbers.push(n) }
+        for list in [d.inst.color, d.inst.shade, d.inst.edge, d.inst.toon] { for n in list { numbers.push(n) } }
+    }
+    Gl.bind_buffer(UNIFORMS, r.uniforms)
+    Gl.floats(UNIFORMS, numbers, (numbers.len() * 4).to_u32(), STREAM)
+    Gl.bind_buffer_range(UNIFORMS, 0, r.uniforms, 0, 80)
+    Gl.bind_framebuffer(FRAMEBUFFER, r.target.frame)
+    Gl.viewport(0, 0, s.w, s.h)
+    Gl.toggle(BLEND, 0)
+    Gl.toggle(SCISSOR_TEST, 0)
+    Gl.toggle(DEPTH_TEST, 1)
+    Gl.front_face(CLOCKWISE)
+    Gl.cull_face(FRONT)
+    let c = s.background
+    Gl.clear(c[0], c[1], c[2], c[3], COLOR_BIT | DEPTH_BIT)
+    for outline in [false, true] {
+        Gl.use_program(if outline { r.edge } else { r.mesh })
+        // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
+        Gl.toggle(CULL_FACE, if outline { 1 } else { 0 })
+        for i in 0..s.draws.len() {
+            let d = s.draws[i]
+            let own = r.shapes[d.mesh]
+            if own.count == 0 || outline && !d.outlined { continue }
+            Gl.bind_buffer_range(UNIFORMS, 1, r.uniforms, ((i + 1) * STEP * 4).to_u32(), 128)
+            Gl.bind_texture(1, r.picture(d.shade_picture))
+            Gl.bind_texture(0, r.picture(d.picture))
+            Gl.bind_vertex_array(own.array)
+            Gl.draw_elements(own.count)
+        }
+    }
+    Gl.toggle(CULL_FACE, 0)
+    Gl.toggle(DEPTH_TEST, 0)
+    Gl.bind_framebuffer(READ_FRAME, r.target.frame)
+    Gl.bind_framebuffer(DRAW_FRAME, r.target.resolved)
+    Gl.resolve(s.w, s.h)
+    true
+}
+
+fn Renderer.begin(r: Renderer, w: u32, h: u32) needs { Gl } {
+    Gl.bind_framebuffer(FRAMEBUFFER, 0)
+    Gl.size(w, h)
+    Gl.viewport(0, 0, w, h)
+    Gl.toggle(SCISSOR_TEST, 0)
+    Gl.toggle(BLEND, 1)
+    Gl.blend(ONE, ONE_MINUS_ALPHA)
+    Gl.use_program(r.image)
+    Gl.bind_vertex_array(r.empty)
+}
+
+fn Renderer.replay(mut r: Renderer, frame: gfx.Frame, resources: gfx.Resources, w: u32, h: u32) -> Option<gfx.Backend> needs { Gl } {
+    if r.software.is_none() { r.software = .Some(paint.Surface.new()) }
+    let surface = r.software.take() ?? return .None
+    let ok = resources.draw(frame, mut surface, w, h)
+    let px: Vec<u8> = Vec.with_capacity(surface.pixels().len() * 4)
+    for v in surface.pixels() {
+        // The surface holds premultiplied colour, and pictures straight.
+        let a = v >> 24
+        for shift in [16u32, 8, 0] { px.push(if a == 0 { 0 } else { std.num.min(255u32, (((v >> shift) & 255) * 255 + a / 2) / a).to_u8() }) }
+        px.push(a.to_u8())
+    }
+    r.software = .Some(move surface)
+    if !ok { return .None }
+    Gl.delete_texture(r.sheet)
+    r.sheet = texture(w, h, px)
+    r.begin(w, h)
+    Gl.clear(0.0, 0.0, 0.0, 0.0, COLOR_BIT)
+    Gl.bind_texture(0, r.sheet)
+    Gl.uniform4f(r.rect, 0.0, 0.0, 1.0, 1.0)
+    Gl.uniform4f(r.part, 0.0, 0.0, 1.0, 1.0)
+    Gl.uniform4f(r.tint, 1.0, 1.0, 1.0, 1.0)
+    Gl.draw_arrays(6)
+    .Some(.Cpu)
+}
+
+fn share(v: u32) -> f32 { (v & 255).to_f32() / 255.0 }
+
+/// Draws a frame at `w` by `h` physical pixels.
+/// None means nothing was drawn, as when the browser has no WebGL 2.
+pub fn Renderer.present(mut r: Renderer, frame: gfx.Frame, mut resources: gfx.Resources, w: u32, h: u32) -> Option<gfx.Backend> needs { Gl } {
+    if w == 0 || h == 0 || !r.prepare() { return .None }
+    for s in frame.steps() { if s.what != gfx.IMAGE && s.from != s.to { return r.replay(frame, resources, w, h) } }
+    r.sync(mut resources)
+    if frame.scene_view() is .Some(s) && !r.draw_scene(s) { return .None }
+    r.begin(w, h)
+    let c = frame.clear_pixel()
+    let a = (c >> 24).to_f32() / 255.0
+    Gl.clear(share(c >> 16) * a, share(c >> 8) * a, share(c) * a, a, COLOR_BIT)
+    let (fw, fh, _) = frame.viewport()
+    let (x, y) = (fw.to_f32(), fh.to_f32())
+    for s in frame.steps() {
+        let own = if s.slot == gfx.SCENE { r.target.texture } else { r.textures[s.slot] }
+        if own == 0 { continue }
+        Gl.bind_texture(0, own)
+        for i in s.from..s.to {
+            let m = frame.images()[i]
+            let b = std.simd.f32x4.to_array(m.rect)
+            let u = std.simd.f32x4.to_array(m.uv)
+            let t = std.simd.f16x4.to_array(m.tint)
+            Gl.uniform4f(r.rect, b[0] / x, b[1] / y, b[2] / x, b[3] / y)
+            Gl.uniform4f(r.part, u[0], u[1], u[2], u[3])
+            Gl.uniform4f(r.tint, t[0].to_f32(), t[1].to_f32(), t[2].to_f32(), t[3].to_f32())
+            Gl.draw_arrays(6)
+        }
+    }
+    .Some(.WebGl)
+}

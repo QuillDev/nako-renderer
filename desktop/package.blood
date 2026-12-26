@@ -10,7 +10,6 @@ Package {
         Dep { name: "metal", allow_ffi: true }
         Dep { name: "paint" }
         Dep { name: "input" }
-        Dep { name: "presenter", allow_ffi: true }
         Dep { name: "vulkan", allow_ffi: true }
         Dep { name: "x11", allow_ffi: true }
         Dep { name: "x11_input" }

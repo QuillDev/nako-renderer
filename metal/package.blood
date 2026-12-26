@@ -2,7 +2,7 @@
 Package {
     name: "metal"
     version: "0.1.0"
-    deps: [Dep { name: "gfx" }, Dep { name: "vulkan", allow_ffi: true }, Dep { name: "presenter", allow_ffi: true }, Dep { name: "paint" }]
+    deps: [Dep { name: "gfx" }, Dep { name: "paint" }]
     caps: []
     ffi: Ffi {
         symbols: [
@@ -16,6 +16,14 @@ Package {
             "renderCommandEncoderWithDescriptor:", "setRenderPipelineState:", "setVertexBuffer:offset:atIndex:", "setFragmentBuffer:offset:atIndex:"
             "setVertexBytes:length:atIndex:", "setFragmentBytes:length:atIndex:", "setFragmentTexture:atIndex:", "drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:"
             "newBufferWithBytes:length:options:"
+            "setRasterSampleCount:", "setDepthAttachmentPixelFormat:", "MTLVertexDescriptor", "vertexDescriptor"
+            "setVertexDescriptor:", "attributes", "layouts", "setFormat:"
+            "setOffset:", "setBufferIndex:", "setStride:", "MTLDepthStencilDescriptor"
+            "setDepthCompareFunction:", "setDepthWriteEnabled:", "newDepthStencilStateWithDescriptor:", "MTLSamplerDescriptor"
+            "setMinFilter:", "setMagFilter:", "newSamplerStateWithDescriptor:", "setTextureType:"
+            "setSampleCount:", "setUsage:", "setStorageMode:", "depthAttachment"
+            "setResolveTexture:", "setClearDepth:", "setDepthStencilState:", "setCullMode:"
+            "setFrontFacingWinding:", "setFragmentSamplerState:atIndex:", "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:"
             "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release"
             "MTLCreateSystemDefaultDevice", "device", "setDevice:", "setPixelFormat:", "setFramebufferOnly:"
             "setPresentsWithTransaction:", "setDrawableSize:", "nextDrawable", "texture", "width", "height", "pixelFormat", "isFramebufferOnly"

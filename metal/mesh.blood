@@ -104,7 +104,7 @@ fn Stage.prepare(mut s: Stage, device: Object, scene: gfx.Scene) -> bool needs {
     s.depth_state.is_some() && s.sampler.is_some() && s.color.is_some() && s.depth.is_some() && s.shown.is_some()
 }
 
-fn Stage.sync(mut s: Stage, device: Object, resources: presenter.Resources, fresh: bool) -> bool needs { Metal } {
+fn Stage.sync(mut s: Stage, device: Object, resources: gfx.Resources, fresh: bool) -> bool needs { Metal } {
     if s.shapes.is_empty() { s.shapes = Vec.filled(gfx.MESHES, .None) }
     let count = if fresh { gfx.MESHES } else { resources.mesh_updates().len() }
     for i in 0..count {

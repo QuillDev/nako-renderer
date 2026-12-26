@@ -35,7 +35,7 @@ pub fn Window.mesh(mut win: Window, slot: u64, move m: gfx.Mesh) -> bool { win.r
 pub fn Window.atlas(mut win: Window, move mask: Vec<u8>) -> bool { win.renderer.atlas(move mask) }
 
 /// Pass monotonic nanoseconds for device recovery. None means no frame was shown.
-pub fn Window.present(mut win: Window, frame: gfx.Frame, now_ns: u64) -> Option<presenter.Backend> needs { win32.Win, std.Unsafe, vulkan.Driver } {
+pub fn Window.present(mut win: Window, frame: gfx.Frame, now_ns: u64) -> Option<gfx.Backend> needs { win32.Win, std.Unsafe, vulkan.Driver } {
     let .Some((width, height)) = win.window.size() else { return .None }
     let (instance, window) = win.window.native()
     let shown = win.renderer.present(.Win32 { instance, window }, frame, width, height, now_ns)
