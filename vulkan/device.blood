@@ -89,3 +89,29 @@ pub fn Device.restore(mut d: Device, pictures: [paint.Bitmap]) needs { std.Unsaf
         if b.w != 0 { d.upload(i, b.px, b.w.to_u32(), b.h.to_u32(), b.w * 4)? }
     }
 }
+
+/// Whether a driver here lists a graphics device. Opens no window and keeps nothing.
+pub fn available(android: bool = false) -> bool needs { std.Unsafe, Driver } {
+    let found: Option<bool> = try probe(android)
+    found ?? false
+}
+
+fn probe(android: bool) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
+    let library = need(load(android))?
+    defer unload(library)
+    let find = need(resolve(library))?
+    let z = Zone.new(4096)
+    let base = need(z.base)?
+    defer Driver.release(base)
+    let app = z.start(0)
+    z.u64(0); z.u32(0); z.u64(0); z.u32(0); z.u32(0x40_1000)
+    let info = z.start(1)
+    z.u32(0); z.u64(app); z.u32(0); z.u64(0); z.u32(0); z.u64(0)
+    let out = z.zeros(8)
+    good(call(need(Driver.find(find, 0, c"vkCreateInstance"))?, info, 0, out))?
+    let instance = peek64(out)
+    defer { let _ = call(Driver.find(find, instance, c"vkDestroyInstance"), instance, 0) }
+    let count = z.many([0])
+    good(call(need(Driver.find(find, instance, c"vkEnumeratePhysicalDevices"))?, instance, count, 0))?
+    peek32(count) != 0
+}

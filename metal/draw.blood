@@ -192,10 +192,10 @@ fn Presenter.render(mut p: Presenter, frame: vulkan.Frame, mut resources: presen
 
 /// Pair each presenter with one retained resource set. Report the rasterizer,
 /// not the final blit. A failed pipeline can still display software pixels.
-pub fn Presenter.present_frame(mut p: Presenter, f: vulkan.Frame, mut resources: presenter.Resources, mut surface: paint.Surface, w: u32, h: u32) -> Option<presenter.Backend> needs { Metal } {
+pub fn Presenter.present_frame(mut p: Presenter, f: vulkan.Frame, mut resources: presenter.Resources, mut surface: paint.Surface, w: u32, h: u32, gpu: bool = true) -> Option<presenter.Backend> needs { Metal } {
     let (x, y, scale) = f.viewport()
     if w == 0 || h == 0 || w > 16_384 || h > 16_384 || x == 0 || y == 0 || !std.f32.is_finite(scale) || scale <= 0.0 { return .None }
-    if p.render(f, mut resources, w, h) {
+    if gpu && p.render(f, mut resources, w, h) {
         if !surface.pixels().is_empty() { surface.reset() }
         return .Some(.Metal)
     }
