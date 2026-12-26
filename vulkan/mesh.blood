@@ -242,14 +242,18 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
     g.send_crowds(s)
     if !g.hides(s) {
         g.pick_crowds(s, 2)
+        g.mark("Picking")
         g.draw_pass(s, 0)
         return
     }
     // What showed last frame most likely shows now and hides much of the rest.
     g.pick_crowds(s, 0)
+    g.mark("Picking")
     g.draw_pass(s, 1)
     g.sum_depth(s.w, s.h)
+    g.mark("Depth")
     g.pick_crowds(s, 1)
+    g.mark("Picking what was hidden")
     g.draw_pass(s, 2)
 }
 
@@ -286,10 +290,13 @@ fn Gpu.draw_pass(mut g: Gpu, s: gfx.Scene, which: u64) needs { std.Unsafe, Drive
                 let _ = call(g.stage.f.indices, g.commands, shape.block.buffer, shape.indices_at, 1)
                 let _ = call(g.stage.f.draw, g.commands, shape.count, 1, 0, 0, 0)
             }
+            if which != 2 { g.mark(if kind == 0 { "Models" } else { "Model outlines" }) }
             g.draw_crowds(s, kind)
+            if !s.crowds.is_empty() { g.mark(if kind == 0 { "Cubes" } else { "Cube outlines" }) }
         }
     }
     let _ = call(g.f.end_pass, g.commands)
+    g.mark("Finishing")
     g.z.used = used
 }
 

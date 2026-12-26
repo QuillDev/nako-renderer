@@ -7,6 +7,8 @@ pub enum Trouble { Vulkan }
 pub const BGRA: u32 = 50
 pub const RGBA: u32 = 43
 const GRAY: u32 = 9
+/// The most times taken in one frame.
+const MARKS: u64 = 16
 
 /// Where each list sits in the shared buffer. Every start is a multiple of 256.
 const AT_QUADS: u64 = 256
@@ -80,11 +82,13 @@ struct Gpu {
     target_h: u32 = 0
     readback: Block = Block {}
     stage: Stage = Stage {}
-    /// Two times per frame, in steps of `tick` nanoseconds. 0 when the card keeps none.
+    /// `MARKS` times per frame, in steps of `tick` nanoseconds. 0 when the card keeps none.
     timer: u64 = 0
     tick: f32 = 0.0
     timed: bool = false
-    last: gfx.Report = gfx.Report { backend: .Vulkan }
+    /// What was done before each time after the first.
+    marks: Vec<str> = []
+    last: gfx.Report = gfx.Report { backend: .Vulkan, samples: SAMPLES }
     /// The frame being recorded: whether it goes to the window, on which of its images, and its size.
     shown: bool = false
     page: u64 = 0
@@ -231,7 +235,7 @@ fn Gpu.open(target: gfx.Target) -> Gpu needs { std.Unsafe, Driver } fails { Trou
     g.tick = tick
     if tick > 0.0 {
         let info = g.z.start(11)
-        for v in [0u32, 2, 2, 0] { g.z.u32(v) }
+        for v in [0u32, 2, MARKS.to_u32(), 0] { g.z.u32(v) }
         g.timer = g.make(Driver.find(find, instance, c"vkCreateQueryPool"), info)?
     }
     if surface != 0 && (g.f.chain == 0 || g.f.drop_chain == 0 || g.f.chain_images == 0 || g.f.next_image == 0 || g.f.present == 0) { fail .Vulkan }
@@ -266,11 +270,19 @@ fn Gpu.tally(mut g: Gpu) needs { std.Unsafe, Driver } {
     if !g.timed { return }
     g.timed = false
     g.last.gpu_ms = .None
-    if g.timer != 0 {
-        let times = g.z.zeros(16)
-        if call(Driver.find(g.find, g.instance, c"vkGetQueryPoolResults"), g.device, g.timer, 0, 2, 16, times, 8, 1) == 0 {
-            let (from, to) = (peek64(times), peek64(times + 8))
-            if to >= from { g.last.gpu_ms = .Some((to - from).to_f32() * g.tick / 1000000.0) }
+    g.last.passes.clear()
+    if g.timer != 0 && !g.marks.is_empty() {
+        let n = g.marks.len() + 1
+        let times = g.z.zeros(n * 8)
+        if call(Driver.find(g.find, g.instance, c"vkGetQueryPoolResults"), g.device, g.timer, 0, n, n * 8, times, 8, 1) == 0 {
+            let all = 0.0f32
+            for i in 1..n {
+                let (from, to) = (peek64(times + i * 8 - 8), peek64(times + i * 8))
+                let ms = if to > from { (to - from).to_f32() * g.tick / 1000000.0 } else { 0.0 }
+                all += ms
+                g.last.passes.push(gfx.Pass { name: g.marks[i - 1].clone(), ms })
+            }
+            g.last.gpu_ms = .Some(all)
         }
         g.z.used = 0
     }
@@ -287,6 +299,12 @@ fn Gpu.tally(mut g: Gpu) needs { std.Unsafe, Driver } {
 }
 fn Gpu.stamp(g: Gpu, stage: u64, slot: u64) needs { Driver } {
     if g.timer != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkCmdWriteTimestamp"), g.commands, stage, g.timer, slot) }
+}
+/// Ends one part of the scene's work, for `Report.passes`.
+fn Gpu.mark(mut g: Gpu, name: str) needs { Driver } {
+    if g.timer == 0 || g.marks.len() + 1 >= MARKS { return }
+    g.marks.push(name.clone())
+    g.stamp(0x2000, g.marks.len())
 }
 fn Gpu.record(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
     let info = g.z.start(42)
@@ -708,7 +726,8 @@ fn Gpu.begin(mut g: Gpu, f: gfx.Frame, shown: bool, pw: u32, ph: u32) -> bool ne
     g.stage.calls = 0
     g.stage.triangles = 0
     g.record()?
-    if g.timer != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkCmdResetQueryPool"), g.commands, g.timer, 0, 2) }
+    if g.timer != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkCmdResetQueryPool"), g.commands, g.timer, 0, MARKS) }
+    g.marks.clear()
     g.stamp(1, 0)
     true
 }
@@ -730,8 +749,6 @@ fn Gpu.replace_letters(mut g: Gpu, mask: [u8]) needs { std.Unsafe, Driver } fail
 
 /// Clears, and gets ready for the 2D commands.
 fn Gpu.flat(mut g: Gpu, c: [f32; 4]) needs { std.Unsafe, Driver } {
-    // The scene ends here. What follows also waits for the window, which isn't work.
-    g.stamp(0x2000, 1)
     let (w, h) = (g.draw_w, g.draw_h)
     let clear = g.z.many([bits(c[0]), bits(c[1]), bits(c[2]), bits(c[3])])
     let info = g.z.start(43)

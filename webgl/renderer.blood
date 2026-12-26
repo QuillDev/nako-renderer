@@ -1,6 +1,8 @@
 namespace webgl
 
 const SAMPLES: u32 = 4
+/// The parts `Gl.time_pass` counts, by number.
+const PASSES: [str; 7] = ["Upload", "Models", "Cubes", "Model outlines", "Cube outlines", "Smoothing", "Show"]
 /// WebGL never asks for uniform offsets coarser than this, in floats.
 const STEP: u64 = 64
 
@@ -35,7 +37,7 @@ struct Shape { array: u32 = 0, points: u32 = 0, indices: u32 = 0, count: u32 = 0
 /// `groups` were made for a mesh of the size `ball`, and `stale` are the spots changed since.
 struct Crowd { buffer: u32 = 0, count: u64 = 0, ball: gfx.Ball = gfx.Ball {}, groups: Vec<gfx.Group> = [], stale: Vec<(u64, u64)> = [] }
 @derive(Copy)
-struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 0, texture: u32 = 0, w: u32 = 0, h: u32 = 0 }
+struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 0, texture: u32 = 0, w: u32 = 0, h: u32 = 0, samples: u32 = 0 }
 
 /// One canvas. A frame with shapes or letters is drawn on the CPU and shown as one picture. Scenes and images use WebGL.
 struct Canvas {
@@ -192,16 +194,16 @@ fn Canvas.release(r: Canvas) needs { Gl } {
     for p in [r.mesh, r.edge, r.crowd, r.crowd_edge, r.image] { Gl.delete_program(p) }
 }
 
-fn Canvas.fit(mut r: Canvas, w: u32, h: u32) -> bool needs { Gl } {
+fn Canvas.fit(mut r: Canvas, w: u32, h: u32, samples: u32) -> bool needs { Gl } {
     let old = r.target
-    if old.w == w && old.h == h { return true }
+    if old.w == w && old.h == h && old.samples == samples { return true }
     old.drop()
-    let t = Target { frame: Gl.create_framebuffer(), color: Gl.create_renderbuffer(), depth: Gl.create_renderbuffer(), resolved: Gl.create_framebuffer(), texture: texture(w, h, []), w, h }
+    let t = Target { frame: Gl.create_framebuffer(), color: Gl.create_renderbuffer(), depth: Gl.create_renderbuffer(), resolved: Gl.create_framebuffer(), texture: texture(w, h, []), w, h, samples }
     r.target = t
     Gl.bind_framebuffer(FRAMEBUFFER, t.frame)
-    Gl.renderbuffer(t.color, SAMPLES, SRGB8_ALPHA8, w, h)
+    Gl.renderbuffer(t.color, samples, SRGB8_ALPHA8, w, h)
     Gl.attach_renderbuffer(COLOR0, t.color)
-    Gl.renderbuffer(t.depth, SAMPLES, DEPTH24, w, h)
+    Gl.renderbuffer(t.depth, samples, DEPTH24, w, h)
     Gl.attach_renderbuffer(DEPTH_POINT, t.depth)
     let ok = Gl.complete() != 0
     Gl.bind_framebuffer(FRAMEBUFFER, t.resolved)
@@ -237,7 +239,7 @@ fn Canvas.draw_crowds(r: Canvas, s: gfx.Scene, outline: bool, first: u64, runs: 
 }
 
 fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) -> bool needs { Gl } {
-    if !r.fit(s.w, s.h) { return false }
+    if !r.fit(s.w, s.h, if s.smooth { SAMPLES } else { 0 }) { return false }
     let numbers: Vec<f32> = Vec.with_capacity((s.draws.len() + s.crowds.len() + 1) * STEP)
     for n in s.view_proj { numbers.push(n) }
     for n in s.sun { numbers.push(n) }
@@ -280,6 +282,7 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) -> bo
     let c = s.background
     Gl.clear(c[0], c[1], c[2], c[3], COLOR_BIT | DEPTH_BIT)
     for outline in [false, true] {
+        Gl.time_pass(if outline { 3 } else { 1 })
         Gl.use_program(if outline { r.edge } else { r.mesh })
         // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
         Gl.toggle(CULL_FACE, if outline { 1 } else { 0 })
@@ -294,8 +297,9 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) -> bo
             Gl.bind_vertex_array(own.array)
             Gl.draw_elements(own.count)
         }
-        if !s.crowds.is_empty() { r.draw_crowds(s, outline, s.draws.len() + 1, runs) }
+        if !s.crowds.is_empty() { Gl.time_pass(if outline { 4 } else { 2 }); r.draw_crowds(s, outline, s.draws.len() + 1, runs) }
     }
+    Gl.time_pass(5)
     Gl.toggle(CULL_FACE, 0)
     Gl.toggle(DEPTH_TEST, 0)
     Gl.bind_framebuffer(READ_FRAME, r.target.frame)
@@ -306,6 +310,7 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) -> bo
 
 /// Clears the canvas and gets ready to draw pictures on it.
 fn Canvas.start(r: Canvas, color: [f32; 4]) needs { Gl } {
+    Gl.time_pass(6)
     Gl.bind_framebuffer(FRAMEBUFFER, 0)
     Gl.size(r.w, r.h)
     Gl.viewport(0, 0, r.w, r.h)
@@ -383,9 +388,11 @@ fn Canvas.finish(mut r: Canvas) -> bool needs { Gl } fails { gfx.Lost } {
     true
 }
 
-fn Canvas.report(r: Canvas) -> gfx.Report needs { Gl } {
-    let ms = Gl.gpu_ms()
-    gfx.Report { backend: .WebGl, card: r.card.clone(), gpu_ms: if ms < 0.0 { .None } else { .Some(ms) }, calls: .Some(r.calls), triangles: .Some(r.triangles), spots: .Some(r.spots) }
+fn Canvas.report(r: Canvas, detailed: bool) -> gfx.Report needs { Gl } {
+    let ms = Gl.gpu_ms(if detailed { 1 } else { 0 })
+    let passes: Vec<gfx.Pass> = []
+    if detailed { for i in 0..PASSES.len() { let part = Gl.pass_ms(i.to_u32()); if part >= 0.0 { passes.push(gfx.Pass { name: PASSES[i].clone(), ms: part }) } } }
+    gfx.Report { backend: .WebGl, card: r.card.clone(), gpu_ms: if ms < 0.0 { .None } else { .Some(ms) }, calls: .Some(r.calls), triangles: .Some(r.triangles), spots: .Some(r.spots), passes: move passes, samples: std.num.max(r.target.samples, 1) }
 }
 
 /// Runs one step on what a state number stands for. It goes back even when the step fails.
@@ -428,6 +435,7 @@ pub layer Renderer: gfx.Driver needs { Gl } {
     fn strokes(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Stroke, from, to, []) } }
     fn glyphs(state: u64, f: gfx.Frame, own: gfx.Resources, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Glyph, from, to, own.mask()) } }
     fn images(state: u64, f: gfx.Frame, own: gfx.Resources, slot: u64, from: u64, to: u64) { with<()>(state) { r => r.images(f, own, slot, from, to) } }
-    fn report(state: u64) -> gfx.Report { with<gfx.Report>(state) { r => r.report() } }
+    fn report(state: u64, detailed: bool) -> gfx.Report { with<gfx.Report>(state) { r => r.report(detailed) } }
+    fn wait(_state: u64) { Gl.wait() }
     fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { r => r.finish()? }? }
 }

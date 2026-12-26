@@ -5,11 +5,15 @@ pub extern service Gl {
     fn ready() -> u32 = "webgl_ready";
     /// Writes the graphics card's name and returns its length in bytes.
     fn card(@ptr mut to: [u8], most: u32) -> u32 = "webgl_card";
-    /// Everything between the two is timed, if someone asked for `gpu_ms` since the last time.
+    /// Everything between the two is timed, if someone asked for `gpu_ms` since the last time. `time_pass` starts part `i` of it.
     fn time() = "webgl_time";
+    fn time_pass(i: u32) = "webgl_time_pass";
     fn time_end() = "webgl_time_end";
     /// The newest frame the card has finished, or below 0 when the browser won't say.
-    fn gpu_ms() -> f32 = "webgl_gpu_ms";
+    /// `detailed` times each part on its own.
+    fn gpu_ms(detailed: u32) -> f32 = "webgl_gpu_ms";
+    fn pass_ms(i: u32) -> f32 = "webgl_pass_ms";
+    fn wait() = "webgl_wait";
     fn size(w: u32, h: u32) = "webgl_size";
     fn program(@ptr vs: [u8], vn: u32, @ptr fs: [u8], count: u32) -> u32 = "webgl_program";
     fn block(program: u32, @ptr name: [u8], n: u32, slot: u32) = "webgl_block";

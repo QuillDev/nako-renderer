@@ -47,6 +47,9 @@ Use a crowd for many things with one shape, such as the blocks of a city. Give `
 | Smoothed 3D edges | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Not supported |
 | Crowds: many things with one mesh | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | `Renderer.report`: card, GPU time and what was drawn | Tested, software driver | Written | Written | Written, without the size of crowds | Tested in Chrome, software driver | Names the CPU only |
+| `Report.passes`: GPU time by part | Tested, software driver | Written | Written | Not supported | Tested in Chrome, software driver | Not supported |
+| `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Nothing to wait for |
+| Scenes without `smooth` | Stays smooth | Stays smooth | Stays smooth | Stays smooth | Tested in Chrome, software driver | Always rough |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Not supported | Not supported |
 
 ## One desktop app on Windows, Linux and macOS
