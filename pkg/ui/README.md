@@ -45,7 +45,7 @@ To try a larger app from a clone of the Blood repository:
 blood run ui.checklist.main
 ```
 
-The [examples](examples/) folder has that checklist, a [showcase](examples/smoke.blood) of text, canvas drawing, images and icons, and a motion lab.
+In the upstream Blood repository, the `examples/` folder has that checklist, a showcase (`examples/smoke.blood`) of text, canvas drawing, images and icons, and a motion lab.
 
 ## Add it to a project
 
@@ -61,7 +61,7 @@ Package {
 }
 ```
 
-Or run `blood pkg add ui --allow-ffi --allow-callback blood_ui_live_relayout_cb`. The callback lets the window redraw while you drag its edge. `allow_callbacks` is accepted only on `.Blood` and `.Git` dependencies. See [Packages](../../docs/guide/packages.md) for the rest of the manifest.
+Or run `blood pkg add ui --allow-ffi --allow-callback blood_ui_live_relayout_cb`. The callback lets the window redraw while you drag its edge. `allow_callbacks` is accepted only on `.Blood` and `.Git` dependencies. Run `blood guide packages` for the rest of the manifest.
 
 Your program needs these to build and open a window:
 
@@ -69,7 +69,7 @@ Your program needs these to build and open a window:
 |---|---|
 | macOS | Xcode Command Line Tools 16.3 or newer |
 | Linux | Clang 19 or newer, a Vulkan driver, `wgpu-native` v29, and the development packages for Wayland, XCB, xkbcommon, FreeType, HarfBuzz and Fontconfig |
-| Windows | Experimental. `ui` uses Win32, Direct3D 12 and DirectWrite. See the [Windows guide](../../docs/windows-bootstrap.md). |
+| Windows | Experimental. `ui` uses Win32, Direct3D 12 and DirectWrite. |
 
 On Linux, a build without the development packages still supports headless tests. Opening a native window or rendering a PNG needs the renderer; without it, `ui.run` returns `2`.
 
@@ -238,11 +238,11 @@ test "clicking Add counts up" {
 
 ## More windows and other platforms
 
-- Several windows, panels and overlays: `ui.app.Runner` in the [`ui.app`](app/) package. Add it with `Dep { name: "ui.app", source: .Blood, allow_ffi: true }`. Its `on` takes `mut cmds: ui.Cmds<Msg>` and returns nothing.
-- File dialogs, notifications, the clipboard for files and PNG images, and stored credentials: [`ui.desktop`](desktop/README.md). On Linux it returns `Unsupported`, and Windows has no notifications or stored credentials.
-- Browser: [`ui.web`](web/README.md). Android: [`ui.android`](android/README.md). iOS: `ui.ios.Surface`.
-- A terminal pane inside a `ui` window: [`ui.terminal`](terminal/README.md).
-- Terminal apps use the separate [`tui`](../tui/README.md) package.
+- Several windows, panels and overlays: `ui.app.Runner` in the `ui.app` package. Add it with `Dep { name: "ui.app", source: .Blood, allow_ffi: true }`. Its `on` takes `mut cmds: ui.Cmds<Msg>` and returns nothing.
+- File dialogs, notifications, the clipboard for files and PNG images, and stored credentials: `ui.desktop`. On Linux it returns `Unsupported`, and Windows has no notifications or stored credentials.
+- Browser: `ui.web`. Android: `ui.android`. iOS: `ui.ios.Surface`.
+- A terminal pane inside a `ui` window: `ui.terminal`.
+- Terminal apps use the separate `tui` package.
 
 ## Limits
 
@@ -260,5 +260,5 @@ test "clicking Add counts up" {
 
 ## Further reading
 
-- [Native UI guide](../../docs/guide/ui.md): the short reference, also printed by `blood guide ui`.
+- `blood guide ui`: the short Native UI reference.
 - [`ui.tokens`](tokens/README.md): shared themes, keys and text measurement.
