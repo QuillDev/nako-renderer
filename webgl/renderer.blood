@@ -53,6 +53,11 @@ struct Canvas {
     surface: paint.Surface
     raster: paint.Bitmap = paint.Bitmap {}
     on_cpu: bool = false
+    /// How many samples the canvas has, and where in it this frame's scene goes when nothing else needs the scene as a picture.
+    /// That lets a phone smooth the edges in its tile memory, where a separate picture takes several times as long.
+    samples: u32 = 0
+    direct: Option<(i32, i32)> = .None
+    around: [f32; 4] = [0.0; 4]
     card: str = ""
     calls: u64 = 0, triangles: u64 = 0, spots: u64 = 0
     w: u32 = 0
@@ -102,6 +107,7 @@ fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.poses = Gl.create_buffer()
     r.textures = Vec.filled(gfx.SCENE, 0)
     r.shapes = Vec.filled(gfx.MESHES, Shape {})
+    r.samples = Gl.canvas_samples()
     r.crowds = Vec.from_fn<Crowd>(gfx.CROWDS) { _ => Crowd {} }
     let name: Vec<u8> = Vec.filled(256, 0)
     let n = Gl.card(mut name, 256).to_u64()
@@ -238,10 +244,12 @@ fn Canvas.draw_crowds(r: Canvas, s: gfx.Scene, outline: bool, first: u64, runs: 
     }
 }
 
-fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) -> bool needs { Gl } {
-    if !r.fit(s.w, s.h, if s.smooth { SAMPLES } else { 0 }) { return false }
+/// `around` is the linear colour of what the scene doesn't cover, when it goes straight to the canvas.
+fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], around: [f32; 4]) -> bool needs { Gl } {
+    if r.direct.is_none() && !r.fit(s.w, s.h, if s.smooth { SAMPLES } else { 0 }) { return false }
     let numbers: Vec<f32> = Vec.with_capacity((s.draws.len() + s.crowds.len() + 1) * STEP)
-    for n in s.view_proj { numbers.push(n) }
+    // The shaders draw a picture from the top, and the canvas starts at the bottom.
+    for i in 0..16u64 { numbers.push(if r.direct.is_some() && i % 4 == 1 { 0.0 - s.view_proj[i] } else { s.view_proj[i] }) }
     for n in s.sun { numbers.push(n) }
     let insts = [d.inst for d in s.draws]
     for c in s.crowds { insts.push(c.inst) }
@@ -272,12 +280,21 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) -> bo
     let joints = s.joints()
     Gl.bind_buffer(UNIFORMS, r.poses)
     Gl.floats(UNIFORMS, joints, (joints.len() * 4).to_u32(), STREAM)
-    Gl.bind_framebuffer(FRAMEBUFFER, r.target.frame)
-    Gl.viewport(0, 0, s.w, s.h)
     Gl.toggle(BLEND, 0)
     Gl.toggle(SCISSOR_TEST, 0)
+    if r.direct is .Some((x, y)) {
+        Gl.bind_framebuffer(FRAMEBUFFER, 0)
+        Gl.size(r.w, r.h, 1)
+        Gl.clear(around[0], around[1], around[2], around[3], COLOR_BIT | DEPTH_BIT)
+        Gl.viewport(x, y, s.w, s.h)
+        Gl.scissor(x, y, s.w, s.h)
+        Gl.toggle(SCISSOR_TEST, 1)
+    } else {
+        Gl.bind_framebuffer(FRAMEBUFFER, r.target.frame)
+        Gl.viewport(0, 0, s.w, s.h)
+    }
     Gl.toggle(DEPTH_TEST, 1)
-    Gl.front_face(CLOCKWISE)
+    Gl.front_face(if r.direct.is_some() { COUNTERCLOCKWISE } else { CLOCKWISE })
     Gl.cull_face(FRONT)
     let c = s.background
     Gl.clear(c[0], c[1], c[2], c[3], COLOR_BIT | DEPTH_BIT)
@@ -302,6 +319,7 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) -> bo
     Gl.time_pass(5)
     Gl.toggle(CULL_FACE, 0)
     Gl.toggle(DEPTH_TEST, 0)
+    if r.direct.is_some() { Gl.toggle(SCISSOR_TEST, 0); return true }
     Gl.bind_framebuffer(READ_FRAME, r.target.frame)
     Gl.bind_framebuffer(DRAW_FRAME, r.target.resolved)
     Gl.forget(DEPTH_POINT)
@@ -314,7 +332,7 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) -> bo
 fn Canvas.start(r: Canvas, color: [f32; 4]) needs { Gl } {
     Gl.time_pass(6)
     Gl.bind_framebuffer(FRAMEBUFFER, 0)
-    Gl.size(r.w, r.h)
+    Gl.size(r.w, r.h, 0)
     Gl.viewport(0, 0, r.w, r.h)
     Gl.toggle(SCISSOR_TEST, 0)
     Gl.toggle(BLEND, 1)
@@ -322,6 +340,22 @@ fn Canvas.start(r: Canvas, color: [f32; 4]) needs { Gl } {
     Gl.use_program(r.image)
     Gl.bind_vertex_array(r.empty)
     Gl.clear(color[0], color[1], color[2], color[3], COLOR_BIT)
+}
+
+/// Where the scene goes from the canvas's bottom left corner, when showing it pixel for pixel is all the frame does.
+fn straight(f: gfx.Frame, w: u32, h: u32) -> Option<(i32, i32)> {
+    let .Some(s) = f.scene_view() else { return .None }
+    if !s.smooth || f.steps().len() != 1 { return .None }
+    let one = f.steps()[0]
+    if one.what != .Image || one.slot != gfx.SCENE || one.to != one.from + 1 { return .None }
+    let m = f.images()[one.from]
+    let (at, part, tint) = (std.simd.f32x4.to_array(m.rect), std.simd.f32x4.to_array(m.uv), std.simd.f16x4.to_array(m.tint))
+    if part != [0.0, 0.0, 1.0, 1.0] { return .None }
+    for i in 0..4u64 { if tint[i].to_f32() != 1.0 { return .None } }
+    let (fw, fh, _) = f.viewport()
+    let (kx, ky) = (w.to_f32() / fw.to_f32(), h.to_f32() / fh.to_f32())
+    if std.f32.round(at[2] * kx) != s.w.to_f32() || std.f32.round(at[3] * ky) != s.h.to_f32() { return .None }
+    .Some((std.f32.round(at[0] * kx).to_i32(), h.to_i32() - std.f32.round(at[1] * ky).to_i32() - s.h.to_i32()))
 }
 
 fn Canvas.begin(mut r: Canvas, f: gfx.Frame, w: u32, h: u32) -> bool needs { Gl } fails { gfx.Lost } {
@@ -336,13 +370,15 @@ fn Canvas.begin(mut r: Canvas, f: gfx.Frame, w: u32, h: u32) -> bool needs { Gl 
     r.h = h
     r.on_cpu = false
     for s in f.steps() { if s.what != .Image && s.from < s.to { r.on_cpu = true } }
+    r.direct = if r.samples > 1 { straight(f, w, h) } else { .None }
+    r.around = f.background().color
     let (x, y, scale) = f.viewport()
     !r.on_cpu || r.surface.begin(w, h, (x, y), scale, f.clear_pixel())
 }
 
 fn share(v: u32) -> f32 { (v & 255).to_f32() / 255.0 }
 fn Canvas.flat(r: Canvas, f: gfx.Frame) needs { Gl } {
-    if r.on_cpu { return }
+    if r.on_cpu || r.direct.is_some() { return }
     let c = f.clear_pixel()
     let a = share(c >> 24)
     r.start([share(c >> 16) * a, share(c >> 8) * a, share(c) * a, a])
@@ -354,6 +390,7 @@ fn Canvas.replay(mut r: Canvas, f: gfx.Frame, what: gfx.Kind, from: u64, to: u64
 
 fn Canvas.images(mut r: Canvas, f: gfx.Frame, own: gfx.Resources, slot: u64, from: u64, to: u64) needs { Gl } {
     if r.on_cpu { f.replay(mut r.surface, gfx.Step { what: .Image, from, to, slot }, own.pictures(), [], r.raster); return }
+    if r.direct.is_some() { return }
     let t = if slot == gfx.SCENE { r.target.texture } else { r.textures[slot] }
     if t == 0 { return }
     let (fw, fh, _) = f.viewport()
@@ -397,7 +434,7 @@ fn Canvas.report(r: Canvas, detailed: bool) -> gfx.Report needs { Gl } {
     let ms = Gl.gpu_ms(if detailed { 1 } else { 0 })
     let passes: Vec<gfx.Pass> = []
     if detailed { for i in 0..PASSES.len() { let part = Gl.pass_ms(i.to_u32()); if part >= 0.0 { passes.push(gfx.Pass { name: PASSES[i].clone(), ms: part }) } } }
-    gfx.Report { backend: .WebGl, card: r.card.clone(), gpu_ms: if ms < 0.0 { .None } else { .Some(ms) }, calls: .Some(r.calls), triangles: .Some(r.triangles), spots: .Some(r.spots), passes: move passes, samples: std.num.max(r.target.samples, 1) }
+    gfx.Report { backend: .WebGl, card: r.card.clone(), gpu_ms: if ms < 0.0 { .None } else { .Some(ms) }, calls: .Some(r.calls), triangles: .Some(r.triangles), spots: .Some(r.spots), passes: move passes, samples: std.num.max(if r.direct.is_some() { r.samples } else { r.target.samples }, 1) }
 }
 
 /// Runs one step on what a state number stands for. It goes back even when the step fails.
@@ -431,7 +468,7 @@ pub layer Renderer: gfx.Driver needs { Gl } {
     fn atlas(_state: u64, _mask: [u8]) {}
     fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { r => r.begin(f, w, h)? }? }
     fn scene(state: u64, s: gfx.Scene, own: gfx.Resources) fails { gfx.Lost } {
-        if !with<bool>(state, { r => if r.on_cpu { r.raster = s.raster(own.meshes(), own.pictures(), own.crowds()); true } else { r.draw_scene(s, own.crowds()) } }) { fail gfx.Lost {} }
+        if !with<bool>(state, { r => if r.on_cpu { r.raster = s.raster(own.meshes(), own.pictures(), own.crowds()); true } else { let around = r.around; r.draw_scene(s, own.crowds(), around) } }) { fail gfx.Lost {} }
     }
     fn flat(state: u64, f: gfx.Frame) { with<()>(state) { r => r.flat(f) } }
     fn quads(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Quad, from, to, []) } }

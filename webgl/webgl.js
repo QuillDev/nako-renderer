@@ -1,16 +1,18 @@
 // The WebGL 2 calls `gl.blood` declares, one for one. Objects go by number, and 0 is none.
 // `restored` runs when the browser gives a lost context back, so the app can draw again.
 export function webgl(canvas, memory, restored = () => {}) {
-  const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: true })
+  const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true })
   const objects = [null], free = []
   // `broken` is the context whose shaders didn't build. Trying them again every frame wouldn't help.
   let context = 1, broken = 0
   // Timing waits for someone to ask, since it can slow drawing down.
   let clock = null, asked = 0, timing = null, waiting = [], spent = -1, passes = []
   // The frames the card may still be drawing, and when each was sent.
-  let marks = []
+  let marks = [], slow = -Infinity
+  // How the canvas stores colours, once that was asked for.
+  let stored = 0
   canvas.addEventListener('webglcontextlost', v => v.preventDefault())
-  canvas.addEventListener('webglcontextrestored', () => { objects.length = 1; free.length = 0; context += 1; clock = null; timing = null; waiting = []; spent = -1; passes = []; marks = []; restored() })
+  canvas.addEventListener('webglcontextrestored', () => { objects.length = 1; free.length = 0; context += 1; clock = null; timing = null; waiting = []; spent = -1; passes = []; marks = []; stored = 0; restored() })
   const part = i => { const query = gl.createQuery(); gl.beginQuery(clock.TIME_ELAPSED_EXT, query); timing.parts.push([i, query]) }
   const keep = own => { if (!own) return 0; const i = free.pop() ?? objects.length; objects[i] = own; return i }
   const drop = (i, call) => { if (i) { gl[call](objects[i]); objects[i] = null; free.push(i) } }
@@ -47,7 +49,20 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_pass_ms: i => passes[i] ?? -1,
     // Reading a pixel makes the browser finish everything before it.
     webgl_wait: () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)) },
-    webgl_size: (w, h) => { if (canvas.width !== w) canvas.width = w; if (canvas.height !== h) canvas.height = h },
+    webgl_size: (w, h, linear) => {
+      const want = linear ? gl.SRGB8_ALPHA8 : gl.RGBA8
+      if (canvas.width === w && canvas.height === h && (stored || gl.RGBA8) === want) return
+      if (canvas.width !== w) canvas.width = w
+      if (canvas.height !== h) canvas.height = h
+      if (stored || linear) { gl.drawingBufferStorage(want, w, h); stored = want }
+    },
+    webgl_canvas_samples: () => {
+      if (!gl.drawingBufferStorage) return 0
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      while (gl.getError()) if (gl.isContextLost()) return 0
+      gl.drawingBufferStorage(gl.SRGB8_ALPHA8, canvas.width, canvas.height); stored = gl.SRGB8_ALPHA8
+      return gl.getError() ? 0 : gl.getParameter(gl.SAMPLES)
+    },
     webgl_program: (va, vn, fa, fn) => {
       const program = gl.createProgram()
       for (const [kind, source] of [[gl.VERTEX_SHADER, text(va, vn)], [gl.FRAGMENT_SHADER, text(fa, fn)]]) {
@@ -99,7 +114,9 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_is_behind: () => {
       // A mark that never arrives must not stop the drawing for good.
       while (marks.length && (gl.getSyncParameter(marks[0][0], gl.SYNC_STATUS) === gl.SIGNALED || performance.now() - marks[0][1] > 1000)) gl.deleteSync(marks.shift()[0])
-      return marks.length > 1 ? 1 : 0
+      const now = performance.now()
+      if (marks.length && now - marks[0][1] > 20) slow = now
+      return marks.length > (now - slow < 1000 ? 0 : 1) ? 1 : 0
     },
     webgl_sent: () => { const mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (mark) marks.push([mark, performance.now()]); gl.flush() },
     webgl_viewport: (x, y, w, h) => gl.viewport(x, y, w, h),
