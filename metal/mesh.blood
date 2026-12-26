@@ -104,21 +104,16 @@ fn Stage.prepare(mut s: Stage, device: Object, scene: gfx.Scene) -> bool needs {
     s.depth_state.is_some() && s.sampler.is_some() && s.color.is_some() && s.depth.is_some() && s.shown.is_some()
 }
 
-fn Stage.sync(mut s: Stage, device: Object, resources: gfx.Resources, fresh: bool) -> bool needs { Metal } {
+fn Stage.load(mut s: Stage, device: Object, slot: u64, m: gfx.Mesh) -> bool needs { Metal } {
     if s.shapes.is_empty() { s.shapes = Vec.filled(gfx.MESHES, .None) }
-    let count = if fresh { gfx.MESHES } else { resources.mesh_updates().len() }
-    for i in 0..count {
-        let slot = if fresh { i } else { resources.mesh_updates()[i] }
-        let m = resources.meshes()[slot]
-        let next: Option<Shape> = .None
-        if !m.points.is_empty() {
-            let points = Metal.points(device, m.points, m.points.len() * std.mem.size_of<gfx.MeshPoint>(), 0) ?? return false
-            let indices = Metal.indices(device, m.indices, m.indices.len() * 4, 0) ?? { Metal.release(points); return false }
-            next = .Some(Shape { points, indices, count: m.indices.len() })
-        }
-        drop_shape(s.shapes[slot])
-        s.shapes[slot] = next
+    let next: Option<Shape> = .None
+    if !m.points.is_empty() {
+        let points = Metal.points(device, m.points, m.points.len() * std.mem.size_of<gfx.MeshPoint>(), 0) ?? return false
+        let indices = Metal.indices(device, m.indices, m.indices.len() * 4, 0) ?? { Metal.release(points); return false }
+        next = .Some(Shape { points, indices, count: m.indices.len() })
     }
+    drop_shape(s.shapes[slot])
+    s.shapes[slot] = next
     true
 }
 
@@ -155,6 +150,7 @@ fn Stage.encode(s: Stage, commands: Object, scene: gfx.Scene, textures: [Option<
         // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
         Metal.cull(encoder, kind)
         for d in scene.draws {
+            if s.shapes.is_empty() { continue }
             let .Some(shape) = s.shapes[d.mesh] else { continue }
             if kind == 1 && !d.outlined { continue }
             let size = std.mem.size_of<gfx.MeshInst>()

@@ -17,7 +17,7 @@ linear struct Model {
 }
 
 @export("ANativeActivity_onCreate") pub fn create(activity: u64, _saved: u64, _size: u64) {
-    provide { std.Unsafe } { provide { Hooks, vulkan.Driver } {
+    provide { std.Unsafe } { provide { Hooks, vulkan.Driver, vulkan.Renderer } {
         let key = match std.hot.try_box_new(Model { renderer: android_vulkan.Renderer.new() }) {
             .Ok(id) => id
             .Err(m) => { let Model { renderer, .. } = m; android_vulkan.Renderer.close(move renderer); return }
@@ -27,20 +27,20 @@ linear struct Model {
 }
 
 @c_fn("touch_close") pub fn close(activity: u64) {
-    provide { std.Unsafe } { provide { vulkan.Driver } {
+    provide { std.Unsafe } { provide { vulkan.Driver, vulkan.Renderer } {
         let Model { renderer, .. } = std.hot.box_into_inner<Model>(android.context(activity))
         android_vulkan.Renderer.close(move renderer)
     } }
 }
 
 @c_fn("touch_draw") pub fn redraw(activity: u64, window: u64) {
-    provide { std.Unsafe } { provide { android.Ndk, vulkan.Driver } {
+    provide { std.Unsafe } { provide { android.Ndk, vulkan.Driver, vulkan.Renderer } {
         std.hot.with_box_mut<Model, ()>(android.context(activity)) { mut model => model.window = window; model.draw() }
     } }
 }
 
 @c_fn("touch_hide") pub fn hide(activity: u64, _window: u64) {
-    provide { std.Unsafe } { provide { vulkan.Driver } {
+    provide { std.Unsafe } { provide { vulkan.Driver, vulkan.Renderer } {
         std.hot.with_box_mut<Model, ()>(android.context(activity)) { mut model => model.renderer.detach(); model.window = 0 }
     } }
 }
@@ -61,7 +61,7 @@ linear struct Model {
 }
 
 @c_fn("touch_ready") pub fn ready(_fd: i32, _events: i32, key: u64) -> i32 {
-    provide { std.Unsafe } { provide { android.Ndk, vulkan.Driver } {
+    provide { std.Unsafe } { provide { android.Ndk, vulkan.Driver, vulkan.Renderer } {
         std.hot.with_box_mut<Model, ()>(key) { mut model =>
             let q = model.queue
             let point = model.point
@@ -88,7 +88,7 @@ linear struct Model {
     1
 }
 
-fn Model.draw(mut model: Model) needs { std.Unsafe, android.Ndk, vulkan.Driver } {
+fn Model.draw(mut model: Model) needs { std.Unsafe, android.Ndk, gfx.Driver, vulkan.Driver } {
     let point = model.point
     let warm = model.warm
     let _ = model.renderer.present(model.window) { mut p, w, h =>

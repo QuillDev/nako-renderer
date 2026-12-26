@@ -22,7 +22,7 @@ fn Host.take_gpu(h: Host, drawing: bool = false) -> Option<vulkan.Device> needs 
     if !s.recovery.can_open(now(), drawing) { return .None }
     if asked_for_plain() { h.edit { mut s => s.recovery.disable() }; return .None }
     // Layered windows only present through GDI. A Vulkan surface on the same window can clip newly visible pixels.
-    let target: vulkan.Target = if s.layered || s.window == 0 { .Offscreen } else { .Win32 { instance: Win.program(0), window: s.window } }
+    let target: gfx.Target = if s.layered || s.window == 0 { .Memory } else { .Win32 { instance: Win.program(0), window: s.window } }
     let g = vulkan.Device.open(target) ?? { h.lost_gpu(); return .None }
     if s.plain != 0 {
         let p = std.hot.box_take<Plain>(s.plain)

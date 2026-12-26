@@ -1,0 +1,48 @@
+/// Draws on the CPU, with no driver. The picture waits in memory for whoever opened it.
+namespace gfx
+
+struct Cpu { surface: paint.Surface, scene: paint.Bitmap = paint.Bitmap {} }
+
+fn cpu_step(state: u64, f: Frame, s: Step, pictures: [paint.Bitmap], mask: [u8]) {
+    let own = std.hot.box_take<Cpu>(state)
+    f.replay(mut own.surface, s, pictures, mask, own.scene)
+    std.hot.box_put(state, move own)
+}
+
+pub layer Driver.Cpu: Driver {
+    fn backend() -> Backend { .Cpu }
+    fn open(_target: Target) -> u64 { std.hot.box_new(Cpu { surface: paint.Surface.new() }) }
+    fn close(state: u64) { let _ = std.hot.try_box_drop<Cpu>(state) }
+    // It reads pictures, meshes and letters straight from the resources.
+    fn picture(_state: u64, _slot: u64, _b: paint.Bitmap) {}
+    fn mesh(_state: u64, _slot: u64, _m: Mesh) {}
+    fn atlas(_state: u64, _mask: [u8]) {}
+    fn begin(state: u64, f: Frame, w: u32, h: u32) -> bool {
+        let own = std.hot.box_take<Cpu>(state)
+        let (x, y, scale) = f.viewport()
+        let ok = own.surface.begin(w, h, (x, y), scale, f.clear_pixel())
+        std.hot.box_put(state, move own)
+        ok
+    }
+    fn scene(state: u64, s: Scene, r: Resources) {
+        let own = std.hot.box_take<Cpu>(state)
+        own.scene = s.raster(r.meshes(), r.pictures())
+        std.hot.box_put(state, move own)
+    }
+    fn flat(_state: u64, _f: Frame) {}
+    fn quads(state: u64, f: Frame, from: u64, to: u64) { cpu_step(state, f, Step { what: .Quad, from, to }, [], []) }
+    fn holes(state: u64, f: Frame, from: u64, to: u64) { cpu_step(state, f, Step { what: .Hole, from, to }, [], []) }
+    fn triangles(state: u64, f: Frame, from: u64, to: u64) { cpu_step(state, f, Step { what: .Tri, from, to }, [], []) }
+    fn strokes(state: u64, f: Frame, from: u64, to: u64) { cpu_step(state, f, Step { what: .Stroke, from, to }, [], []) }
+    fn glyphs(state: u64, f: Frame, r: Resources, from: u64, to: u64) { cpu_step(state, f, Step { what: .Glyph, from, to }, [], r.mask()) }
+    fn images(state: u64, f: Frame, r: Resources, slot: u64, from: u64, to: u64) { cpu_step(state, f, Step { what: .Image, from, to, slot }, r.pictures(), []) }
+    fn finish(_state: u64) -> bool { true }
+}
+
+/// The last frame a CPU renderer drew, as premultiplied 0xAARRGGBB.
+pub fn cpu_pixels(r: Renderer) -> Vec<u32> {
+    let own = std.hot.box_take<Cpu>(r.state)
+    let out = own.surface.pixels().to_vec()
+    std.hot.box_put(r.state, move own)
+    out
+}

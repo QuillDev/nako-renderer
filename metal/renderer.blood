@@ -1,0 +1,66 @@
+/// Metal behind `gfx.Driver`.
+namespace metal
+
+/// Runs one step on what a state number stands for. It goes back even when the step fails.
+fn attempt<T, E>(state: u64, run: (mut Presenter) -> T from { run } fails E) -> T fails E {
+    let own = std.hot.box_take<Presenter>(state)
+    defer std.hot.box_put<Presenter>(state, move own)
+    run(mut own)?
+}
+fn with<T>(state: u64, run: (mut Presenter) -> T from { run }) -> T {
+    let own = std.hot.box_take<Presenter>(state)
+    defer std.hot.box_put<Presenter>(state, move own)
+    run(mut own)
+}
+
+pub layer Renderer: gfx.Driver needs { Metal } {
+    fn backend() -> gfx.Backend { .Metal }
+    fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
+        let .Layer { layer } = target else { fail gfx.Lost {} }
+        let p = Presenter.open(layer) ?? fail gfx.Lost {}
+        match std.hot.try_box_new<Presenter>(move p) {
+            .Ok(state) => state
+            .Err(own) => { Presenter.close(move own); fail gfx.Lost {} }
+        }
+    }
+    fn close(state: u64) { Presenter.close(std.hot.box_into_inner<Presenter>(state)) }
+    fn picture(state: u64, slot: u64, b: paint.Bitmap) fails { gfx.Lost } {
+        if !with(state, { p => p.draw.replace(p.device, slot, b.w, b.h, b.px) }) { fail gfx.Lost {} }
+    }
+    fn mesh(state: u64, slot: u64, m: gfx.Mesh) fails { gfx.Lost } {
+        if !with(state, { p => p.draw.stage.load(p.device, slot, m) }) { fail gfx.Lost {} }
+    }
+    fn atlas(state: u64, mask: [u8]) fails { gfx.Lost } {
+        if !with(state, { p => p.draw.replace(p.device, ATLAS_SLOT, gfx.ATLAS, gfx.ATLAS, mask) }) { fail gfx.Lost {} }
+    }
+    fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { p => p.begin(f, w, h)? }? }
+    fn scene(state: u64, s: gfx.Scene, _r: gfx.Resources) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { p => p.scene(s)? }? }
+    fn flat(state: u64, f: gfx.Frame) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { p => p.flat(f)? }? }
+    fn quads(state: u64, f: gfx.Frame, from: u64, to: u64) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { p => p.run(f, .Quad, .None, from, to)? }? }
+    fn holes(state: u64, f: gfx.Frame, from: u64, to: u64) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { p => p.run(f, .Hole, .None, from, to)? }? }
+    fn triangles(state: u64, f: gfx.Frame, from: u64, to: u64) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { p => p.run(f, .Tri, .None, from, to)? }? }
+    fn strokes(state: u64, f: gfx.Frame, from: u64, to: u64) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { p => p.run(f, .Stroke, .None, from, to)? }? }
+    fn glyphs(state: u64, f: gfx.Frame, _r: gfx.Resources, from: u64, to: u64) fails { gfx.Lost } {
+        attempt<(), gfx.Lost>(state) { p => let own = p.letters(); p.run(f, .Glyph, own, from, to)? }?
+    }
+    fn images(state: u64, f: gfx.Frame, _r: gfx.Resources, slot: u64, from: u64, to: u64) fails { gfx.Lost } {
+        attempt<(), gfx.Lost>(state) { p => let own = p.texture(slot); p.run(f, .Image, own, from, to)? }?
+    }
+    fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { p => p.finish()? }? }
+}
+
+/// Shows pixels drawn elsewhere on a renderer this layer opened.
+pub fn blit(r: gfx.Renderer, pixels: [u32], w: u32, h: u32) -> bool needs { Metal } { with(r.state()) { p => p.present(pixels, w, h) } }
+
+/// Draws a frame, on the CPU when Metal can't or `gpu` is off, and shows it either way. Says what drew it.
+pub fn present(mut r: gfx.Renderer, f: gfx.Frame, mut own: gfx.Resources, mut surface: paint.Surface, w: u32, h: u32, gpu: bool) -> Option<gfx.Backend> needs { gfx.Driver, Metal } {
+    if gpu {
+        let shown: Option<bool> = try gfx.present(mut r, f, mut own, w, h)
+        if shown is .Some(ok) {
+            if !ok { return .None }
+            if !surface.pixels().is_empty() { surface.reset() }
+            return .Some(.Metal)
+        }
+    }
+    if own.draw(f, mut surface, w, h) && blit(r, surface.pixels(), w, h) { .Some(.Cpu) } else { .None }
+}

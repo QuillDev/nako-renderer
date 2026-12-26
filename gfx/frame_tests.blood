@@ -36,7 +36,7 @@ test "a batch cannot reuse a missing clip from a previous frame" {
         border: none, fill: std.simd.f16x4.splat(1.0), second_ink: none, shadow: none
     }
     let clip = ClipRect { rect: std.simd.f32x4.from_array([1.0, 0.0, 2.0, 1.0]), radii: std.simd.f32x4.splat(0.0) }
-    let step = Step { what: QUAD, from: 0, to: 1 }
+    let step = Step { what: .Quad, from: 0, to: 1 }
     let .Some(frame) = Frame.batched(4, 1, 1.0, [q], [], [], [], [], [clip], [step]) else { assert false; return }
     let p = paint.Surface.new()
     assert frame.draw(mut p, 4, 1)

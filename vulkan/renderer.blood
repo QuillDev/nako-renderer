@@ -1,0 +1,43 @@
+/// Vulkan behind `gfx.Driver`.
+namespace vulkan
+
+/// Runs one step on what a state number stands for. It goes back even when the step fails.
+fn attempt<T, E>(state: u64, run: (mut Device) -> T from { run } fails E) -> T fails E {
+    let own = std.hot.box_take<Device>(state)
+    defer std.hot.box_put<Device>(state, move own)
+    run(mut own)?
+}
+fn with<T>(state: u64, run: (mut Device) -> T from { run }) -> T {
+    let own = std.hot.box_take<Device>(state)
+    defer std.hot.box_put<Device>(state, move own)
+    run(mut own)
+}
+
+pub layer Renderer: gfx.Driver needs { Driver, std.Unsafe } {
+    fn backend() -> gfx.Backend { .Vulkan }
+    fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
+        let d = Device.open(target) ?? fail gfx.Lost {}
+        match std.hot.try_box_new<Device>(move d) {
+            .Ok(state) => state
+            .Err(own) => { Device.close(move own); fail gfx.Lost {} }
+        }
+    }
+    fn close(state: u64) { Device.close(std.hot.box_into_inner<Device>(state)) }
+    fn picture(state: u64, slot: u64, b: paint.Bitmap) fails { gfx.Lost } {
+        attempt<(), Trouble>(state) { d => if b.w == 0 { d.forget(slot)? } else { d.upload(slot, b.px, b.w.to_u32(), b.h.to_u32(), b.w * 4)? } } ?? fail gfx.Lost {}
+    }
+    fn mesh(state: u64, slot: u64, m: gfx.Mesh) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.mesh(slot, m)? } ?? fail gfx.Lost {} }
+    fn atlas(state: u64, mask: [u8]) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.gpu.replace_letters(mask)? } ?? fail gfx.Lost {} }
+    fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } {
+        attempt<bool, Trouble>(state) { d => let shown = d.gpu.android || d.gpu.surface != 0; d.gpu.begin(f, shown, w, h)? } ?? fail gfx.Lost {}
+    }
+    fn scene(state: u64, s: gfx.Scene, _r: gfx.Resources) { with(state) { d => d.gpu.draw_scene(s) } }
+    fn flat(state: u64, f: gfx.Frame) { with(state) { d => d.gpu.flat(f.background().color) } }
+    fn quads(state: u64, _f: gfx.Frame, from: u64, to: u64) { with(state) { d => d.gpu.draw(.Quad, from, to) } }
+    fn holes(state: u64, _f: gfx.Frame, from: u64, to: u64) { with(state) { d => d.gpu.draw(.Hole, from, to) } }
+    fn triangles(state: u64, _f: gfx.Frame, from: u64, to: u64) { with(state) { d => d.gpu.draw(.Tri, from, to) } }
+    fn strokes(state: u64, _f: gfx.Frame, from: u64, to: u64) { with(state) { d => d.gpu.draw(.Stroke, from, to) } }
+    fn glyphs(state: u64, _f: gfx.Frame, _r: gfx.Resources, from: u64, to: u64) { with(state) { d => d.gpu.draw(.Glyph, from, to) } }
+    fn images(state: u64, _f: gfx.Frame, _r: gfx.Resources, slot: u64, from: u64, to: u64) { with(state) { d => d.gpu.images(slot, from, to) } }
+    fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, Trouble>(state) { d => d.gpu.finish()? } ?? fail gfx.Lost {} }
+}

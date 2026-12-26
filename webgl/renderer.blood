@@ -1,4 +1,3 @@
-/// Draws frames on a canvas. Scenes and images use WebGL. A frame with any other command is drawn on the CPU and shown as one picture.
 namespace webgl
 
 const SAMPLES: u32 = 4
@@ -36,24 +35,22 @@ struct Shape { array: u32 = 0, points: u32 = 0, indices: u32 = 0, count: u32 = 0
 @derive(Copy)
 struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 0, texture: u32 = 0, w: u32 = 0, h: u32 = 0 }
 
-/// One per canvas.
-pub struct Renderer {
-    priv mesh: u32 = 0, priv edge: u32 = 0, priv image: u32 = 0
-    priv rect: u32 = 0, priv part: u32 = 0, priv tint: u32 = 0
-    priv empty: u32 = 0, priv uniforms: u32 = 0, priv white: u32 = 0
-    priv target: Target = Target {}
-    priv textures: Vec<u32> = []
-    priv shapes: Vec<Shape> = []
-    priv failed: bool = false
-    /// The context everything here belongs to.
-    priv context: u32 = 0
-    priv fresh: bool = true
-    priv software: Option<paint.Surface> = .None
-    priv sheet: u32 = 0
+/// One canvas. A frame with shapes or letters is drawn on the CPU and shown as one picture. Scenes and images use WebGL.
+struct Canvas {
+    /// The context everything here belongs to. Nothing made in a lost one can be used or deleted in the next.
+    context: u32
+    mesh: u32 = 0, edge: u32 = 0, image: u32 = 0
+    rect: u32 = 0, part: u32 = 0, tint: u32 = 0
+    empty: u32 = 0, uniforms: u32 = 0, white: u32 = 0, sheet: u32 = 0
+    target: Target = Target {}
+    textures: Vec<u32> = []
+    shapes: Vec<Shape> = []
+    surface: paint.Surface
+    raster: paint.Bitmap = paint.Bitmap {}
+    on_cpu: bool = false
+    w: u32 = 0
+    h: u32 = 0
 }
-
-/// Opens nothing until the first frame.
-pub fn Renderer.new() -> Renderer { Renderer {} }
 
 fn program(vs: str, fs: str) -> u32 needs { Gl } {
     let (v, f) = (std.bytes.of_str(vs), std.bytes.of_str(fs))
@@ -83,17 +80,11 @@ fn texture(w: u32, h: u32, px: [u8]) -> u32 needs { Gl } {
     t
 }
 
-fn Renderer.prepare(mut r: Renderer) -> bool needs { Gl } {
-    let context = Gl.ready()
-    if context == 0 { return false }
-    // Nothing made in a lost context can be used or deleted in the next.
-    if context != r.context { r = Renderer { context } }
-    if r.failed { return false }
-    if r.white != 0 { return true }
+fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.mesh = mesh_program(MESH_VS, MESH_FS)
     r.edge = mesh_program(EDGE_VS, EDGE_FS)
     r.image = program(IMAGE_VS, IMAGE_FS)
-    if r.mesh == 0 || r.edge == 0 || r.image == 0 { r.failed = true; return false }
+    if r.mesh == 0 || r.edge == 0 || r.image == 0 { return false }
     r.rect = uniform(r.image, "rect")
     r.part = uniform(r.image, "part")
     r.tint = uniform(r.image, "tint")
@@ -118,35 +109,48 @@ fn shape(m: gfx.Mesh) -> Shape needs { Gl } {
     s
 }
 
-fn Renderer.sync(mut r: Renderer, mut resources: gfx.Resources) needs { Gl } {
-    let pictures = if r.fresh { r.textures.len() } else { resources.updates().len() }
-    for n in 0..pictures {
-        let i = if r.fresh { n } else { resources.updates()[n] }
-        let b = resources.pictures()[i]
-        Gl.delete_texture(r.textures[i])
-        r.textures[i] = if b.w == 0 { 0 } else { texture(b.w.to_u32(), b.h.to_u32(), b.px) }
-    }
-    let meshes = if r.fresh { r.shapes.len() } else { resources.mesh_updates().len() }
-    for n in 0..meshes {
-        let i = if r.fresh { n } else { resources.mesh_updates()[n] }
-        let old = r.shapes[i]
-        Gl.delete_vertex_array(old.array)
-        Gl.delete_buffer(old.points)
-        Gl.delete_buffer(old.indices)
-        r.shapes[i] = if resources.meshes()[i].points.is_empty() { Shape {} } else { shape(resources.meshes()[i]) }
-    }
-    r.fresh = false
-    resources.synced()
+fn Canvas.check(r: Canvas) needs { Gl } fails { gfx.Lost } { if Gl.ready() != r.context { fail gfx.Lost {} } }
+
+fn Canvas.set_picture(mut r: Canvas, slot: u64, b: paint.Bitmap) needs { Gl } fails { gfx.Lost } {
+    r.check()?
+    Gl.delete_texture(r.textures[slot])
+    r.textures[slot] = if b.w == 0 { 0 } else { texture(b.w.to_u32(), b.h.to_u32(), b.px) }
 }
 
-fn Renderer.fit(mut r: Renderer, w: u32, h: u32) -> bool needs { Gl } {
+fn Shape.drop(s: Shape) needs { Gl } {
+    Gl.delete_vertex_array(s.array)
+    Gl.delete_buffer(s.points)
+    Gl.delete_buffer(s.indices)
+}
+fn Canvas.set_mesh(mut r: Canvas, slot: u64, m: gfx.Mesh) needs { Gl } fails { gfx.Lost } {
+    r.check()?
+    r.shapes[slot].drop()
+    r.shapes[slot] = if m.points.is_empty() { Shape {} } else { shape(m) }
+}
+
+fn Target.drop(t: Target) needs { Gl } {
+    Gl.delete_framebuffer(t.frame)
+    Gl.delete_framebuffer(t.resolved)
+    Gl.delete_renderbuffer(t.color)
+    Gl.delete_renderbuffer(t.depth)
+    Gl.delete_texture(t.texture)
+}
+
+fn Canvas.release(r: Canvas) needs { Gl } {
+    if Gl.ready() != r.context { return }
+    for t in r.textures { Gl.delete_texture(t) }
+    for t in [r.white, r.sheet] { Gl.delete_texture(t) }
+    for s in r.shapes { s.drop() }
+    r.target.drop()
+    Gl.delete_buffer(r.uniforms)
+    Gl.delete_vertex_array(r.empty)
+    for p in [r.mesh, r.edge, r.image] { Gl.delete_program(p) }
+}
+
+fn Canvas.fit(mut r: Canvas, w: u32, h: u32) -> bool needs { Gl } {
     let old = r.target
     if old.w == w && old.h == h { return true }
-    Gl.delete_framebuffer(old.frame)
-    Gl.delete_framebuffer(old.resolved)
-    Gl.delete_renderbuffer(old.color)
-    Gl.delete_renderbuffer(old.depth)
-    Gl.delete_texture(old.texture)
+    old.drop()
     let t = Target { frame: Gl.create_framebuffer(), color: Gl.create_renderbuffer(), depth: Gl.create_renderbuffer(), resolved: Gl.create_framebuffer(), texture: texture(w, h, []), w, h }
     r.target = t
     Gl.bind_framebuffer(FRAMEBUFFER, t.frame)
@@ -160,11 +164,11 @@ fn Renderer.fit(mut r: Renderer, w: u32, h: u32) -> bool needs { Gl } {
     ok && Gl.complete() != 0
 }
 
-fn Renderer.picture(r: Renderer, slot: Option<u64>) -> u32 {
+fn Canvas.picture(r: Canvas, slot: Option<u64>) -> u32 {
     if slot is .Some(i) && r.textures[i] != 0 { r.textures[i] } else { r.white }
 }
 
-fn Renderer.draw_scene(mut r: Renderer, s: gfx.Scene) -> bool needs { Gl } {
+fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
     if !r.fit(s.w, s.h) { return false }
     let numbers: Vec<f32> = Vec.with_capacity((s.draws.len() + 1) * STEP)
     for n in s.view_proj { numbers.push(n) }
@@ -209,71 +213,117 @@ fn Renderer.draw_scene(mut r: Renderer, s: gfx.Scene) -> bool needs { Gl } {
     true
 }
 
-fn Renderer.begin(r: Renderer, w: u32, h: u32) needs { Gl } {
+/// Clears the canvas and gets ready to draw pictures on it.
+fn Canvas.start(r: Canvas, color: [f32; 4]) needs { Gl } {
     Gl.bind_framebuffer(FRAMEBUFFER, 0)
-    Gl.size(w, h)
-    Gl.viewport(0, 0, w, h)
+    Gl.size(r.w, r.h)
+    Gl.viewport(0, 0, r.w, r.h)
     Gl.toggle(SCISSOR_TEST, 0)
     Gl.toggle(BLEND, 1)
     Gl.blend(ONE, ONE_MINUS_ALPHA)
     Gl.use_program(r.image)
     Gl.bind_vertex_array(r.empty)
+    Gl.clear(color[0], color[1], color[2], color[3], COLOR_BIT)
 }
 
-fn Renderer.replay(mut r: Renderer, frame: gfx.Frame, resources: gfx.Resources, w: u32, h: u32) -> Option<gfx.Backend> needs { Gl } {
-    if r.software.is_none() { r.software = .Some(paint.Surface.new()) }
-    let surface = r.software.take() ?? return .None
-    let ok = resources.draw(frame, mut surface, w, h)
-    let px: Vec<u8> = Vec.with_capacity(surface.pixels().len() * 4)
-    for v in surface.pixels() {
-        // The surface holds premultiplied colour, and pictures straight.
-        let a = v >> 24
-        for shift in [16u32, 8, 0] { px.push(if a == 0 { 0 } else { std.num.min(255u32, (((v >> shift) & 255) * 255 + a / 2) / a).to_u8() }) }
-        px.push(a.to_u8())
-    }
-    r.software = .Some(move surface)
-    if !ok { return .None }
-    Gl.delete_texture(r.sheet)
-    r.sheet = texture(w, h, px)
-    r.begin(w, h)
-    Gl.clear(0.0, 0.0, 0.0, 0.0, COLOR_BIT)
-    Gl.bind_texture(0, r.sheet)
-    Gl.uniform4f(r.rect, 0.0, 0.0, 1.0, 1.0)
-    Gl.uniform4f(r.part, 0.0, 0.0, 1.0, 1.0)
-    Gl.uniform4f(r.tint, 1.0, 1.0, 1.0, 1.0)
-    Gl.draw_arrays(6)
-    .Some(.Cpu)
+fn Canvas.begin(mut r: Canvas, f: gfx.Frame, w: u32, h: u32) -> bool needs { Gl } fails { gfx.Lost } {
+    r.check()?
+    r.w = w
+    r.h = h
+    r.on_cpu = false
+    for s in f.steps() { if s.what != .Image && s.from < s.to { r.on_cpu = true } }
+    let (x, y, scale) = f.viewport()
+    !r.on_cpu || r.surface.begin(w, h, (x, y), scale, f.clear_pixel())
 }
 
 fn share(v: u32) -> f32 { (v & 255).to_f32() / 255.0 }
+fn Canvas.flat(r: Canvas, f: gfx.Frame) needs { Gl } {
+    if r.on_cpu { return }
+    let c = f.clear_pixel()
+    let a = share(c >> 24)
+    r.start([share(c >> 16) * a, share(c >> 8) * a, share(c) * a, a])
+}
 
-/// Draws a frame at `w` by `h` physical pixels.
-/// None means nothing was drawn, as when the browser has no WebGL 2 or took it away. Later frames draw again once it is back.
-pub fn Renderer.present(mut r: Renderer, frame: gfx.Frame, mut resources: gfx.Resources, w: u32, h: u32) -> Option<gfx.Backend> needs { Gl } {
-    if w == 0 || h == 0 || !r.prepare() { return .None }
-    for s in frame.steps() { if s.what != gfx.IMAGE && s.from != s.to { return r.replay(frame, resources, w, h) } }
-    r.sync(mut resources)
-    if frame.scene_view() is .Some(s) && !r.draw_scene(s) { return .None }
-    r.begin(w, h)
-    let c = frame.clear_pixel()
-    let a = (c >> 24).to_f32() / 255.0
-    Gl.clear(share(c >> 16) * a, share(c >> 8) * a, share(c) * a, a, COLOR_BIT)
-    let (fw, fh, _) = frame.viewport()
+fn Canvas.replay(mut r: Canvas, f: gfx.Frame, what: gfx.Kind, from: u64, to: u64, mask: [u8]) {
+    f.replay(mut r.surface, gfx.Step { what, from, to }, [], mask, r.raster)
+}
+
+fn Canvas.images(mut r: Canvas, f: gfx.Frame, own: gfx.Resources, slot: u64, from: u64, to: u64) needs { Gl } {
+    if r.on_cpu { f.replay(mut r.surface, gfx.Step { what: .Image, from, to, slot }, own.pictures(), [], r.raster); return }
+    let t = if slot == gfx.SCENE { r.target.texture } else { r.textures[slot] }
+    if t == 0 { return }
+    let (fw, fh, _) = f.viewport()
     let (x, y) = (fw.to_f32(), fh.to_f32())
-    for s in frame.steps() {
-        let own = if s.slot == gfx.SCENE { r.target.texture } else { r.textures[s.slot] }
-        if own == 0 { continue }
-        Gl.bind_texture(0, own)
-        for i in s.from..s.to {
-            let m = frame.images()[i]
-            let b = std.simd.f32x4.to_array(m.rect)
-            let u = std.simd.f32x4.to_array(m.uv)
-            let t = std.simd.f16x4.to_array(m.tint)
-            Gl.uniform4f(r.rect, b[0] / x, b[1] / y, b[2] / x, b[3] / y)
-            Gl.uniform4f(r.part, u[0], u[1], u[2], u[3])
-            Gl.uniform4f(r.tint, t[0].to_f32(), t[1].to_f32(), t[2].to_f32(), t[3].to_f32())
-            Gl.draw_arrays(6)
-        }
+    Gl.bind_texture(0, t)
+    for i in from..to {
+        let m = f.images()[i]
+        let b = std.simd.f32x4.to_array(m.rect)
+        let u = std.simd.f32x4.to_array(m.uv)
+        let k = std.simd.f16x4.to_array(m.tint)
+        r.place([b[0] / x, b[1] / y, b[2] / x, b[3] / y], u, [k[0].to_f32(), k[1].to_f32(), k[2].to_f32(), k[3].to_f32()])
     }
-    .Some(.WebGl)
+}
+fn Canvas.place(r: Canvas, at: [f32; 4], part: [f32; 4], tint: [f32; 4]) needs { Gl } {
+    for (u, v) in [(r.rect, at), (r.part, part), (r.tint, tint)] { Gl.uniform4f(u, v[0], v[1], v[2], v[3]) }
+    Gl.draw_arrays(6)
+}
+
+fn Canvas.finish(mut r: Canvas) -> bool needs { Gl } fails { gfx.Lost } {
+    if r.on_cpu {
+        let px: Vec<u8> = Vec.with_capacity(r.surface.pixels().len() * 4)
+        for v in r.surface.pixels() {
+            // The surface holds premultiplied colour, and pictures straight.
+            let a = v >> 24
+            for shift in [16u32, 8, 0] { px.push(if a == 0 { 0 } else { std.num.min(255u32, (((v >> shift) & 255) * 255 + a / 2) / a).to_u8() }) }
+            px.push(a.to_u8())
+        }
+        Gl.delete_texture(r.sheet)
+        r.sheet = texture(r.w, r.h, px)
+        r.start([0.0; 4])
+        Gl.bind_texture(0, r.sheet)
+        r.place([0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0; 4])
+    }
+    r.check()?
+    true
+}
+
+/// Runs one step on what a state number stands for. It goes back even when the step fails.
+fn attempt<T, E>(state: u64, run: (mut Canvas) -> T from { run } fails E) -> T fails E {
+    let own = std.hot.box_take<Canvas>(state)
+    defer std.hot.box_put<Canvas>(state, move own)
+    run(mut own)?
+}
+fn with<T>(state: u64, run: (mut Canvas) -> T from { run }) -> T {
+    let own = std.hot.box_take<Canvas>(state)
+    defer std.hot.box_put<Canvas>(state, move own)
+    run(mut own)
+}
+
+/// WebGL behind `gfx.Driver`. Losing the context loses the renderer.
+pub layer Renderer: gfx.Driver needs { Gl } {
+    fn backend() -> gfx.Backend { .WebGl }
+    fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
+        let context = Gl.ready()
+        if context == 0 || !(target is .Canvas) { fail gfx.Lost {} }
+        let own = Canvas { context, surface: paint.Surface.new() }
+        if !own.prepare() { own.release(); fail gfx.Lost {} }
+        std.hot.box_new<Canvas>(move own)
+    }
+    fn close(state: u64) { std.hot.box_into_inner<Canvas>(state).release() }
+    fn picture(state: u64, slot: u64, b: paint.Bitmap) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { r => r.set_picture(slot, b)? }? }
+    fn mesh(state: u64, slot: u64, m: gfx.Mesh) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { r => r.set_mesh(slot, m)? }? }
+    // Letters are drawn on the CPU, straight from the resources.
+    fn atlas(_state: u64, _mask: [u8]) {}
+    fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { r => r.begin(f, w, h)? }? }
+    fn scene(state: u64, s: gfx.Scene, own: gfx.Resources) fails { gfx.Lost } {
+        if !with<bool>(state, { r => if r.on_cpu { r.raster = s.raster(own.meshes(), own.pictures()); true } else { r.draw_scene(s) } }) { fail gfx.Lost {} }
+    }
+    fn flat(state: u64, f: gfx.Frame) { with<()>(state) { r => r.flat(f) } }
+    fn quads(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Quad, from, to, []) } }
+    fn holes(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Hole, from, to, []) } }
+    fn triangles(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Tri, from, to, []) } }
+    fn strokes(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Stroke, from, to, []) } }
+    fn glyphs(state: u64, f: gfx.Frame, own: gfx.Resources, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Glyph, from, to, own.mask()) } }
+    fn images(state: u64, f: gfx.Frame, own: gfx.Resources, slot: u64, from: u64, to: u64) { with<()>(state) { r => r.images(f, own, slot, from, to) } }
+    fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { r => r.finish()? }? }
 }

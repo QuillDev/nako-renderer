@@ -153,6 +153,21 @@ pub linear struct Presenter {
     priv uploads: [Upload; 2] = [Upload {}; 2]
     priv draw: Draw = Draw {}
     priv next: u64 = 0
+    priv open: Recording = Recording {}
+}
+
+/// The frame between `begin` and `finish`. `pool` keeps its temporary objects alive.
+@derive(Copy)
+struct Recording {
+    pool: Option<u64> = .None
+    drawable: Option<Object> = .None
+    texture: Option<Object> = .None
+    commands: Option<Object> = .None
+    encoder: Option<Object> = .None
+    clips: Option<Object> = .None
+    lists: [Option<Object>; 6] = [.None; 6]
+    w: u32 = 0
+    h: u32 = 0
 }
 
 /// Pass a live CAMetalLayer*. The presenter retains it and controls its device,
@@ -186,6 +201,7 @@ fn Upload.finish(mut slot: Upload) -> bool needs { Metal } {
 }
 
 pub fn Presenter.close(move p: Presenter) needs { Metal } {
+    p.stop()
     let Presenter { layer, device, queue, uploads, draw, .. } = p
     for slot in mut uploads {
         let _ = slot.finish()

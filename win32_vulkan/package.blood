@@ -9,7 +9,6 @@ Package {
         Dep { name: "win32", allow_ffi: true }
         Dep { name: "input" }
         Dep { name: "paint" }
-        Dep { name: "vulkan", allow_ffi: true }
         Dep { name: "presenter", allow_ffi: true }
     ]
 }

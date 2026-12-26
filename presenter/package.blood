@@ -3,5 +3,5 @@ Package {
     name: "presenter"
     version: "0.1.0"
     ffi: Ffi {}
-    deps: [Dep { name: "gfx" }, Dep { name: "paint" }, Dep { name: "vulkan", allow_ffi: true }, Dep { name: "recovery" }]
+    deps: [Dep { name: "gfx" }, Dep { name: "paint" }, Dep { name: "recovery" }]
 }

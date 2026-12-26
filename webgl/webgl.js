@@ -28,6 +28,7 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_uniform: (p, at, n) => keep(gl.getUniformLocation(objects[p], text(at, n))),
     webgl_uniform1i: (u, v) => gl.uniform1i(objects[u], v),
     webgl_uniform4f: (u, a, b, c, d) => gl.uniform4f(objects[u], a, b, c, d),
+    webgl_delete_program: i => drop(i, 'deleteProgram'),
     webgl_use_program: p => gl.useProgram(objects[p]),
     webgl_create_buffer: () => keep(gl.createBuffer()),
     webgl_delete_buffer: i => drop(i, 'deleteBuffer'),

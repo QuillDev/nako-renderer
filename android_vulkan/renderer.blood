@@ -3,7 +3,7 @@ namespace android_vulkan
 /// One per activity. Detach in the window's destroy callback, close with the activity.
 pub linear struct Renderer {
     priv window: u64 = 0
-    priv device: Option<vulkan.Device> = .None
+    priv device: Option<gfx.Renderer> = .None
     priv cpu: paint.Surface
     priv resources: gfx.Resources
     priv policy: recovery.Policy = recovery.Policy.new()
@@ -12,12 +12,12 @@ pub linear struct Renderer {
 
 pub fn Renderer.new() -> Renderer { Renderer { cpu: paint.Surface.new(), resources: gfx.Resources.new() } }
 
-pub fn Renderer.detach(mut r: Renderer) needs { std.Unsafe, vulkan.Driver } {
+pub fn Renderer.detach(mut r: Renderer) needs { std.Unsafe, gfx.Driver, vulkan.Driver } {
     if r.window == 0 { return }
     if r.device.take() is .Some(d) {
-        let detached: Option<()> = try d.detach_android()
+        let detached: Option<()> = try vulkan.detach_android(d)
         if detached.is_some() { r.retain(move d) } else {
-            vulkan.Device.close(move d)
+            gfx.Renderer.close(move d)
             r.policy.lost(std.perf.now_ns())
         }
     }
@@ -27,24 +27,24 @@ pub fn Renderer.detach(mut r: Renderer) needs { std.Unsafe, vulkan.Driver } {
 
 /// Draw on the CPU even with a working driver, or go back to trying Vulkan.
 /// Releases the window. Present to a new one next: Android won't give a window the CPU drew on back to Vulkan.
-pub fn Renderer.prefer_cpu(mut r: Renderer, on: bool) needs { std.Unsafe, vulkan.Driver } {
+pub fn Renderer.prefer_cpu(mut r: Renderer, on: bool) needs { std.Unsafe, gfx.Driver, vulkan.Driver } {
     if r.cpu_only == on { return }
     r.detach()
     r.cpu_only = on
     r.policy = recovery.Policy.new()
     if !on { return }
     r.policy.disable()
-    if r.device.take() is .Some(d) { vulkan.Device.close(move d) }
+    if r.device.take() is .Some(d) { gfx.Renderer.close(move d) }
 }
 
-pub fn Renderer.close(move r: Renderer) needs { std.Unsafe, vulkan.Driver } {
+pub fn Renderer.close(move r: Renderer) needs { std.Unsafe, gfx.Driver, vulkan.Driver } {
     let Renderer { device, .. } = r
-    if move device is .Some(d) { vulkan.Device.close(move d) }
+    if move device is .Some(d) { gfx.Renderer.close(move d) }
 }
 
 /// Record draws once in physical pixels. Keep the window alive through detach.
 /// False means nothing was posted. Retry on the next redraw.
-pub fn Renderer.present(mut r: Renderer, window: u64, draw: |mut gfx.Frame, u32, u32| -> () from { draw }) -> bool needs { std.Unsafe, android.Ndk, vulkan.Driver } {
+pub fn Renderer.present(mut r: Renderer, window: u64, draw: |mut gfx.Frame, u32, u32| -> () from { draw }) -> bool needs { std.Unsafe, android.Ndk, gfx.Driver, vulkan.Driver } {
     let .Some((w, h)) = size(window) else { return false }
     let frame = gfx.Frame.new(w, h, 1.0)
     draw(mut frame, w, h)
@@ -53,7 +53,7 @@ pub fn Renderer.present(mut r: Renderer, window: u64, draw: |mut gfx.Frame, u32,
 
 /// Present a recorded frame on a live ANativeWindow. Keep it alive through detach.
 /// None means nothing was posted. Retry on the next redraw.
-pub fn Renderer.present_frame(mut r: Renderer, window: u64, frame: gfx.Frame) -> Option<gfx.Backend> needs { std.Unsafe, android.Ndk, vulkan.Driver } {
+pub fn Renderer.present_frame(mut r: Renderer, window: u64, frame: gfx.Frame) -> Option<gfx.Backend> needs { std.Unsafe, android.Ndk, gfx.Driver, vulkan.Driver } {
     let .Some((w, h)) = size(window) else { return .None }
     r.post(window, frame, w, h)
 }
@@ -66,20 +66,20 @@ priv fn size(window: u64) -> Option<(u32, u32)> needs { android.Ndk } {
     .Some((width.to_u32(), height.to_u32()))
 }
 
-priv fn Renderer.post(mut r: Renderer, window: u64, frame: gfx.Frame, w: u32, h: u32) -> Option<gfx.Backend> needs { std.Unsafe, android.Ndk, vulkan.Driver } {
-    if r.acquire(window) is .Some((d, opening)) {
-        let shown: Option<bool> = try d.present_with(mut r.resources, opening, frame, w, h)
+priv fn Renderer.post(mut r: Renderer, window: u64, frame: gfx.Frame, w: u32, h: u32) -> Option<gfx.Backend> needs { std.Unsafe, android.Ndk, gfx.Driver, vulkan.Driver } {
+    if r.acquire(window) is .Some(d) {
+        let shown: Option<bool> = try gfx.present(mut d, frame, mut r.resources, w, h)
         // NativeActivity may not request another draw. Rebuild once on OUT_OF_DATE,
         // but never block on a second acquire timeout for a busy swapchain.
-        if shown is .Some(false) && d.android_out_of_date() {
-            shown = try d.present_with(mut r.resources, false, frame, w, h)
+        if shown is .Some(false) && vulkan.android_out_of_date(d) {
+            shown = try gfx.present(mut d, frame, mut r.resources, w, h)
         }
         if shown is .Some(ok) {
             if ok { r.policy.presented() }
             r.retain(move d)
             return if ok { .Some(.Vulkan) } else { .None }
         }
-        vulkan.Device.close(move d)
+        gfx.Renderer.close(move d)
         r.policy.lost(std.perf.now_ns())
     }
     if replay(window, mut r.cpu, r.resources, frame) { .Some(.Cpu) } else { .None }
@@ -91,27 +91,27 @@ priv fn replay(window: u64, mut cpu: paint.Surface, resources: gfx.Resources, fr
 
 /// After the first CPU lock Android keeps the producer connected even after
 /// unlockAndPost. Only a fresh surface can take a Vulkan swapchain again.
-priv fn Renderer.acquire(mut r: Renderer, window: u64) -> Option<(vulkan.Device, bool)> needs { std.Unsafe, vulkan.Driver } {
+priv fn Renderer.acquire(mut r: Renderer, window: u64) -> Option<gfx.Renderer> needs { std.Unsafe, gfx.Driver, vulkan.Driver } {
     if window == r.window {
-        if r.device.take() is .Some(d) { return .Some((move d, false)) }
+        if r.device.take() is .Some(d) { return .Some(move d) }
         return .None
     }
     r.detach()
     r.window = window
     if r.device.take() is .Some(d) {
-        let attached: Option<()> = try d.attach_android(window)
-        if attached.is_some() { return .Some((move d, false)) }
-        vulkan.Device.close(move d)
+        let attached: Option<()> = try vulkan.attach_android(d, window)
+        if attached.is_some() { return .Some(move d) }
+        gfx.Renderer.close(move d)
     }
     if !r.policy.can_open(std.perf.now_ns()) { return .None }
-    let device: Option<vulkan.Device> = try vulkan.Device.open(.Android { window })
-    if move device is .Some(d) { return .Some((move d, true)) }
+    let device: Option<gfx.Renderer> = try gfx.Renderer.open(.Android { window })
+    if move device is .Some(d) { return .Some(move d) }
     r.policy.lost(std.perf.now_ns())
     .None
 }
 
-priv fn Renderer.retain(mut r: Renderer, move d: vulkan.Device) needs { std.Unsafe, vulkan.Driver } {
-    if std.mem.replace(mut r.device, .Some(move d)) is .Some(old) { vulkan.Device.close(move old) }
+priv fn Renderer.retain(mut r: Renderer, move d: gfx.Renderer) needs { std.Unsafe, gfx.Driver, vulkan.Driver } {
+    if std.mem.replace(mut r.device, .Some(move d)) is .Some(old) { gfx.Renderer.close(move old) }
 }
 
 /// Retain tight RGBA pixels for CPU fallback and window or device replacement.
