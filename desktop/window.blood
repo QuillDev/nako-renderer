@@ -14,6 +14,7 @@ linear enum Native {
 
 pub linear struct Window {
     priv native: Native
+    priv is_held: bool = false
     priv pending: std.VecDeque<(input.Event, input.Modifiers)> = std.VecDeque.new<(input.Event, input.Modifiers)>()
 }
 
@@ -116,11 +117,53 @@ pub fn Window.scale(win: Window) -> f32 needs { Host } {
     1.0
 }
 
+/// Hides the pointer and keeps it in the window, so the mouse can turn a camera. Says whether it is held now.
+/// Give it back when the window loses focus.
+pub fn Window.hold_pointer(mut win: Window, on: bool) -> bool needs { Host } {
+    if win.is_held != on && win.native.hold_pointer(on) { win.is_held = on }
+    win.is_held
+}
+/// How far a held pointer went since the last call, in physical pixels. Call it once a frame, after reading the events.
+pub fn Window.pointer_drift(mut win: Window) -> (f32, f32) needs { Host } { if win.is_held { win.native.pointer_drift() } else { (0.0, 0.0) } }
+
+fn Native.hold_pointer(mut n: Native, on: bool) -> bool needs { Host } {
+    match move n {
+        .Windows(w) => { let ok = if std.os.target() is .Windows { w.hold_pointer(on) } else { false }; n = .Windows(move w); ok }
+        .Mac { window, resources, surface } => {
+            let ok = if std.os.target() is .MacOs { window.hold_pointer(on) } else { false }
+            n = .Mac { window: move window, resources: move resources, surface: move surface }
+            ok
+        }
+        .X11 { window, keyboard } => { let ok = if std.os.target() is .Linux { window.hold_pointer(on) } else { false }; n = .X11 { window: move window, keyboard: move keyboard }; ok }
+    }
+}
+fn Native.pointer_drift(mut n: Native) -> (f32, f32) needs { Host } {
+    match move n {
+        .Windows(w) => { let by = if std.os.target() is .Windows { w.pointer_drift() } else { (0.0f32, 0.0f32) }; n = .Windows(move w); by }
+        .Mac { window, resources, surface } => {
+            let by = window.pointer_drift()
+            n = .Mac { window: move window, resources: move resources, surface: move surface }
+            by
+        }
+        .X11 { window, keyboard } => { let by = if std.os.target() is .Linux { window.pointer_drift() } else { (0.0f32, 0.0f32) }; n = .X11 { window: move window, keyboard: move keyboard }; by }
+    }
+}
+
 /// Resolve a named key while handling a Key event from this window.
 pub fn Window.key(win: Window, e: input.Event) -> Option<input.Key> needs { Host } {
     if std.os.target() is .MacOs { return appkit.key(e) }
     if std.os.target() is .Windows { return win32.key(e) }
     if std.os.target() is .Linux && win.native is .X11 { window, .. } { return x11_text.key(window.native().0, e) }
+    .None
+}
+
+/// Whether a Key event is the Shift key itself, and if so whether it is down now.
+pub fn Window.shift(win: Window, e: input.Event) -> Option<bool> needs { Host } {
+    let .Key { code, phase, state, .. } = e else { return .None }
+    // macOS only says that a modifier changed, and gives the new state.
+    if std.os.target() is .MacOs { return if phase == .Other && (code == 0x38 || code == 0x3c) { .Some(state & 0x2_0000 != 0) } else { .None } }
+    if std.os.target() is .Windows { return if code == 0x10 { .Some(phase == .Down) } else { .None } }
+    if std.os.target() is .Linux && win.native is .X11 { window, .. } { return x11_text.shift(window.native().0, e) }
     .None
 }
 

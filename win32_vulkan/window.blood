@@ -32,6 +32,8 @@ pub fn Window.upload(mut win: Window, slot: u64, move picture: paint.Bitmap) -> 
 pub fn Window.forget(mut win: Window, slot: u64) -> bool { win.renderer.forget(slot) }
 /// Keep a mesh for scenes across device loss. An empty one frees the slot.
 pub fn Window.mesh(mut win: Window, slot: u64, move m: gfx.Mesh) -> bool { win.renderer.mesh(slot, move m) }
+pub fn Window.hold_pointer(win: Window, on: bool) -> bool needs { win32.Win } { win.window.hold_pointer(on) }
+pub fn Window.pointer_drift(win: Window) -> (f32, f32) needs { win32.Win } { win.window.pointer_drift() }
 pub fn Window.report(win: Window) -> gfx.Report needs { gfx.Driver } { win.renderer.report() }
 /// Keep a crowd for scenes across device loss. An empty one frees the slot.
 pub fn Window.crowd(mut win: Window, slot: u64, move spots: Vec<gfx.Spot>) -> bool { win.renderer.crowd(slot, move spots) }

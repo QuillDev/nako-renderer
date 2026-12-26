@@ -19,6 +19,15 @@ pub extern service Xlib {
     @target(os: "linux") fn resource(d: u64, program: std.ffi.CStr, option: std.ffi.CStr) -> u64 = "XGetDefault";
     @target(os: "linux") fn detectable_repeat(d: u64, enabled: i32, mut supported: i32) -> i32 = "XkbSetDetectableAutoRepeat";
 
+    @target(os: "linux") fn grab(d: u64, window: u64, owner: i32, mask: u32, pointer: i32, keyboard: i32, inside: u64, cursor: u64, time: u64) -> i32 = "XGrabPointer";
+    @target(os: "linux") fn ungrab(d: u64, time: u64) -> i32 = "XUngrabPointer";
+    @target(os: "linux") fn pointer(d: u64, window: u64, mut root: u64, mut child: u64, mut root_x: i32, mut root_y: i32, mut x: i32, mut y: i32, mut state: u32) -> i32 = "XQueryPointer";
+    @target(os: "linux") fn warp(d: u64, from: u64, to: u64, x: i32, y: i32, w: u32, h: u32, to_x: i32, to_y: i32) -> i32 = "XWarpPointer";
+    @target(os: "linux") fn bits(d: u64, window: u64, @ptr data: [u8], w: u32, h: u32) -> u64 = "XCreateBitmapFromData";
+    @target(os: "linux") fn drop_bits(d: u64, bits: u64) -> i32 = "XFreePixmap";
+    @target(os: "linux") fn cursor(d: u64, source: u64, mask: u64, @ptr ink: [u64], @ptr back: [u64], x: u32, y: u32) -> u64 = "XCreatePixmapCursor";
+    @target(os: "linux") fn drop_cursor(d: u64, cursor: u64) -> i32 = "XFreeCursor";
+
     @target(os: "linux") fn visual(d: u64, screen: i32) -> u64 = "XDefaultVisual";
     @target(os: "linux") fn depth(d: u64, screen: i32) -> u32 = "XDefaultDepth";
     @target(os: "linux") fn gc(d: u64, screen: i32) -> u64 = "XDefaultGC";

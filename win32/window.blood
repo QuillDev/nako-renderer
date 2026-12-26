@@ -72,6 +72,29 @@ pub fn Window.scale(win: Window) -> f32 {
     std.hot.with_box<Queue, f32>(win.queue) { q => q.dpi.to_f32() / 96.0 }
 }
 
+/// The middle of the window, on the screen.
+priv fn Window.middle(win: Window) -> Option<Point> needs { Win } {
+    let (w, h) = win.size() ?? return .None
+    let p = Point { x: (w / 2).to_i32(), y: (h / 2).to_i32() }
+    if Win.to_screen(win.handle, mut p) == 0 { .None } else { .Some(p) }
+}
+/// Hides the pointer and keeps it in the window, or gives it back. Call it once for each change.
+pub fn Window.hold_pointer(win: Window, on: bool) -> bool needs { Win } {
+    if !on { let _ = Win.show_pointer(1); return true }
+    let .Some(p) = win.middle() else { return false }
+    if Win.set_pointer(p.x, p.y) == 0 { return false }
+    let _ = Win.show_pointer(0)
+    true
+}
+/// How far a held pointer went since the last call, in pixels.
+pub fn Window.pointer_drift(win: Window) -> (f32, f32) needs { Win } {
+    let .Some(p) = win.middle() else { return (0.0, 0.0) }
+    let now = p
+    if Win.pointer(mut now) == 0 { return (0.0, 0.0) }
+    if now.x != p.x || now.y != p.y { let _ = Win.set_pointer(p.x, p.y) }
+    ((now.x - p.x).to_f32(), (now.y - p.y).to_f32())
+}
+
 /// Borrow the module and window handles for a native graphics surface.
 pub fn Window.native(win: Window) -> (u64, u64) { (win.instance, win.handle) }
 
