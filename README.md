@@ -37,6 +37,7 @@ The layers are `vulkan.Renderer`, `metal.Renderer`, `webgl.Renderer` and `gfx.Dr
 | Images | Tested, software driver | Tested before, under Wine | Tested before, in the emulator | Tested before | Tested with the scene picture only | Tested |
 | Meshes, depth and pictures | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Cel shading and outlines | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
+| Meshes bent by joints | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Smoothed 3D edges | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Not supported |
 
 ## One desktop app on Windows, Linux and macOS
