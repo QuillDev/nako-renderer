@@ -1,0 +1,68 @@
+namespace gfx
+
+/// Looks down -Z from the origin, a quarter turn wide, from 1 to 100.
+priv fn ahead() -> Scene {
+    let k = 100.0f32 / -99.0
+    Scene { view_proj: [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, k, -1.0, 0.0, 0.0, k, 0.0], sun: [0.0, 0.0, 1.0, 0.0], background: [0.0, 0.0, 0.0, 1.0], w: 9, h: 9 }
+}
+priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+priv fn tile() -> Mesh {
+    let points = [MeshPoint { pos: [p[0], p[1], 0.0], normal: [0.0, 0.0, 1.0] } for p in [[-1.0f32, -1.0f32], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]]
+    Mesh { points: move points, indices: [0, 1, 2, 0, 2, 3] }
+}
+priv fn crowd() -> CrowdDraw { CrowdDraw { crowd: 0, details: [Detail { mesh: 0 }], inst: MeshInst { model: STILL } } }
+
+test "sight keeps what reaches into the view and drops what doesn't" {
+    let s = ahead().sight()
+    assert s.has(Ball { at: [0.0, 0.0, -10.0], r: 1.0 })
+    assert s.has(Ball { at: [11.0, 0.0, -10.0], r: 1.0 })
+    assert !s.has(Ball { at: [12.0, 0.0, -10.0], r: 1.0 })
+    assert !s.has(Ball { at: [0.0, 0.0, 10.0], r: 1.0 })
+    assert !s.has(Ball { at: [0.0, 0.0, -102.0], r: 1.0 })
+}
+
+test "something twice as far covers half as much, wherever the viewer stands" {
+    let moved = ahead()
+    // The same view from (5, 0, 0).
+    moved.view_proj[12] = -5.0
+    let s = moved.sight()
+    assert near(s.eye[0], 5.0) && near(s.eye[1], 0.0) && near(s.eye[2], 0.0)
+    assert near(s.share(Ball { at: [5.0, 0.0, -11.0], r: 1.0 }), 0.1)
+    assert near(s.share(Ball { at: [5.0, 0.0, -21.0], r: 1.0 }), 0.05)
+}
+
+test "each thing in a crowd stands, turns and is coloured on its own" {
+    let s = ahead()
+    s.crowds.push(crowd())
+    let red = Spot { at: [-2.0, 0.0, -4.0], color: 0xff00_00ff }
+    // Turned a quarter around Z, the wide one stands tall.
+    let green = Spot { at: [2.0, 0.0, -4.0], color: 0xff00_ff00, size: [3.0, 0.5, 1.0], turn: [0.0, 0.0, 0.70710678, 0.70710678] }
+    let b = s.raster([tile()], [], [[red, green]])
+    assert at(b, 2, 4) == [255u8, 0, 0, 255] && at(b, 2, 1) == [0u8, 0, 0, 255]
+    assert at(b, 6, 4) == [0u8, 255, 0, 255] && at(b, 6, 2) == [0u8, 255, 0, 255] && at(b, 8, 4) == [0u8, 0, 0, 255]
+}
+
+test "far things take the coarser mesh, and the smallest aren't drawn" {
+    let small = tile()
+    for i in 0..4u64 { small.points[i].pos[0] = small.points[i].pos[0] * 0.1 }
+    let s = ahead()
+    let own = crowd()
+    own.details = [Detail { mesh: 0, least: 0.5 }, Detail { mesh: 1, least: 0.2 }]
+    s.crowds.push(move own)
+    let meshes = [small, tile()]
+    // Only the coarse one is wide enough to reach the pixel beside the middle.
+    assert at(s.raster(meshes, [], [[Spot { at: [0.0, 0.0, -2.0] }]]), 5, 4) == [0u8, 0, 0, 255]
+    assert at(s.raster(meshes, [], [[Spot { at: [0.0, 0.0, -4.5] }]]), 5, 4) != [0u8, 0, 0, 255]
+    assert at(s.raster(meshes, [], [[Spot { at: [0.0, 0.0, -60.0] }]]), 4, 4) == [0u8, 0, 0, 255]
+}
+
+test "changing one thing sends only that one" {
+    let r = Resources.new()
+    assert r.crowd(3, [Spot { at: [i.to_f32(), 0.0, 0.0] } for i in 0..1000u64])
+    r.synced()
+    assert r.respot(3, 10, [Spot { at: [0.0, 9.0, 0.0] }]) && r.respot(3, 11, [Spot { at: [0.0, 9.0, 0.0] }])
+    assert !r.respot(3, 1000, [Spot { at: [0.0; 3] }])
+    let u = r.crowd_updates()
+    assert u.len() == 1 && u[0].crowd == 3 && u[0].from == 10 && u[0].to == 12 && !u[0].whole
+    assert r.crowds()[3][11].at[1] == 9.0 && r.crowds()[3][12].at[1] == 0.0
+}

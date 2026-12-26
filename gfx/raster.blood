@@ -75,7 +75,7 @@ fn stored(v: f32) -> u8 {
 struct Sheet { w: u64, h: u64, depth: Vec<f32>, out: paint.Bitmap, linear: [f32; 256] }
 
 /// The scene as an opaque picture. Meshes and pictures go by slot, and an empty one is skipped or white.
-pub fn Scene.raster(s: Scene, meshes: [Mesh], pictures: [paint.Bitmap]) -> paint.Bitmap {
+pub fn Scene.raster(s: Scene, meshes: [Mesh], pictures: [paint.Bitmap], crowds: [Vec<Spot>]) -> paint.Bitmap {
     let (w, h) = (s.w.to_u64(), s.h.to_u64())
     let linear: [f32; 256] = [0.0; 256]
     for i in 0..256u64 { linear[i] = paint.from_srgb(i.to_f32() / 255.0) }
@@ -83,18 +83,31 @@ pub fn Scene.raster(s: Scene, meshes: [Mesh], pictures: [paint.Bitmap]) -> paint
     let back = [stored(s.background[0]), stored(s.background[1]), stored(s.background[2]), 255u8]
     for _ in 0..w * h { for c in 0..4u64 { px.push(back[c]) } }
     let sheet = Sheet { w, h, depth: Vec.filled(w * h, 1.0), out: paint.Bitmap { w, h, px: move px }, linear }
+    let sight = s.sight()
     for outline in [false, true] {
-        for d in s.draws {
-            if d.mesh >= meshes.len() || outline && !d.outlined { continue }
-            let m = meshes[d.mesh]
-            let corners = [place(if d.pose is .Some(i) { bent(p, s.poses[i]) } else { p }, d.inst.model, s.view_proj, if outline { p.edge } else { 0.0 }) for p in m.points]
-            for i in 0..m.indices.len() / 3 {
-                sheet.clip([corners[m.indices[i * 3].to_u64()], corners[m.indices[i * 3 + 1].to_u64()], corners[m.indices[i * 3 + 2].to_u64()]], d, s.sun, outline, pictures)
+        for d in s.draws { sheet.mesh(s, d, outline, meshes, pictures) }
+        for c in s.crowds {
+            if c.crowd >= crowds.len() || c.details[0].mesh >= meshes.len() || outline && !c.outlined { continue }
+            let size = meshes[c.details[0].mesh].ball()
+            for one in crowds[c.crowd] {
+                let ball = one.ball(size)
+                if !sight.has(ball) { continue }
+                let .Some(i) = detail(c.details, sight.share(ball)) else { continue }
+                sheet.mesh(s, MeshDraw { mesh: c.details[i].mesh, inst: one.inst(c.inst), picture: c.picture, shade_picture: c.shade_picture, outlined: c.outlined }, outline, meshes, pictures)
             }
         }
     }
     let Sheet { out, .. } = sheet
     out
+}
+
+fn Sheet.mesh(mut t: Sheet, s: Scene, d: MeshDraw, outline: bool, meshes: [Mesh], pictures: [paint.Bitmap]) {
+    if d.mesh >= meshes.len() || outline && !d.outlined { return }
+    let m = meshes[d.mesh]
+    let corners = [place(if d.pose is .Some(i) { bent(p, s.poses[i]) } else { p }, d.inst.model, s.view_proj, if outline { p.edge } else { 0.0 }) for p in m.points]
+    for i in 0..m.indices.len() / 3 {
+        t.clip([corners[m.indices[i * 3].to_u64()], corners[m.indices[i * 3 + 1].to_u64()], corners[m.indices[i * 3 + 2].to_u64()]], d, s.sun, outline, pictures)
+    }
 }
 
 /// Cuts away what is nearer than depth 0.

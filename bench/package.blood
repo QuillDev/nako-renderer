@@ -1,0 +1,9 @@
+/// Measures how fast a scene draws, without a window.
+Package {
+    name: "bench"
+    version: "0.1.0"
+    entry: "bench.main"
+    caps: [.Stdio, .Env]
+    deps: [ Dep { name: "gfx" }, Dep { name: "paint" }, Dep { name: "vulkan", allow_ffi: true } ]
+    ffi: Ffi {}
+}

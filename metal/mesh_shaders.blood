@@ -8,6 +8,10 @@ const MESH_SOURCE: str = """
 
 using metal::uint;
 
+struct _mslBufferSizes {
+    uint size3;
+};
+
 struct Scene {
     metal::float4x4 view_proj;
     metal::float4 sun;
@@ -19,12 +23,20 @@ struct Draw {
     metal::float4 edge;
     metal::float4 toon;
 };
-struct type_3 {
+struct Spot {
+    metal::packed_float3 at;
+    uint color;
+    metal::float4 turn;
+    metal::packed_float3 size;
+    uint shade;
+};
+struct type_5 {
     metal::float4x4 inner[256];
 };
 struct Pose {
-    type_3 joints;
+    type_5 joints;
 };
+typedef Spot type_6[1];
 struct Corner {
     metal::float3 pos;
     metal::float3 normal;
@@ -41,41 +53,106 @@ struct Point {
     float shift;
     char _pad4[4];
 };
+struct Member {
+    metal::float4 at;
+    metal::float3 normal;
+    metal::float2 uv;
+    float shift;
+    char _pad4[4];
+    metal::float3 color;
+    metal::float3 shade;
+};
+struct Own {
+    metal::packed_float3 at;
+    uint color;
+    metal::float4 turn;
+    metal::packed_float3 size;
+    uint shade;
+};
 
 metal::uint4 naga_f2u32(metal::float4 value) {
     return static_cast<metal::uint4>(metal::clamp(value, 0.0, 4294967000.0));
 }
 
 Point place(
-    Corner c_2,
+    Corner c_6,
     float grow,
     constant Scene& scene,
     constant Draw& item,
     constant Pose& pose
 ) {
     metal::float4x4 m = item.model;
-    metal::uint4 j = naga_f2u32(c_2.joints);
-    metal::float4 w = c_2.weights;
+    metal::uint4 j = naga_f2u32(c_6.joints);
+    metal::float4 w = c_6.weights;
     metal::float4x4 _e12 = pose.joints.inner[j.x];
     metal::float4x4 _e19 = pose.joints.inner[j.y];
     metal::float4x4 _e27 = pose.joints.inner[j.z];
     metal::float4x4 _e35 = pose.joints.inner[j.w];
-    metal::float4x4 bend = (((_e12 * c_2.weights.x) + (_e19 * c_2.weights.y)) + (_e27 * c_2.weights.z)) + (_e35 * c_2.weights.w);
-    float rest = 1.0 - (((c_2.weights.x + c_2.weights.y) + c_2.weights.z) + c_2.weights.w);
-    metal::float3 pos = (bend * metal::float4(c_2.pos, 1.0)).xyz + (c_2.pos * rest);
-    metal::float3 normal = (bend * metal::float4(c_2.normal, 0.0)).xyz + (c_2.normal * rest);
-    metal::float3 n = metal::normalize(((m[0].xyz * (normal.x / metal::dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (normal.y / metal::dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (normal.z / metal::dot(m[2].xyz, m[2].xyz))));
+    metal::float4x4 bend = (((_e12 * c_6.weights.x) + (_e19 * c_6.weights.y)) + (_e27 * c_6.weights.z)) + (_e35 * c_6.weights.w);
+    float rest = 1.0 - (((c_6.weights.x + c_6.weights.y) + c_6.weights.z) + c_6.weights.w);
+    metal::float3 pos = (bend * metal::float4(c_6.pos, 1.0)).xyz + (c_6.pos * rest);
+    metal::float3 normal_1 = (bend * metal::float4(c_6.normal, 0.0)).xyz + (c_6.normal * rest);
+    metal::float3 n = metal::normalize(((m[0].xyz * (normal_1.x / metal::dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (normal_1.y / metal::dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (normal_1.z / metal::dot(m[2].xyz, m[2].xyz))));
     metal::float3 world = (m * metal::float4(pos, 1.0)).xyz + (n * grow);
     metal::float4x4 _e105 = scene.view_proj;
-    return Point {_e105 * metal::float4(world, 1.0), n, c_2.uv, c_2.shift, {0, 0, 0, 0}};
+    return Point {_e105 * metal::float4(world, 1.0), n, c_6.uv, c_6.shift, {0, 0, 0, 0}};
+}
+
+metal::float3 toon(
+    metal::float3 normal,
+    bool front_2,
+    float shift,
+    metal::float3 dark,
+    metal::float3 lit,
+    constant Scene& scene,
+    constant Draw& item
+) {
+    metal::float3 n_1 = metal::normalize(normal) * (front_2 ? 1.0 : -1.0);
+    float _e13 = item.toon.y;
+    float soft = metal::max(1.0 - _e13, 0.001);
+    metal::float4 _e20 = scene.sun;
+    float _e26 = item.toon.x;
+    float amount = metal::clamp((((metal::dot(n_1, _e20.xyz) + _e26) + shift) + soft) / (2.0 * soft), 0.0, 1.0);
+    return metal::mix(dark, lit, amount);
+}
+
+metal::float3 turned(
+    metal::float4 q,
+    metal::float3 p_3
+) {
+    metal::float3 t = 2.0 * metal::cross(q.xyz, p_3);
+    return (p_3 + (t * q.w)) + metal::cross(q.xyz, t);
+}
+
+metal::float3 linear(
+    uint c_7
+) {
+    metal::float3 v = metal::unpack_unorm4x8_to_float(c_7).xyz;
+    return metal::mix(v / metal::float3(12.92), metal::pow((v + metal::float3(0.055)) / metal::float3(1.055), metal::float3(2.4)), metal::step(metal::float3(0.04045), v));
+}
+
+Member join(
+    Corner c_8,
+    Spot s,
+    float grow_1,
+    constant Scene& scene
+) {
+    metal::float3 _e7 = turned(s.turn, c_8.normal / s.size);
+    metal::float3 n_2 = metal::normalize(_e7);
+    metal::float3 _e14 = turned(s.turn, c_8.pos * s.size);
+    metal::float3 world_1 = (s.at + _e14) + (n_2 * grow_1);
+    metal::float4x4 _e20 = scene.view_proj;
+    metal::float3 _e27 = linear(s.color);
+    metal::float3 _e29 = linear(s.shade);
+    return Member {_e20 * metal::float4(world_1, 1.0), n_2, c_8.uv, c_8.shift, {0, 0, 0, 0}, _e27, _e29};
 }
 
 struct mesh_vsInput {
     metal::float3 pos [[attribute(0)]];
-    metal::float3 normal [[attribute(1)]];
+    metal::float3 normal_1 [[attribute(1)]];
     metal::float2 uv [[attribute(2)]];
     float edge [[attribute(3)]];
-    float shift [[attribute(4)]];
+    float shift_1 [[attribute(4)]];
     metal::float4 joints [[attribute(5)]];
     metal::float4 weights [[attribute(6)]];
 };
@@ -91,7 +168,7 @@ vertex mesh_vsOutput mesh_vs(
 , constant Draw& item [[buffer(1)]]
 , constant Pose& pose [[buffer(2)]]
 ) {
-    const Corner c = { varyings.pos, varyings.normal, varyings.uv, varyings.edge, varyings.shift, varyings.joints, varyings.weights };
+    const Corner c = { varyings.pos, varyings.normal_1, varyings.uv, varyings.edge, varyings.shift_1, varyings.joints, varyings.weights };
     Point _e2 = place(c, 0.0, scene, item, pose);
     const auto _tmp = _e2;
     return mesh_vsOutput { _tmp.at, _tmp.normal, _tmp.uv, _tmp.shift };
@@ -100,10 +177,10 @@ vertex mesh_vsOutput mesh_vs(
 
 struct edge_vsInput {
     metal::float3 pos [[attribute(0)]];
-    metal::float3 normal [[attribute(1)]];
+    metal::float3 normal_1 [[attribute(1)]];
     metal::float2 uv [[attribute(2)]];
     float edge [[attribute(3)]];
-    float shift [[attribute(4)]];
+    float shift_1 [[attribute(4)]];
     metal::float4 joints [[attribute(5)]];
     metal::float4 weights [[attribute(6)]];
 };
@@ -119,7 +196,7 @@ vertex edge_vsOutput edge_vs(
 , constant Draw& item [[buffer(1)]]
 , constant Pose& pose [[buffer(2)]]
 ) {
-    const Corner c_1 = { varyings_1.pos, varyings_1.normal, varyings_1.uv, varyings_1.edge, varyings_1.shift, varyings_1.joints, varyings_1.weights };
+    const Corner c_1 = { varyings_1.pos, varyings_1.normal_1, varyings_1.uv, varyings_1.edge, varyings_1.shift_1, varyings_1.joints, varyings_1.weights };
     Point _e2 = place(c_1, c_1.edge, scene, item, pose);
     const auto _tmp_1 = _e2;
     return edge_vsOutput { _tmp_1.at, _tmp_1.normal, _tmp_1.uv, _tmp_1.shift };
@@ -127,9 +204,9 @@ vertex edge_vsOutput edge_vs(
 
 
 struct mesh_fsInput {
-    metal::float3 normal [[user(loc0), center_perspective]];
+    metal::float3 normal_1 [[user(loc0), center_perspective]];
     metal::float2 uv [[user(loc1), center_perspective]];
-    float shift [[user(loc2), center_perspective]];
+    float shift_1 [[user(loc2), center_perspective]];
 };
 struct mesh_fsOutput {
     metal::float4 member_2 [[color(0)]];
@@ -145,28 +222,25 @@ fragment mesh_fsOutput mesh_fs(
 , metal::texture2d<float, metal::access::sample> shade_map [[texture(1)]]
 , metal::sampler shade_samp [[sampler(1)]]
 ) {
-    const Point p = { at, varyings_2.normal, varyings_2.uv, varyings_2.shift };
+    const Point p = { at, varyings_2.normal_1, varyings_2.uv, varyings_2.shift_1 };
     Draw d = item;
     metal::float2 uv = metal::fract(p.uv);
     metal::float4 _e9 = color_map.sample(color_samp, uv, metal::level(0.0));
-    metal::float4 lit = _e9 * d.color;
-    if (lit.w < 0.5) {
+    metal::float4 lit_1 = _e9 * d.color;
+    if (lit_1.w < 0.5) {
         metal::discard_fragment();
     }
     metal::float4 _e18 = shade_map.sample(shade_samp, uv, metal::level(0.0));
-    metal::float3 dark = _e18.xyz * d.shade.xyz;
-    metal::float3 n_1 = metal::normalize(p.normal) * (front ? 1.0 : -1.0);
-    float soft = metal::max(1.0 - d.toon.y, 0.001);
-    metal::float4 _e37 = scene.sun;
-    float amount = metal::clamp((((metal::dot(n_1, _e37.xyz) + d.toon.x) + p.shift) + soft) / (2.0 * soft), 0.0, 1.0);
-    return mesh_fsOutput { metal::float4(metal::mix(dark, lit.xyz, amount), 1.0) };
+    metal::float3 dark_1 = _e18.xyz * d.shade.xyz;
+    metal::float3 _e26 = toon(p.normal, front, p.shift, dark_1, lit_1.xyz, scene, item);
+    return mesh_fsOutput { metal::float4(_e26, 1.0) };
 }
 
 
 struct edge_fsInput {
-    metal::float3 normal [[user(loc0), center_perspective]];
+    metal::float3 normal_1 [[user(loc0), center_perspective]];
     metal::float2 uv [[user(loc1), center_perspective]];
-    float shift [[user(loc2), center_perspective]];
+    float shift_1 [[user(loc2), center_perspective]];
 };
 struct edge_fsOutput {
     metal::float4 member_3 [[color(0)]];
@@ -176,8 +250,178 @@ fragment edge_fsOutput edge_fs(
 , metal::float4 at_1 [[position]]
 , constant Draw& item [[buffer(1)]]
 ) {
-    const Point p_1 = { at_1, varyings_3.normal, varyings_3.uv, varyings_3.shift };
+    const Point p_1 = { at_1, varyings_3.normal_1, varyings_3.uv, varyings_3.shift_1 };
     metal::float4 _e3 = item.edge;
     return edge_fsOutput { metal::float4(_e3.xyz, 1.0) };
+}
+
+
+struct crowd_vsInput {
+    metal::float3 pos [[attribute(0)]];
+    metal::float3 normal_1 [[attribute(1)]];
+    metal::float2 uv [[attribute(2)]];
+    float edge [[attribute(3)]];
+    float shift_1 [[attribute(4)]];
+    metal::float4 joints [[attribute(5)]];
+    metal::float4 weights [[attribute(6)]];
+    uint i [[attribute(7)]];
+};
+struct crowd_vsOutput {
+    metal::float4 at [[position]];
+    metal::float3 normal [[user(loc0), center_perspective]];
+    metal::float2 uv [[user(loc1), center_perspective]];
+    float shift [[user(loc2), center_perspective]];
+    metal::float3 color [[user(loc3), flat]];
+    metal::float3 shade [[user(loc4), flat]];
+};
+vertex crowd_vsOutput crowd_vs(
+  crowd_vsInput varyings_4 [[stage_in]]
+, constant Scene& scene [[buffer(0)]]
+, device type_6 const& spots [[buffer(4)]]
+, constant _mslBufferSizes& _buffer_sizes [[buffer(5)]]
+) {
+    const Corner c_2 = { varyings_4.pos, varyings_4.normal_1, varyings_4.uv, varyings_4.edge, varyings_4.shift_1, varyings_4.joints, varyings_4.weights };
+    const auto i = varyings_4.i;
+    Spot _e4 = spots[i];
+    Member _e6 = join(c_2, _e4, 0.0, scene);
+    const auto _tmp_2 = _e6;
+    return crowd_vsOutput { _tmp_2.at, _tmp_2.normal, _tmp_2.uv, _tmp_2.shift, _tmp_2.color, _tmp_2.shade };
+}
+
+
+struct crowd_edge_vsInput {
+    metal::float3 pos [[attribute(0)]];
+    metal::float3 normal_1 [[attribute(1)]];
+    metal::float2 uv [[attribute(2)]];
+    float edge [[attribute(3)]];
+    float shift_1 [[attribute(4)]];
+    metal::float4 joints [[attribute(5)]];
+    metal::float4 weights [[attribute(6)]];
+    uint i_1 [[attribute(7)]];
+};
+struct crowd_edge_vsOutput {
+    metal::float4 at [[position]];
+    metal::float3 normal [[user(loc0), center_perspective]];
+    metal::float2 uv [[user(loc1), center_perspective]];
+    float shift [[user(loc2), center_perspective]];
+    metal::float3 color [[user(loc3), flat]];
+    metal::float3 shade [[user(loc4), flat]];
+};
+vertex crowd_edge_vsOutput crowd_edge_vs(
+  crowd_edge_vsInput varyings_5 [[stage_in]]
+, constant Scene& scene [[buffer(0)]]
+, device type_6 const& spots [[buffer(4)]]
+, constant _mslBufferSizes& _buffer_sizes [[buffer(5)]]
+) {
+    const Corner c_3 = { varyings_5.pos, varyings_5.normal_1, varyings_5.uv, varyings_5.edge, varyings_5.shift_1, varyings_5.joints, varyings_5.weights };
+    const auto i_1 = varyings_5.i_1;
+    Spot _e4 = spots[i_1];
+    Member _e6 = join(c_3, _e4, c_3.edge, scene);
+    const auto _tmp_3 = _e6;
+    return crowd_edge_vsOutput { _tmp_3.at, _tmp_3.normal, _tmp_3.uv, _tmp_3.shift, _tmp_3.color, _tmp_3.shade };
+}
+
+
+struct crowd_own_vsInput {
+    metal::float3 pos [[attribute(0)]];
+    metal::float3 normal_1 [[attribute(1)]];
+    metal::float2 uv [[attribute(2)]];
+    float edge [[attribute(3)]];
+    float shift_1 [[attribute(4)]];
+    metal::float4 joints [[attribute(5)]];
+    metal::float4 weights [[attribute(6)]];
+    metal::float3 at [[attribute(7)]];
+    uint color [[attribute(8)]];
+    metal::float4 turn [[attribute(9)]];
+    metal::float3 size [[attribute(10)]];
+    uint shade [[attribute(11)]];
+};
+struct crowd_own_vsOutput {
+    metal::float4 at [[position]];
+    metal::float3 normal [[user(loc0), center_perspective]];
+    metal::float2 uv [[user(loc1), center_perspective]];
+    float shift [[user(loc2), center_perspective]];
+    metal::float3 color [[user(loc3), flat]];
+    metal::float3 shade [[user(loc4), flat]];
+};
+vertex crowd_own_vsOutput crowd_own_vs(
+  crowd_own_vsInput varyings_6 [[stage_in]]
+, constant Scene& scene [[buffer(0)]]
+) {
+    const Corner c_4 = { varyings_6.pos, varyings_6.normal_1, varyings_6.uv, varyings_6.edge, varyings_6.shift_1, varyings_6.joints, varyings_6.weights };
+    const Own o = { varyings_6.at, varyings_6.color, varyings_6.turn, varyings_6.size, varyings_6.shade };
+    Member _e9 = join(c_4, Spot {o.at, o.color, o.turn, o.size, o.shade}, 0.0, scene);
+    const auto _tmp_4 = _e9;
+    return crowd_own_vsOutput { _tmp_4.at, _tmp_4.normal, _tmp_4.uv, _tmp_4.shift, _tmp_4.color, _tmp_4.shade };
+}
+
+
+struct crowd_own_edge_vsInput {
+    metal::float3 pos [[attribute(0)]];
+    metal::float3 normal_1 [[attribute(1)]];
+    metal::float2 uv [[attribute(2)]];
+    float edge [[attribute(3)]];
+    float shift_1 [[attribute(4)]];
+    metal::float4 joints [[attribute(5)]];
+    metal::float4 weights [[attribute(6)]];
+    metal::float3 at [[attribute(7)]];
+    uint color [[attribute(8)]];
+    metal::float4 turn [[attribute(9)]];
+    metal::float3 size [[attribute(10)]];
+    uint shade [[attribute(11)]];
+};
+struct crowd_own_edge_vsOutput {
+    metal::float4 at [[position]];
+    metal::float3 normal [[user(loc0), center_perspective]];
+    metal::float2 uv [[user(loc1), center_perspective]];
+    float shift [[user(loc2), center_perspective]];
+    metal::float3 color [[user(loc3), flat]];
+    metal::float3 shade [[user(loc4), flat]];
+};
+vertex crowd_own_edge_vsOutput crowd_own_edge_vs(
+  crowd_own_edge_vsInput varyings_7 [[stage_in]]
+, constant Scene& scene [[buffer(0)]]
+) {
+    const Corner c_5 = { varyings_7.pos, varyings_7.normal_1, varyings_7.uv, varyings_7.edge, varyings_7.shift_1, varyings_7.joints, varyings_7.weights };
+    const Own o_1 = { varyings_7.at, varyings_7.color, varyings_7.turn, varyings_7.size, varyings_7.shade };
+    Member _e9 = join(c_5, Spot {o_1.at, o_1.color, o_1.turn, o_1.size, o_1.shade}, c_5.edge, scene);
+    const auto _tmp_5 = _e9;
+    return crowd_own_edge_vsOutput { _tmp_5.at, _tmp_5.normal, _tmp_5.uv, _tmp_5.shift, _tmp_5.color, _tmp_5.shade };
+}
+
+
+struct crowd_fsInput {
+    metal::float3 normal_1 [[user(loc0), center_perspective]];
+    metal::float2 uv [[user(loc1), center_perspective]];
+    float shift_1 [[user(loc2), center_perspective]];
+    metal::float3 color [[user(loc3), flat]];
+    metal::float3 shade [[user(loc4), flat]];
+};
+struct crowd_fsOutput {
+    metal::float4 member_8 [[color(0)]];
+};
+fragment crowd_fsOutput crowd_fs(
+  crowd_fsInput varyings_8 [[stage_in]]
+, metal::float4 at_2 [[position]]
+, bool front_1 [[front_facing]]
+, constant Scene& scene [[buffer(0)]]
+, constant Draw& item [[buffer(1)]]
+, metal::texture2d<float, metal::access::sample> color_map [[texture(0)]]
+, metal::sampler color_samp [[sampler(0)]]
+, metal::texture2d<float, metal::access::sample> shade_map [[texture(1)]]
+, metal::sampler shade_samp [[sampler(1)]]
+) {
+    const Member p_2 = { at_2, varyings_8.normal_1, varyings_8.uv, varyings_8.shift_1, {}, varyings_8.color, varyings_8.shade };
+    Draw d_1 = item;
+    metal::float2 uv_1 = metal::fract(p_2.uv);
+    metal::float4 _e9 = color_map.sample(color_samp, uv_1, metal::level(0.0));
+    metal::float4 lit_2 = _e9 * metal::float4(d_1.color.xyz * p_2.color, d_1.color.w);
+    if (lit_2.w < 0.5) {
+        metal::discard_fragment();
+    }
+    metal::float4 _e24 = shade_map.sample(shade_samp, uv_1, metal::level(0.0));
+    metal::float3 dark_2 = (_e24.xyz * d_1.shade.xyz) * p_2.shade;
+    metal::float3 _e34 = toon(p_2.normal, front_1, p_2.shift, dark_2, lit_2.xyz, scene, item);
+    return crowd_fsOutput { metal::float4(_e34, 1.0) };
 }
 """
