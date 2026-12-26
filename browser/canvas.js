@@ -43,8 +43,8 @@ function createMask(bytes) {
   return mask
 }
 
-export function createCanvas(canvas, pictures) {
-  const ctx = canvas.getContext('2d', { alpha: false })
+export function createCanvas(canvas, pictures, transparent = false) {
+  const ctx = canvas.getContext('2d', { alpha: transparent })
   if (!ctx) throw Error('This window needs a 2D canvas or WebGPU.')
   const text = createText(pictures, ctx), images = new Map()
   let nextImage = 1, mask, tile
@@ -89,7 +89,8 @@ export function createCanvas(canvas, pictures) {
       const clips = f.clips ?? new Float32Array(f.clip.bytes.buffer, f.clip.bytes.byteOffset, f.clip.bytes.length / 4)
       if (f.run) text.scale(scale)
       ctx.setTransform(f.run ? scale : canvas.width / w, 0, 0, f.run ? scale : canvas.height / h, 0, 0)
-      ctx.fillStyle = `rgb(${clear >>> 16 & 255} ${clear >>> 8 & 255} ${clear & 255})`
+      if (transparent) ctx.clearRect(0, 0, w, h)
+      ctx.fillStyle = `rgb(${clear >>> 16 & 255} ${clear >>> 8 & 255} ${clear & 255} / ${(clear >>> 24) / 255})`
       ctx.fillRect(0, 0, w, h)
       const quad = createQuadPainter(ctx, clips, f.quad.mem, scale)
       for (const [kind, first, count, id] of f.steps) {
