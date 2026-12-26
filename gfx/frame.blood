@@ -192,14 +192,15 @@ fn Frame.cut_flags(f: Frame, flags: u32, clip: simd<f32, 4>) -> paint.Clip {
     if flags & 32 != 0 { f.cut(flags >> 16) } else { paint.Clip { rect: clip } }
 }
 
-/// Replay untextured commands without a driver. For images and text use draw_with.
+/// Replay untextured commands without a driver. For images, text and scenes use draw_with.
 pub fn Frame.draw(f: Frame, mut p: paint.Surface, w: u32, h: u32) -> bool {
-    f.draw_with(mut p, w, h, [], [], f.argb)
+    f.draw_with(mut p, w, h, [], [], f.argb, [])
 }
 
 /// Explicit packed background overrides the frame clear for this replay.
-pub fn Frame.draw_with(f: Frame, mut p: paint.Surface, w: u32, h: u32, pictures: [paint.Bitmap], atlas: [u8], background: u32) -> bool {
+pub fn Frame.draw_with(f: Frame, mut p: paint.Surface, w: u32, h: u32, pictures: [paint.Bitmap], atlas: [u8], background: u32, meshes: [Mesh]) -> bool {
     if !p.begin(w, h, (f.w, f.h), f.scale, background) { return false }
+    let scene = if f.scene is .Some(own) { own.raster(meshes, pictures) } else { paint.Bitmap {} }
     for s in f.steps {
         for i in s.from..s.to {
             match s.what {
@@ -216,9 +217,10 @@ pub fn Frame.draw_with(f: Frame, mut p: paint.Surface, w: u32, h: u32, pictures:
                     p.triangle(paint.Triangle { a: t.a, b: t.b, c: t.c, ink_a: t.ink_a, ink_b: t.ink_b, ink_c: t.ink_c, flags: m[1] }, f.cut(m[0]))
                 }
                 IMAGE => {
-                    if s.slot >= pictures.len() { continue }
                     let m = f.images[i]
-                    p.image(paint.Image { rect: m.rect, uv: m.uv, tint: m.tint }, pictures[s.slot], f.cut_flags(m.flags, m.clip))
+                    let own = paint.Image { rect: m.rect, uv: m.uv, tint: m.tint }
+                    if s.slot == SCENE { p.image(own, scene, f.cut_flags(m.flags, m.clip)) }
+                    else if s.slot < pictures.len() { p.image(own, pictures[s.slot], f.cut_flags(m.flags, m.clip)) }
                 }
                 STROKE => {
                     let k = f.strokes[i]

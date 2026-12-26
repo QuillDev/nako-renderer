@@ -1,0 +1,162 @@
+/// Draws a scene without a graphics driver. The shading matches `mesh.wgsl`. Edges aren't smoothed.
+namespace gfx
+
+@derive(Copy)
+struct Corner { at: [f32; 4], normal: [f32; 3], uv: [f32; 2], shift: f32 }
+
+fn blend(a: Corner, b: Corner, t: f32) -> Corner {
+    let out = a
+    for i in 0..4u64 { out.at[i] = a.at[i] + (b.at[i] - a.at[i]) * t }
+    for i in 0..3u64 { out.normal[i] = a.normal[i] + (b.normal[i] - a.normal[i]) * t }
+    for i in 0..2u64 { out.uv[i] = a.uv[i] + (b.uv[i] - a.uv[i]) * t }
+    out.shift = a.shift + (b.shift - a.shift) * t
+    out
+}
+
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let n = std.f32.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    if n < 0.0000001 { v } else { [v[0] / n, v[1] / n, v[2] / n] }
+}
+
+fn place(p: MeshPoint, m: [f32; 16], view: [f32; 16], grow: f32) -> Corner {
+    let n: [f32; 3] = [0.0; 3]
+    for c in 0..3u64 {
+        let long = m[c * 4] * m[c * 4] + m[c * 4 + 1] * m[c * 4 + 1] + m[c * 4 + 2] * m[c * 4 + 2]
+        for r in 0..3u64 { n[r] = n[r] + m[c * 4 + r] * p.normal[c] / long }
+    }
+    n = unit(n)
+    let w: [f32; 3] = [0.0; 3]
+    for r in 0..3u64 { w[r] = m[r] * p.pos[0] + m[4 + r] * p.pos[1] + m[8 + r] * p.pos[2] + m[12 + r] + n[r] * grow }
+    let at: [f32; 4] = [0.0; 4]
+    for r in 0..4u64 { at[r] = view[r] * w[0] + view[4 + r] * w[1] + view[8 + r] * w[2] + view[12 + r] }
+    Corner { at, normal: n, uv: p.uv, shift: p.shift }
+}
+
+/// Straight-alpha linear colour, smoothed between texels.
+fn sample(b: paint.Bitmap, linear: [f32; 256], uv: [f32; 2]) -> [f32; 4] {
+    let x = std.f32.clamp((uv[0] - std.f32.floor(uv[0])) * b.w.to_f32() - 0.5, 0.0, (b.w - 1).to_f32())
+    let y = std.f32.clamp((uv[1] - std.f32.floor(uv[1])) * b.h.to_f32() - 0.5, 0.0, (b.h - 1).to_f32())
+    let (x0, y0) = (x.to_u64(), y.to_u64())
+    let (x1, y1) = (std.num.min(x0 + 1, b.w - 1), std.num.min(y0 + 1, b.h - 1))
+    let (fx, fy) = (x - x0.to_f32(), y - y0.to_f32())
+    let out: [f32; 4] = [0.0; 4]
+    for (i, j, k) in [(x0, y0, (1.0 - fx) * (1.0 - fy)), (x1, y0, fx * (1.0 - fy)), (x0, y1, (1.0 - fx) * fy), (x1, y1, fx * fy)] {
+        if k == 0.0 { continue }
+        let at = (j * b.w + i) * 4
+        for c in 0..3u64 { out[c] = out[c] + linear[b.px[at + c].to_u64()] * k }
+        out[3] = out[3] + b.px[at + 3].to_f32() / 255.0 * k
+    }
+    out
+}
+
+fn stored(v: f32) -> u8 {
+    let c = std.f32.clamp(v, 0.0, 1.0)
+    std.f32.round((if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f32.pow(c, 0.41666667) - 0.055 }) * 255.0).to_u8()
+}
+
+struct Sheet { w: u64, h: u64, depth: Vec<f32>, out: paint.Bitmap, linear: [f32; 256] }
+
+/// The scene as an opaque picture. Meshes and pictures go by slot, and an empty one is skipped or white.
+pub fn Scene.raster(s: Scene, meshes: [Mesh], pictures: [paint.Bitmap]) -> paint.Bitmap {
+    let (w, h) = (s.w.to_u64(), s.h.to_u64())
+    let linear: [f32; 256] = [0.0; 256]
+    for i in 0..256u64 { linear[i] = paint.from_srgb(i.to_f32() / 255.0) }
+    let px: Vec<u8> = Vec.with_capacity(w * h * 4)
+    let back = [stored(s.background[0]), stored(s.background[1]), stored(s.background[2]), 255u8]
+    for _ in 0..w * h { for c in 0..4u64 { px.push(back[c]) } }
+    let sheet = Sheet { w, h, depth: Vec.filled(w * h, 1.0), out: paint.Bitmap { w, h, px: move px }, linear }
+    for outline in [false, true] {
+        for d in s.draws {
+            if d.mesh >= meshes.len() || outline && !d.outlined { continue }
+            let m = meshes[d.mesh]
+            let corners = [place(p, d.inst.model, s.view_proj, if outline { p.edge } else { 0.0 }) for p in m.points]
+            for i in 0..m.indices.len() / 3 {
+                sheet.clip([corners[m.indices[i * 3].to_u64()], corners[m.indices[i * 3 + 1].to_u64()], corners[m.indices[i * 3 + 2].to_u64()]], d, s.sun, outline, pictures)
+            }
+        }
+    }
+    let Sheet { out, .. } = sheet
+    out
+}
+
+/// Cuts away what is nearer than depth 0.
+fn Sheet.clip(mut t: Sheet, tri: [Corner; 3], d: MeshDraw, sun: [f32; 4], outline: bool, pictures: [paint.Bitmap]) {
+    let kept: [Corner; 4] = [tri[0]; 4]
+    let n: u64 = 0
+    for i in 0..3u64 {
+        let (a, b) = (tri[i], tri[(i + 1) % 3])
+        if a.at[2] >= 0.0 { kept[n] = a; n += 1 }
+        if (a.at[2] >= 0.0) != (b.at[2] >= 0.0) { kept[n] = blend(a, b, a.at[2] / (a.at[2] - b.at[2])); n += 1 }
+    }
+    if n >= 3 { t.fill([kept[0], kept[1], kept[2]], d, sun, outline, pictures) }
+    if n == 4 { t.fill([kept[0], kept[2], kept[3]], d, sun, outline, pictures) }
+}
+
+/// The whole pixels three points reach, inside the picture.
+fn span(a: f32, b: f32, c: f32, most: u64) -> (u64, u64) {
+    let low = std.f32.floor(std.f32.min(a, std.f32.min(b, c)))
+    let high = std.f32.ceil(std.f32.max(a, std.f32.max(b, c)))
+    (std.f32.clamp(low, 0.0, most.to_f32()).to_u64(), std.f32.clamp(high, 0.0, most.to_f32()).to_u64())
+}
+
+fn Sheet.fill(mut t: Sheet, tri: [Corner; 3], d: MeshDraw, sun: [f32; 4], outline: bool, pictures: [paint.Bitmap]) {
+    let p: [[f32; 3]; 3] = [[0.0; 3]; 3]
+    for i in 0..3u64 {
+        let c = tri[i].at
+        if c[3] <= 0.0000001 { return }
+        p[i] = [(c[0] / c[3] + 1.0) * 0.5 * t.w.to_f32(), (1.0 - c[1] / c[3]) * 0.5 * t.h.to_f32(), c[2] / c[3]]
+        if !std.f32.is_finite(p[i][0]) || !std.f32.is_finite(p[i][1]) { return }
+    }
+    // Y points down here, so a triangle that faces the viewer has a negative area.
+    let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0])
+    if area == 0.0 { return }
+    let front = area < 0.0
+    if outline && front { return }
+    let (x0, x1) = span(p[0][0], p[1][0], p[2][0], t.w)
+    let (y0, y1) = span(p[0][1], p[1][1], p[2][1], t.h)
+    for y in y0..y1 { for x in x0..x1 {
+        let (px, py) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+        let k0 = ((p[1][0] - px) * (p[2][1] - py) - (p[1][1] - py) * (p[2][0] - px)) / area
+        let k1 = ((p[2][0] - px) * (p[0][1] - py) - (p[2][1] - py) * (p[0][0] - px)) / area
+        let k2 = 1.0 - k0 - k1
+        if k0 < 0.0 || k1 < 0.0 || k2 < 0.0 { continue }
+        let z = p[0][2] * k0 + p[1][2] * k1 + p[2][2] * k2
+        let at = y * t.w + x
+        if z < 0.0 || z >= t.depth[at] { continue }
+        let ink = if outline { Option.Some([d.inst.edge[0], d.inst.edge[1], d.inst.edge[2]]) } else {
+            let k = [k0 / tri[0].at[3], k1 / tri[1].at[3], k2 / tri[2].at[3]]
+            t.shade(tri, k, d, sun, front, pictures)
+        }
+        let .Some(rgb) = ink else { continue }
+        t.depth[at] = z
+        for c in 0..3u64 { t.out.px[at * 4 + c] = stored(rgb[c]) }
+    } }
+}
+
+/// Nothing where the picture is see-through. `k` holds each corner's share, before dividing by their sum.
+fn Sheet.shade(t: Sheet, tri: [Corner; 3], k: [f32; 3], d: MeshDraw, sun: [f32; 4], front: bool, pictures: [paint.Bitmap]) -> Option<[f32; 3]> {
+    let all = k[0] + k[1] + k[2]
+    let n: [f32; 3] = [0.0; 3]
+    let uv: [f32; 2] = [0.0; 2]
+    let shift = 0.0f32
+    for i in 0..3u64 {
+        let share = k[i] / all
+        for c in 0..3u64 { n[c] = n[c] + tri[i].normal[c] * share }
+        for c in 0..2u64 { uv[c] = uv[c] + tri[i].uv[c] * share }
+        shift += tri[i].shift * share
+    }
+    let lit = t.texel(d.picture, uv, pictures)
+    if lit[3] * d.inst.color[3] < 0.5 { return .None }
+    let dark = t.texel(d.shade_picture, uv, pictures)
+    n = unit(n)
+    let facing = (n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2]) * (if front { 1.0 } else { -1.0 })
+    let soft = std.f32.max(1.0 - d.inst.toon[1], 0.001)
+    let amount = std.f32.clamp((facing + d.inst.toon[0] + shift + soft) / (2.0 * soft), 0.0, 1.0)
+    let out: [f32; 3] = [0.0; 3]
+    for c in 0..3u64 { out[c] = dark[c] * d.inst.shade[c] * (1.0 - amount) + lit[c] * d.inst.color[c] * amount }
+    .Some(out)
+}
+
+fn Sheet.texel(t: Sheet, slot: Option<u64>, uv: [f32; 2], pictures: [paint.Bitmap]) -> [f32; 4] {
+    if slot is .Some(i) && i < pictures.len() && pictures[i].w != 0 { sample(pictures[i], t.linear, uv) } else { [1.0; 4] }
+}

@@ -2,6 +2,8 @@
 namespace vulkan
 
 const AT_DRAWS: u64 = 256
+/// Vulkan never asks for uniform offsets coarser than this.
+const DRAW_STEP: u64 = 256
 const DEPTH: u32 = 126
 const SAMPLES: u32 = 4
 
@@ -74,7 +76,7 @@ fn Gpu.make_stage(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
     }
     if g.stage.set_layout == 0 {
         let at = g.z.align(8)
-        for (slot, kind) in [(0u32, 6u32), (1, 7)] {
+        for (slot, kind) in [(0u32, 6u32), (1, 8)] {
             let _ = g.z.many([slot, kind, 1, 0x11])
             g.z.u64(0)
         }
@@ -88,13 +90,13 @@ fn Gpu.make_stage(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
         g.z.u32(0); g.z.u32(3); g.z.u64(list); g.z.u32(0); g.z.u64(0)
         g.stage.layout = g.make(g.find(c"vkCreatePipelineLayout")?, info)?
     }
-    if g.stage.lists.buffer == 0 { g.stage.lists = g.block(AT_DRAWS + gfx.MOST_DRAWS * std.mem.size_of<gfx.MeshInst>(), 0x30, 1)? }
+    if g.stage.lists.buffer == 0 { g.stage.lists = g.block(AT_DRAWS + gfx.MOST_DRAWS * DRAW_STEP, 0x10, 1)? }
     if g.stage.set == 0 {
         g.stage.set = g.new_set(g.stage.set_layout)?
         let at = g.z.list([g.stage.lists.buffer, 0, 80])
         g.point(g.stage.set, 0, 6, at)
-        let at = g.z.list([g.stage.lists.buffer, AT_DRAWS, gfx.MOST_DRAWS * std.mem.size_of<gfx.MeshInst>()])
-        g.point(g.stage.set, 1, 7, at)
+        let at = g.z.list([g.stage.lists.buffer, AT_DRAWS, std.mem.size_of<gfx.MeshInst>()])
+        g.point(g.stage.set, 1, 8, at)
     }
     if g.stage.white.image == 0 { g.stage.white = g.load_picture([255, 255, 255, 255], 1, 1, 4, RGBA)? }
     g.make_mesh_pipelines()?
@@ -193,7 +195,7 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
     let base = g.stage.lists.at
     put<f32>(base, s.view_proj)
     put<f32>(base + 64, s.sun)
-    for i in 0..s.draws.len() { put<gfx.MeshInst>(base + AT_DRAWS + i * std.mem.size_of<gfx.MeshInst>(), [s.draws[i].inst]) }
+    for i in 0..s.draws.len() { put<gfx.MeshInst>(base + AT_DRAWS + i * DRAW_STEP, [s.draws[i].inst]) }
     let c = s.background
     let clear = g.z.many([bits(c[0]), bits(c[1]), bits(c[2]), bits(c[3]), bits(1.0), 0, 0, 0])
     let info = g.z.start(43)
@@ -208,6 +210,7 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
     let hand = g.z.zeros(24)
     let buffer = g.z.zeros(8)
     let start = g.z.zeros(8)
+    let offset = g.z.zeros(8)
     if !g.stage.shapes.is_empty() {
         for kind in 0..2u64 {
             let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.pipelines[kind])
@@ -217,10 +220,11 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
                 if shape.count == 0 || kind == 1 && !d.outlined { continue }
                 put<u64>(hand, [g.stage.set, g.picture_or_white(d.picture), g.picture_or_white(d.shade_picture)])
                 put<u64>(buffer, [shape.block.buffer])
-                let _ = call(g.f.use_sets, g.commands, 0, g.stage.layout, 0, 3, hand, 0, 0)
+                put<u32>(offset, [(i * DRAW_STEP).to_u32()])
+                let _ = call(g.f.use_sets, g.commands, 0, g.stage.layout, 0, 3, hand, 1, offset)
                 let _ = call(g.stage.f.vertices, g.commands, 0, 1, buffer, start)
                 let _ = call(g.stage.f.indices, g.commands, shape.block.buffer, shape.indices_at, 1)
-                let _ = call(g.stage.f.draw, g.commands, shape.count, 1, 0, 0, i)
+                let _ = call(g.stage.f.draw, g.commands, shape.count, 1, 0, 0, 0)
             }
         }
     }
