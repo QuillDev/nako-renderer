@@ -346,10 +346,10 @@ fn Gpu.make_layouts(mut g: Gpu, set: u64, pipeline: u64, pool: u64) needs { std.
     let info = g.z.start(30)
     g.z.u32(0); g.z.u32(2); g.z.u64(list); g.z.u32(0); g.z.u64(0)
     g.layout = g.make(pipeline, info)?
-    // Each crowd takes two sets: one to pick who shows and one to draw them.
+    // Each crowd takes two sets: one to pick who shows and one to draw them. The depths take one more.
     let crowds = gfx.CROWDS.to_u32()
-    let most = (gfx.SCENE + 5).to_u32()
-    let sizes = g.z.many([0, most, 2, most, 6, 2 + crowds, 7, 7 + crowds * 4, 8, 2 + crowds * 3])
+    let most = (gfx.SCENE + 6).to_u32()
+    let sizes = g.z.many([0, most, 2, most, 6, 2 + crowds, 7, 8 + crowds * 6, 8, 3 + crowds * 3])
     let info = g.z.start(33)
     g.z.u32(1); g.z.u32(most + crowds * 2); g.z.u32(5); g.z.u64(sizes)
     g.pool = g.make(pool, info)?

@@ -8,13 +8,16 @@ const POSE_SLOT: u64 = 2
 const POINTS_SLOT: u64 = 3
 
 @derive(Copy)
-struct Shape { points: Object, indices: Object, count: u64, ball: gfx.Ball }
+struct Shape { points: Object, indices: Object, count: u64, ball: gfx.Ball, half: [f32; 4] }
 
 /// Everything the 3D pass keeps. Nothing is made until the first scene, apart from meshes.
 struct Stage {
     /// Meshes, their outlines, crowds and theirs.
     pipelines: [Option<Object>; 4] = [.None; 4]
-    picker: Option<Object> = .None
+    /// What picks, then what works out the depths, and where those go.
+    pickers: [Option<Object>; 3] = [.None; 3]
+    deep: Option<Object> = .None
+    deep_bytes: u64 = 0
     crowds: Vec<Crowd> = []
     depth_state: Option<Object> = .None
     sampler: Option<Object> = .None
@@ -33,7 +36,8 @@ fn drop_shape(own: Option<Shape>) needs { Metal } { if own is .Some(s) { Metal.r
 fn Stage.release(s: Stage) needs { Metal } {
     for own in s.shapes { drop_shape(own) }
     for own in s.crowds { drop_crowd(own) }
-    drop(s.picker)
+    for own in s.pickers { drop(own) }
+    drop(s.deep)
     for own in s.pipelines { drop(own) }
     for own in [s.depth_state, s.sampler, s.white, s.color, s.depth, s.shown] { drop(own) }
 }
@@ -75,8 +79,8 @@ fn mesh_pipeline(device: Object, library: Object, name: str, paint: str) -> Opti
 fn target(device: Object, format: u64, w: u32, h: u32, samples: u64) -> Option<Object> needs { Metal } {
     let desc = Metal.two_d(Metal.texture_desc(), format, w.to_u64(), h.to_u64(), 0)
     if samples > 1 { Metal.texture_type(desc, 4); Metal.texture_samples(desc, samples) }
-    // Drawn to and, for the finished picture, read by the frame. Only the GPU touches it.
-    Metal.usage(desc, if samples > 1 { 4 } else { 5 })
+    // Drawn to. The frame reads the finished picture, and `sum_depth` the depth. Only the GPU touches it.
+    Metal.usage(desc, if samples > 1 && format != DEPTH { 4 } else { 5 })
     Metal.storage(desc, 2)
     Metal.allocate(device, desc)
 }
@@ -91,7 +95,7 @@ fn Stage.prepare(mut s: Stage, device: Object, scene: gfx.Scene) -> bool needs {
             if s.pipelines[i].is_none() { return false }
         }
     }
-    if !scene.crowds.is_empty() && !s.prepare_picker(device) { return false }
+    if !scene.crowds.is_empty() && !s.prepare_pickers(device) { return false }
     if s.depth_state.is_none() {
         let desc = Metal.make(Metal.depth_desc()) ?? return false
         defer Metal.release(desc)
@@ -112,14 +116,19 @@ fn Stage.prepare(mut s: Stage, device: Object, scene: gfx.Scene) -> bool needs {
         s.white = .Some(tex)
     }
     if s.shown.is_none() || s.w != scene.w || s.h != scene.h {
-        for own in [s.color, s.depth, s.shown] { drop(own) }
+        for own in [s.color, s.depth, s.shown, s.deep] { drop(own) }
+        let (wide, high, all) = (scene.w.to_u64(), scene.h.to_u64(), 0u64)
+        while wide > 1 || high > 1 || all == 0 { wide = (wide + 1) / 2; high = (high + 1) / 2; all += wide * high }
+        s.deep_bytes = all * 4
+        // Only the card touches it.
+        s.deep = Metal.buffer(device, s.deep_bytes, 32)
         s.color = target(device, RGBA_SRGB, scene.w, scene.h, SAMPLES)
         s.depth = target(device, DEPTH, scene.w, scene.h, SAMPLES)
         s.shown = target(device, RGBA_SRGB, scene.w, scene.h, 1)
         s.w = scene.w
         s.h = scene.h
     }
-    s.depth_state.is_some() && s.sampler.is_some() && s.color.is_some() && s.depth.is_some() && s.shown.is_some()
+    s.depth_state.is_some() && s.sampler.is_some() && s.color.is_some() && s.depth.is_some() && s.shown.is_some() && s.deep.is_some()
 }
 
 fn Stage.load(mut s: Stage, device: Object, slot: u64, m: gfx.Mesh) -> bool needs { Metal } {
@@ -128,7 +137,7 @@ fn Stage.load(mut s: Stage, device: Object, slot: u64, m: gfx.Mesh) -> bool need
     if !m.points.is_empty() {
         let points = Metal.points(device, m.points, m.points.len() * std.mem.size_of<gfx.MeshPoint>(), 0) ?? return false
         let indices = Metal.indices(device, m.indices, m.indices.len() * 4, 0) ?? { Metal.release(points); return false }
-        next = .Some(Shape { points, indices, count: m.indices.len(), ball: m.ball() })
+        next = .Some(Shape { points, indices, count: m.indices.len(), ball: m.ball(), half: m.half(true) })
     }
     drop_shape(s.shapes[slot])
     s.shapes[slot] = next
@@ -137,27 +146,36 @@ fn Stage.load(mut s: Stage, device: Object, slot: u64, m: gfx.Mesh) -> bool need
 
 /// Goes in the command buffer ahead of the frame's own pass.
 fn Stage.encode(mut s: Stage, device: Object, commands: Object, scene: gfx.Scene, textures: [Option<Object>]) -> bool needs { Metal } {
-    if !s.pick(device, commands, scene) { return false }
-    let pass = Metal.pass(Metal.pass_desc())
-    let color = Metal.at(Metal.colors(pass), 0)
-    Metal.target(color, s.color ?? return false)
-    Metal.resolve(color, s.shown ?? return false)
-    Metal.load(color, 2) // clear
-    Metal.store(color, 2) // resolve
-    let c = scene.background
-    Metal.clear(color, Clear { red: c[0].to_f64(), green: c[1].to_f64(), blue: c[2].to_f64(), alpha: c[3].to_f64() })
-    let depth = Metal.depth(pass)
-    Metal.target(depth, s.depth ?? return false)
-    Metal.load(depth, 2)
-    Metal.store(depth, 0)
-    Metal.clear_depth(depth, 1.0)
-    let sampler = s.sampler ?? return false
-    let white = s.white ?? return false
-    let state = s.depth_state ?? return false
     let joints = scene.joints()
     let poses = Metal.floats(device, joints, joints.len() * 4, 0) ?? return false
     // The commands keep it until they finish.
     defer Metal.release(poses)
+    if !s.hides(scene) { return s.pick(device, commands, scene, 2) && s.draw_pass(commands, scene, textures, poses, 0) }
+    // What showed last frame most likely shows now and hides much of the rest.
+    s.pick(device, commands, scene, 0) && s.draw_pass(commands, scene, textures, poses, 1)
+        && s.sum_depth(commands) && s.pick(device, commands, scene, 1) && s.draw_pass(commands, scene, textures, poses, 2)
+}
+
+/// `which` is 0 to draw everything in one go, 1 up to where the depth is read and 2 from there on. The last only adds to the crowds.
+fn Stage.draw_pass(s: Stage, commands: Object, scene: gfx.Scene, textures: [Option<Object>], poses: Object, which: u64) -> bool needs { Metal } {
+    let pass = Metal.pass(Metal.pass_desc())
+    let color = Metal.at(Metal.colors(pass), 0)
+    Metal.target(color, s.color ?? return false)
+    if which != 1 { Metal.resolve(color, s.shown ?? return false) }
+    // 1 loads or stores, 2 clears or resolves.
+    let load: u64 = if which == 2 { 1 } else { 2 }
+    Metal.load(color, load)
+    Metal.store(color, if which == 1 { 1 } else { 2 })
+    let c = scene.background
+    Metal.clear(color, Clear { red: c[0].to_f64(), green: c[1].to_f64(), blue: c[2].to_f64(), alpha: c[3].to_f64() })
+    let depth = Metal.depth(pass)
+    Metal.target(depth, s.depth ?? return false)
+    Metal.load(depth, load)
+    Metal.store(depth, if which == 1 { 1 } else { 0 })
+    Metal.clear_depth(depth, 1.0)
+    let sampler = s.sampler ?? return false
+    let white = s.white ?? return false
+    let state = s.depth_state ?? return false
     let encoder = Metal.render(commands, pass) ?? return false
     Metal.select_depth(encoder, state)
     Metal.winding(encoder, 1) // counterclockwise
@@ -173,7 +191,7 @@ fn Stage.encode(mut s: Stage, device: Object, commands: Object, scene: gfx.Scene
         // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
         Metal.cull(encoder, kind)
         for d in scene.draws {
-            if s.shapes.is_empty() { continue }
+            if s.shapes.is_empty() || which == 2 { break }
             let .Some(shape) = s.shapes[d.mesh] else { continue }
             if kind == 1 && !d.outlined { continue }
             let size = std.mem.size_of<gfx.MeshInst>()

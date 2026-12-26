@@ -31,7 +31,7 @@ Package {
             "commandBuffer", "blitCommandEncoder", "endEncoding", "presentDrawable:", "commit", "waitUntilCompleted", "status"
             "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"
             "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", "newComputePipelineStateWithFunction:error:", "computeCommandEncoder"
-            "setComputePipelineState:", "setBuffer:offset:atIndex:", "setBytes:length:atIndex:"
+            "setComputePipelineState:", "setBuffer:offset:atIndex:", "setBytes:length:atIndex:", "setTexture:atIndex:"
             "dispatchThreadgroups:threadsPerThreadgroup:", "setStepFunction:", "drawIndexedPrimitives:indexType:indexBuffer:indexBufferOffset:indirectBuffer:indirectBufferOffset:"
         ]
     }

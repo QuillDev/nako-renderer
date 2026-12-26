@@ -12,13 +12,14 @@ const PICKED_SLOT: u64 = 6
 @derive(Copy)
 struct Change { spots: Object, at: u64, bytes: u64 }
 
-/// An empty slot has a count of 0.
-struct Crowd { count: u64 = 0, spots: Option<Object> = .None, picked: Option<Object> = .None, sent: Vec<Change> = [] }
+/// An empty slot has a count of 0. `seen` is whether each spot showed in the last frame.
+struct Crowd { count: u64 = 0, spots: Option<Object> = .None, picked: Option<Object> = .None, seen: Option<Object> = .None, sent: Vec<Change> = [] }
 
 fn drop_crowd(c: Crowd) needs { Metal } {
     for one in c.sent { Metal.release(one.spots) }
     drop(c.spots)
     drop(c.picked)
+    drop(c.seen)
 }
 
 fn Stage.load_crowd(mut s: Stage, device: Object, slot: u64, spots: [gfx.Spot]) -> bool needs { Metal } {
@@ -28,7 +29,9 @@ fn Stage.load_crowd(mut s: Stage, device: Object, slot: u64, spots: [gfx.Spot]) 
         let own = Metal.spots(device, spots, spots.len() * std.mem.size_of<gfx.Spot>(), 0) ?? return false
         // Only the card touches it.
         let picked = Metal.buffer(device, AT_SHOWN + gfx.MOST_DETAILS * spots.len() * 4, 32) ?? { Metal.release(own); return false }
-        next = Crowd { count: spots.len(), spots: .Some(own), picked: .Some(picked) }
+        let none: Vec<u32> = Vec.filled(spots.len(), 0)
+        let seen = Metal.indices(device, none, none.len() * 4, 0) ?? { Metal.release(own); Metal.release(picked); return false }
+        next = Crowd { count: spots.len(), spots: .Some(own), picked: .Some(picked), seen: .Some(seen) }
     }
     let old = std.mem.replace(mut s.crowds[slot], move next)
     drop_crowd(old)
@@ -44,20 +47,34 @@ fn Stage.load_spots(mut s: Stage, device: Object, slot: u64, from: u64, spots: [
     true
 }
 
-fn Stage.prepare_picker(mut s: Stage, device: Object) -> bool needs { Metal } {
-    if s.picker.is_some() { return true }
-    let library = compile(device, CULL_SOURCE) ?? return false
+fn picker(device: Object, source: str, name: str) -> Option<Object> needs { Metal } {
+    let library = compile(device, source) ?? return .None
     defer Metal.release(library)
-    let cull = Metal.function(library, text("cull")) ?? return false
-    defer Metal.release(cull)
-    s.picker = Metal.compute_pipeline(device, cull, 0)
-    s.picker.is_some()
+    let run = Metal.function(library, text(name)) ?? return .None
+    defer Metal.release(run)
+    Metal.compute_pipeline(device, run, 0)
+}
+fn Stage.prepare_pickers(mut s: Stage, device: Object) -> bool needs { Metal } {
+    let names: [(str, str); 3] = [(CULL_SOURCE, "cull"), (DEPTH_SOURCE, "depth_first"), (DEPTH_SOURCE, "depth_next")]
+    for i in 0..3u64 {
+        if s.pickers[i].is_none() { s.pickers[i] = picker(device, names[i].0, names[i].1) }
+        if s.pickers[i].is_none() { return false }
+    }
+    true
 }
 
-/// Sends what changed and picks who shows. Goes ahead of the scene's pass.
-fn Stage.pick(mut s: Stage, device: Object, commands: Object, scene: gfx.Scene) -> bool needs { Metal } {
-    if scene.crowds.is_empty() || s.crowds.is_empty() { return true }
-    let picker = s.picker ?? return false
+/// Whether this scene has a crowd big enough to look for what hides it.
+fn Stage.hides(s: Stage, scene: gfx.Scene) -> bool {
+    if s.crowds.is_empty() { return false }
+    for d in scene.crowds { if s.crowds[d.crowd].count >= gfx.WORTH_HIDING { return true } }
+    false
+}
+
+/// Picks who shows, after sending what changed. `turn` is what `late` means in `cull.wgsl`.
+fn Stage.pick(mut s: Stage, device: Object, commands: Object, scene: gfx.Scene, turn: u32) -> bool needs { Metal } {
+    if scene.crowds.is_empty() || s.crowds.is_empty() || s.shapes.is_empty() { return true }
+    let run = s.pickers[0] ?? return false
+    let deep = s.deep ?? return false
     let copy = Metal.encoder(commands) ?? return false
     for d in scene.crowds {
         let (.Some(spots), .Some(picked)) = (s.crowds[d.crowd].spots, s.crowds[d.crowd].picked) else { continue }
@@ -68,7 +85,7 @@ fn Stage.pick(mut s: Stage, device: Object, commands: Object, scene: gfx.Scene) 
         s.crowds[d.crowd].sent.clear()
         // A mesh that isn't there draws nothing.
         let calls: Vec<u32> = Vec.filled(gfx.MOST_DETAILS * 5, 0)
-        for k in 0..d.details.len() { if !s.shapes.is_empty() { if s.shapes[d.details[k].mesh] is .Some(shape) { calls[k * 5] = shape.count.to_u32() } } }
+        for k in 0..d.details.len() { if s.shapes[d.details[k].mesh] is .Some(shape) { calls[k * 5] = shape.count.to_u32() } }
         let fresh = Metal.indices(device, calls, gfx.MOST_DETAILS * CALL, 0) ?? { Metal.end(copy); return false }
         Metal.copy_buffer(copy, fresh, 0, picked, 0, gfx.MOST_DETAILS * CALL)
         Metal.release(fresh)
@@ -76,24 +93,52 @@ fn Stage.pick(mut s: Stage, device: Object, commands: Object, scene: gfx.Scene) 
     Metal.end(copy)
     let sight = scene.sight()
     let encoder = Metal.compute(commands) ?? return false
-    Metal.select_compute(encoder, picker)
+    Metal.select_compute(encoder, run)
     for d in scene.crowds {
         let (.Some(spots), .Some(picked)) = (s.crowds[d.crowd].spots, s.crowds[d.crowd].picked) else { continue }
+        let .Some(seen) = s.crowds[d.crowd].seen else { continue }
         let count = s.crowds[d.crowd].count
-        if s.shapes.is_empty() { continue }
-        let ball = if s.shapes[d.details[0].mesh] is .Some(shape) { shape.ball } else { gfx.Ball {} }
+        let (ball, half) = if s.shapes[d.details[0].mesh] is .Some(shape) { (shape.ball, shape.half) } else { (gfx.Ball {}, [0.0f32, 0.0, 0.0, 0.0]) }
         let look: Vec<u32> = []
         for p in sight.planes { for n in p { look.push(n.to_bits()) } }
         for n in sight.eye { look.push(n.to_bits()) }
         for n in [ball.at[0], ball.at[1], ball.at[2], ball.r] { look.push(n.to_bits()) }
         for k in 0..gfx.MOST_DETAILS { look.push(if k < d.details.len() { d.details[k].least.to_bits() } else { 0 }) }
-        for n in [count.to_u32(), d.details.len().to_u32(), count.to_u32(), 0] { look.push(n) }
+        for n in scene.view_proj { look.push(n.to_bits()) }
+        for n in [half[0], half[1], half[2], if d.outlined { half[3] } else { 0.0 }] { look.push(n.to_bits()) }
+        for n in [count.to_u32(), d.details.len().to_u32(), count.to_u32(), turn, scene.w, scene.h, 0, 0] { look.push(n) }
         Metal.compute_bytes(encoder, look, look.len() * 4, 0)
         Metal.compute_buffer(encoder, spots, 0, 1)
         Metal.compute_buffer(encoder, picked, AT_SHOWN, 2)
         Metal.compute_buffer(encoder, picked, 0, 3)
-        Metal.compute_bytes(encoder, [(count * std.mem.size_of<gfx.Spot>()).to_u32(), (gfx.MOST_DETAILS * count * 4).to_u32()], 8, 4)
+        Metal.compute_bytes(encoder, [(count * std.mem.size_of<gfx.Spot>()).to_u32(), (gfx.MOST_DETAILS * count * 4).to_u32(), (count * 4).to_u32(), s.deep_bytes.to_u32()], 16, 4)
+        Metal.compute_buffer(encoder, seen, 0, 5)
+        Metal.compute_buffer(encoder, deep, 0, 6)
         Metal.dispatch(encoder, Size { width: (count + 63) / 64, height: 1, depth: 1 }, Size { width: 64, height: 1, depth: 1 })
+    }
+    Metal.end(encoder)
+    true
+}
+
+/// Works out the farthest depth in ever bigger blocks of what is drawn so far.
+fn Stage.sum_depth(s: Stage, commands: Object) -> bool needs { Metal } {
+    let (.Some(first), .Some(next)) = (s.pickers[1], s.pickers[2]) else { return false }
+    let (.Some(deep), .Some(drawn)) = (s.deep, s.depth) else { return false }
+    let encoder = Metal.compute(commands) ?? return false
+    let (wide, high, source, start) = (s.w, s.h, 0u32, 0u32)
+    let is_first = true
+    while is_first || wide > 1 || high > 1 {
+        Metal.select_compute(encoder, if is_first { first } else { next })
+        if is_first { Metal.compute_texture(encoder, drawn, 0) }
+        is_first = false
+        Metal.compute_bytes(encoder, [wide, high, source, start], 16, 0)
+        Metal.compute_buffer(encoder, deep, 0, 1)
+        Metal.compute_bytes(encoder, [s.deep_bytes.to_u32()], 4, 2)
+        wide = (wide + 1) / 2
+        high = (high + 1) / 2
+        Metal.dispatch(encoder, Size { width: ((wide + 7) / 8).to_u64(), height: ((high + 7) / 8).to_u64(), depth: 1 }, Size { width: 8, height: 8, depth: 1 })
+        source = start
+        start += wide * high
     }
     Metal.end(encoder)
     true
