@@ -36,15 +36,23 @@ pub struct Pose { joints: Vec<[f32; 16]> = [] }
 pub struct MeshDraw { mesh: u64, inst: MeshInst, picture: Option<u64> = .None, shade_picture: Option<u64> = .None, outlined: bool = false, pose: Option<u64> = .None }
 
 /// `view_proj` maps to depth 0..1 with Y up. `sun` points towards the light and has length one. Size is in pixels.
-pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [] }
+pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [], crowds: Vec<CrowdDraw> = [] }
 
 /// Draw a scene before this frame's commands. Show it with `image` and `SCENE`.
 pub fn Frame.scene(mut f: Frame, move s: Scene) -> bool {
-    if s.w == 0 || s.h == 0 || s.w > 16_384 || s.h > 16_384 || s.draws.len() > MOST_DRAWS || s.poses.len() > MOST_POSES { return false }
+    if s.w == 0 || s.h == 0 || s.w > 16_384 || s.h > 16_384 || s.draws.len() > MOST_DRAWS || s.poses.len() > MOST_POSES || s.crowds.len() > CROWDS { return false }
     for p in s.poses { if p.joints.len() > MOST_JOINTS { return false } }
     for d in s.draws {
         if d.pose is .Some(i) && i >= s.poses.len() { return false }
         if d.mesh >= MESHES || (d.picture ?? 0) >= SCENE || (d.shade_picture ?? 0) >= SCENE { return false }
+    }
+    let seen: Vec<bool> = Vec.filled(CROWDS, false)
+    for c in s.crowds {
+        if c.crowd >= CROWDS || c.details.is_empty() || c.details.len() > MOST_DETAILS || (c.picture ?? 0) >= SCENE || (c.shade_picture ?? 0) >= SCENE { return false }
+        // Who shows is kept with the crowd, so a scene draws it once.
+        if seen[c.crowd] { return false }
+        seen[c.crowd] = true
+        for d in c.details { if d.mesh >= MESHES { return false } }
     }
     f.scene = .Some(move s)
     true

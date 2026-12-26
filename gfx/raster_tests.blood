@@ -10,25 +10,25 @@ priv fn square(z: f32, size: f32, edge: f32) -> Mesh {
 priv fn draw(mesh: u64, r: f32, g: f32) -> MeshDraw {
     MeshDraw { mesh, inst: MeshInst { model: FLAT, color: [r, g, 0.0, 1.0], shade: [0.0, 0.0, 1.0, 1.0], toon: [0.0, 1.0, 0.0, 0.0] } }
 }
-priv fn at(b: paint.Bitmap, x: u64, y: u64) -> [u8; 4] { let i = (y * b.w + x) * 4; [b.px[i], b.px[i + 1], b.px[i + 2], b.px[i + 3]] }
+fn at(b: paint.Bitmap, x: u64, y: u64) -> [u8; 4] { let i = (y * b.w + x) * 4; [b.px[i], b.px[i + 1], b.px[i + 2], b.px[i + 3]] }
 priv fn view(sun: f32, move draws: Vec<MeshDraw>) -> Scene { Scene { view_proj: FLAT, sun: [0.0, 0.0, sun, 0.0], background: [0.0, 0.0, 0.0, 1.0], w: 8, h: 8, draws: move draws } }
 
 test "the nearer mesh covers the farther one whichever is drawn first" {
     let meshes = [square(0.6, 0.9, 0.0), square(0.3, 0.5, 0.0)]
     for order in [[draw(0, 1.0, 0.0), draw(1, 0.0, 1.0)], [draw(1, 0.0, 1.0), draw(0, 1.0, 0.0)]] {
-        let b = view(-1.0, [order[0], order[1]]).raster(meshes, [])
+        let b = view(-1.0, [order[0], order[1]]).raster(meshes, [], [])
         assert at(b, 4, 4) == [0u8, 255, 0, 255] && at(b, 1, 4) == [255u8, 0, 0, 255]
     }
 }
 
 test "a surface turned from the light takes its shade colour" {
-    assert at(view(1.0, [draw(0, 1.0, 0.0)]).raster([square(0.5, 0.9, 0.0)], []), 4, 4) == [0u8, 0, 255, 255]
+    assert at(view(1.0, [draw(0, 1.0, 0.0)]).raster([square(0.5, 0.9, 0.0)], [], []), 4, 4) == [0u8, 0, 255, 255]
 }
 
 test "a see-through texel shows what is behind it" {
     let own = draw(0, 1.0, 1.0)
     own.picture = .Some(0)
-    let b = view(-1.0, [own]).raster([square(0.5, 0.9, 0.0)], [paint.Bitmap { w: 1, h: 1, px: [255, 255, 255, 0] }])
+    let b = view(-1.0, [own]).raster([square(0.5, 0.9, 0.0)], [paint.Bitmap { w: 1, h: 1, px: [255, 255, 255, 0] }], [])
     assert at(b, 4, 4) == [0u8, 0, 0, 255]
 }
 
@@ -36,7 +36,7 @@ test "a mesh that crosses the front of the view is cut, not dropped" {
     let m = square(0.5, 0.9, 0.0)
     m.points[0].pos[2] = -0.5
     m.points[1].pos[2] = -0.5
-    let b = view(-1.0, [draw(0, 1.0, 0.0)]).raster([m], [])
+    let b = view(-1.0, [draw(0, 1.0, 0.0)]).raster([m], [], [])
     assert at(b, 4, 1) == [255u8, 0, 0, 255] && at(b, 4, 6) == [0u8, 0, 0, 255]
 }
 
@@ -49,7 +49,7 @@ test "a joint moves what it holds, and a point held halfway goes halfway" {
     own.pose = .Some(0)
     let s = view(-1.0, [own])
     s.poses = [Pose { joints: [FLAT, right] }]
-    let b = s.raster([m], [])
+    let b = s.raster([m], [], [])
     // From -0.25..0.25 to 0..0.75.
     assert at(b, 3, 4) == [0u8, 0, 0, 255] && at(b, 4, 4) == [255u8, 0, 0, 255] && at(b, 6, 4) == [255u8, 0, 0, 255] && at(b, 7, 4) == [0u8, 0, 0, 255]
 }

@@ -27,6 +27,8 @@ pub layer Renderer: gfx.Driver needs { Driver, std.Unsafe } {
         attempt<(), Trouble>(state) { d => if b.w == 0 { d.forget(slot)? } else { d.upload(slot, b.px, b.w.to_u32(), b.h.to_u32(), b.w * 4)? } } ?? fail gfx.Lost {}
     }
     fn mesh(state: u64, slot: u64, m: gfx.Mesh) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.mesh(slot, m)? } ?? fail gfx.Lost {} }
+    fn crowd(state: u64, slot: u64, spots: [gfx.Spot]) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.gpu.load_crowd(slot, spots)? } ?? fail gfx.Lost {} }
+    fn respot(state: u64, slot: u64, from: u64, spots: [gfx.Spot]) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.gpu.load_spots(slot, from, spots)? } ?? fail gfx.Lost {} }
     fn atlas(state: u64, mask: [u8]) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.gpu.replace_letters(mask)? } ?? fail gfx.Lost {} }
     fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } {
         attempt<bool, Trouble>(state) { d => let shown = d.gpu.android || d.gpu.surface != 0; d.gpu.begin(f, shown, w, h)? } ?? fail gfx.Lost {}

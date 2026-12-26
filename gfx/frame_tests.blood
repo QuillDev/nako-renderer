@@ -10,7 +10,7 @@ test "software replay keeps a clipped layer between two images" {
     assert f.quad(q, paint.Clip { rect: std.simd.f32x4.from_array([1.0, 0.0, 2.0, 1.0]) })
     assert f.image(m, 1, paint.Clip { rect: std.simd.f32x4.from_array([2.0, 0.0, 1.0, 1.0]) })
     let p = paint.Surface.new()
-    assert f.draw_with(mut p, 4, 1, pics, [], 0, [])
+    assert f.draw_with(mut p, 4, 1, pics, [], 0, [], [])
     assert p.pixels() == [0xffff_0000u32, 0xff00_ff00, 0xff00_00ff, 0xffff_0000]
 }
 
@@ -24,7 +24,7 @@ test "a frame clear fills behind the first draw and an explicit replay can overr
     assert f.quad(paint.Quad { rect, fill: std.simd.f16x4.splat(1.0) }, paint.Clip {})
     assert f.draw(mut p, 2, 1)
     assert p.pixels() == [0xffff_ffffu32, 0xff18_4080]
-    assert f.draw_with(mut p, 2, 1, [], [], 0, [])
+    assert f.draw_with(mut p, 2, 1, [], [], 0, [], [])
     assert p.pixels() == [0xffff_ffffu32, 0]
 }
 

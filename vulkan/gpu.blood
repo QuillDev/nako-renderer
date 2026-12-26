@@ -142,7 +142,7 @@ fn Gpu.open(target: gfx.Target) -> Gpu needs { std.Unsafe, Driver } fails { Trou
             let shows = z.many([1])
             if surface != 0 { good(call(need(Driver.find(find, instance, c"vkGetPhysicalDeviceSurfaceSupportKHR"))?, card, k.to_u64(), surface, shows))? }
             let beats = if best is .Some(b) { score > b.0 } else { true }
-            if peek32(list + k.to_u64() * 24) & 1 != 0 && peek32(shows) != 0 && beats { best = .Some((score, card, k, format)) }
+            if peek32(list + k.to_u64() * 24) & 3 == 3 && peek32(shows) != 0 && beats { best = .Some((score, card, k, format)) }
         }
         z.used = used
     }
@@ -346,10 +346,12 @@ fn Gpu.make_layouts(mut g: Gpu, set: u64, pipeline: u64, pool: u64) needs { std.
     let info = g.z.start(30)
     g.z.u32(0); g.z.u32(2); g.z.u64(list); g.z.u32(0); g.z.u64(0)
     g.layout = g.make(pipeline, info)?
+    // Each crowd takes two sets: one to pick who shows and one to draw them.
+    let crowds = gfx.CROWDS.to_u32()
     let most = (gfx.SCENE + 5).to_u32()
-    let sizes = g.z.many([0, most, 2, most, 6, 2, 7, 7, 8, 2])
+    let sizes = g.z.many([0, most, 2, most, 6, 2 + crowds, 7, 7 + crowds * 4, 8, 2 + crowds * 3])
     let info = g.z.start(33)
-    g.z.u32(1); g.z.u32(most); g.z.u32(5); g.z.u64(sizes)
+    g.z.u32(1); g.z.u32(most + crowds * 2); g.z.u32(5); g.z.u64(sizes)
     g.pool = g.make(pool, info)?
 }
 
@@ -627,7 +629,7 @@ fn Gpu.begin(mut g: Gpu, f: gfx.Frame, shown: bool, pw: u32, ph: u32) -> bool ne
     g.rest()?
     g.prepare_pipelines(f)?
     g.fit_target(pw, ph, shown)?
-    if f.scene_view() is .Some(s) { g.make_stage()?; g.fit_stage(s.w, s.h)? }
+    if f.scene_view() is .Some(s) { g.make_stage()?; g.fit_stage(s.w, s.h)?; g.fit_crowds(s)? }
     if shown {
         if !g.fit(pw, ph)? { return false }
         let at = g.z.many([0])

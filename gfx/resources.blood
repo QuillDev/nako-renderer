@@ -14,9 +14,14 @@ pub struct Resources {
     priv changed: bool = false
     priv meshes: Vec<Mesh>
     priv mesh_updates: Vec<u64> = []
+    priv crowds: Vec<Vec<Spot>>
+    priv crowd_updates: Vec<CrowdUpdate> = []
 }
+/// Spots a renderer still has to get. `whole` replaces the crowd, and its length may have changed.
+@derive(Copy)
+pub struct CrowdUpdate { crowd: u64, from: u64 = 0, to: u64 = 0, whole: bool = false }
 pub fn Resources.new() -> Resources {
-    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, meshes: Vec.from_fn<Mesh>(MESHES) { _ => Mesh {} } }
+    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, meshes: Vec.from_fn<Mesh>(MESHES) { _ => Mesh {} }, crowds: Vec.from_fn<Vec<Spot>>(CROWDS) { _ => [] } }
 }
 fn Resources.mark(mut r: Resources, slot: u64) {
     for i in r.updates { if i == slot { return } }
@@ -41,6 +46,26 @@ pub fn Resources.mesh(mut r: Resources, slot: u64, move m: Mesh) -> bool {
     if !r.mesh_updates.contains(slot) { r.mesh_updates.push(slot) }
     true
 }
+/// Replaces a crowd. An empty one frees its slot.
+pub fn Resources.crowd(mut r: Resources, slot: u64, move spots: Vec<Spot>) -> bool {
+    if slot >= CROWDS || spots.len() > MOST_SPOTS { return false }
+    r.crowds[slot] = move spots
+    r.crowd_updates.retain { u => u.crowd != slot }
+    r.crowd_updates.push(CrowdUpdate { crowd: slot, whole: true })
+    true
+}
+/// Changes some of a crowd, starting at `from`. Only these are sent.
+pub fn Resources.respot(mut r: Resources, slot: u64, from: u64, spots: [Spot]) -> bool {
+    if slot >= CROWDS || from + spots.len() > r.crowds[slot].len() { return false }
+    for i in 0..spots.len() { r.crowds[slot][from + i] = spots[i] }
+    let to = from + spots.len()
+    let n = r.crowd_updates.len()
+    for u in r.crowd_updates { if u.crowd == slot && (u.whole || u.from <= from && to <= u.to) { return true } }
+    // Neighbours changed one after the other go together.
+    if n != 0 && r.crowd_updates[n - 1].crowd == slot && r.crowd_updates[n - 1].to == from { r.crowd_updates[n - 1].to = to }
+    else if from != to { r.crowd_updates.push(CrowdUpdate { crowd: slot, from, to }) }
+    true
+}
 pub fn Resources.atlas(mut r: Resources, move mask: Vec<u8>) -> bool {
     if mask.len() != ATLAS * ATLAS { return false }
     r.mask = move mask
@@ -48,7 +73,7 @@ pub fn Resources.atlas(mut r: Resources, move mask: Vec<u8>) -> bool {
     true
 }
 pub fn Resources.draw(r: Resources, frame: Frame, mut surface: paint.Surface, width: u32, height: u32) -> bool {
-    frame.draw_with(mut surface, width, height, r.pictures, r.mask, frame.clear_pixel(), r.meshes)
+    frame.draw_with(mut surface, width, height, r.pictures, r.mask, frame.clear_pixel(), r.meshes, r.crowds)
 }
 /// Borrow retained pixels for a native renderer. Acknowledge only after all
 /// changes have been copied. A new device must always read the full set.
@@ -57,15 +82,19 @@ pub fn Resources.updates(r: Resources) -> [u64] { r.updates.view_of() }
 pub fn Resources.mask(r: Resources) -> [u8] { r.mask.view_of() }
 pub fn Resources.meshes(r: Resources) -> [Mesh] { r.meshes.view_of() }
 pub fn Resources.mesh_updates(r: Resources) -> [u64] { r.mesh_updates.view_of() }
+pub fn Resources.crowds(r: Resources) -> [Vec<Spot>] { r.crowds.view_of() }
+pub fn Resources.crowd_updates(r: Resources) -> [CrowdUpdate] { r.crowd_updates.view_of() }
 pub fn Resources.changed(r: Resources) -> bool { r.changed }
 /// Pictures and meshes are on the device. `mask` is whether the glyph mask still has to go.
 pub fn Resources.uploaded(mut r: Resources, mask: bool) {
     r.updates.clear()
     r.mesh_updates.clear()
+    r.crowd_updates.clear()
     r.changed = mask
 }
 pub fn Resources.synced(mut r: Resources) {
     r.updates.clear()
     r.mesh_updates.clear()
+    r.crowd_updates.clear()
     r.changed = false
 }

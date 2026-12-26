@@ -193,13 +193,13 @@ fn Frame.cut_flags(f: Frame, flags: u32, clip: simd<f32, 4>) -> paint.Clip {
 
 /// Replay untextured commands without a driver. For images, text and scenes use draw_with.
 pub fn Frame.draw(f: Frame, mut p: paint.Surface, w: u32, h: u32) -> bool {
-    f.draw_with(mut p, w, h, [], [], f.argb, [])
+    f.draw_with(mut p, w, h, [], [], f.argb, [], [])
 }
 
 /// Explicit packed background overrides the frame clear for this replay.
-pub fn Frame.draw_with(f: Frame, mut p: paint.Surface, w: u32, h: u32, pictures: [paint.Bitmap], atlas: [u8], background: u32, meshes: [Mesh]) -> bool {
+pub fn Frame.draw_with(f: Frame, mut p: paint.Surface, w: u32, h: u32, pictures: [paint.Bitmap], atlas: [u8], background: u32, meshes: [Mesh], crowds: [Vec<Spot>]) -> bool {
     if !p.begin(w, h, (f.w, f.h), f.scale, background) { return false }
-    let scene = if f.scene is .Some(own) { own.raster(meshes, pictures) } else { paint.Bitmap {} }
+    let scene = if f.scene is .Some(own) { own.raster(meshes, pictures, crowds) } else { paint.Bitmap {} }
     for s in f.steps { f.replay(mut p, s, pictures, atlas, scene) }
     true
 }

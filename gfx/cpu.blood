@@ -13,9 +13,11 @@ pub layer Driver.Cpu: Driver {
     fn backend() -> Backend { .Cpu }
     fn open(_target: Target) -> u64 { std.hot.box_new(Cpu { surface: paint.Surface.new() }) }
     fn close(state: u64) { let _ = std.hot.try_box_drop<Cpu>(state) }
-    // It reads pictures, meshes and letters straight from the resources.
+    // It reads pictures, meshes, crowds and letters straight from the resources.
     fn picture(_state: u64, _slot: u64, _b: paint.Bitmap) {}
     fn mesh(_state: u64, _slot: u64, _m: Mesh) {}
+    fn crowd(_state: u64, _slot: u64, _spots: [Spot]) {}
+    fn respot(_state: u64, _slot: u64, _from: u64, _spots: [Spot]) {}
     fn atlas(_state: u64, _mask: [u8]) {}
     fn begin(state: u64, f: Frame, w: u32, h: u32) -> bool {
         let own = std.hot.box_take<Cpu>(state)
@@ -26,7 +28,7 @@ pub layer Driver.Cpu: Driver {
     }
     fn scene(state: u64, s: Scene, r: Resources) {
         let own = std.hot.box_take<Cpu>(state)
-        own.scene = s.raster(r.meshes(), r.pictures())
+        own.scene = s.raster(r.meshes(), r.pictures(), r.crowds())
         std.hot.box_put(state, move own)
     }
     fn flat(_state: u64, _f: Frame) {}

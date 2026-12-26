@@ -4,7 +4,9 @@ namespace vulkan
 const AT_DRAWS: u64 = 256
 /// Vulkan never asks for uniform offsets coarser than this.
 const DRAW_STEP: u64 = 256
-const AT_POSES: u64 = AT_DRAWS + gfx.MOST_DRAWS * DRAW_STEP
+/// Crowds keep their colours after the meshes.
+const AT_LOOKS: u64 = AT_DRAWS + (gfx.MOST_DRAWS + gfx.CROWDS) * DRAW_STEP
+const AT_POSES: u64 = AT_LOOKS + gfx.CROWDS * DRAW_STEP
 const DEPTH: u32 = 126
 const SAMPLES: u32 = 4
 
@@ -15,7 +17,7 @@ pub fn Device.mesh(mut d: Device, slot: u64, m: gfx.Mesh) needs { std.Unsafe, Dr
 }
 
 @derive(Copy)
-struct Shape { block: Block = Block {}, indices_at: u64 = 0, count: u64 = 0 }
+struct Shape { block: Block = Block {}, indices_at: u64 = 0, count: u64 = 0, ball: gfx.Ball = gfx.Ball {} }
 
 @derive(Copy)
 struct MeshCalls { vertices: u64, indices: u64, draw: u64 }
@@ -26,7 +28,12 @@ struct Stage {
     pass: u64 = 0
     set_layout: u64 = 0
     layout: u64 = 0
-    pipelines: [u64; 2] = [0, 0]
+    pipelines: [u64; 4] = [0; 4]
+    crowds: Vec<Crowd> = []
+    c: CrowdCalls = CrowdCalls { copy: 0, update: 0, dispatch: 0, draw: 0 }
+    pick_set: u64 = 0
+    pick_layout: u64 = 0
+    picker: u64 = 0
     set: u64 = 0
     lists: Block = Block {}
     white: Picture = Picture {}
@@ -44,7 +51,7 @@ fn Gpu.load_mesh(mut g: Gpu, slot: u64, m: gfx.Mesh) needs { std.Unsafe, Driver 
     let next = Shape {}
     if !m.points.is_empty() {
         let at = m.points.len() * std.mem.size_of<gfx.MeshPoint>()
-        next = Shape { block: g.block(at + m.indices.len() * 4, 0xc0, 1)?, indices_at: at, count: m.indices.len() }
+        next = Shape { block: g.block(at + m.indices.len() * 4, 0xc0, 1)?, indices_at: at, count: m.indices.len(), ball: m.ball() }
         put<gfx.MeshPoint>(next.block.at, m.points)
         put<u32>(next.block.at + at, m.indices)
     }
@@ -56,7 +63,7 @@ fn Gpu.load_mesh(mut g: Gpu, slot: u64, m: gfx.Mesh) needs { std.Unsafe, Driver 
 fn Gpu.find(g: Gpu, name: std.ffi.CStr) -> u64 needs { Driver } fails { Trouble } { need(Driver.find(g.find, g.instance, name))? }
 
 fn Gpu.make_stage(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
-    if g.stage.pipelines[1] != 0 { return }
+    if g.stage.pipelines[3] != 0 { return }
     g.stage.f = MeshCalls { vertices: g.find(c"vkCmdBindVertexBuffers")?, indices: g.find(c"vkCmdBindIndexBuffer")?, draw: g.find(c"vkCmdDrawIndexed")? }
     if g.stage.pass == 0 {
         // Colour and depth are only kept long enough to resolve into the picture.
@@ -76,14 +83,7 @@ fn Gpu.make_stage(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
         g.stage.pass = g.make(g.find(c"vkCreateRenderPass")?, info)?
     }
     if g.stage.set_layout == 0 {
-        let at = g.z.align(8)
-        for (slot, kind) in [(0u32, 6u32), (1, 8), (2, 8)] {
-            let _ = g.z.many([slot, kind, 1, 0x11])
-            g.z.u64(0)
-        }
-        let info = g.z.start(32)
-        g.z.u32(0); g.z.u32(3); g.z.u64(at)
-        g.stage.set_layout = g.make(g.find(c"vkCreateDescriptorSetLayout")?, info)?
+        g.stage.set_layout = g.set_layout([(0, 6), (1, 8), (2, 8), (3, 7)], 0x11)?
     }
     if g.stage.layout == 0 {
         let list = g.z.list([g.stage.set_layout, g.layouts[1], g.layouts[1]])
@@ -106,6 +106,18 @@ fn Gpu.make_stage(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
     g.z.used = 0
 }
 
+/// Slots and the kind of thing each holds.
+fn Gpu.set_layout(mut g: Gpu, slots: [(u32, u32)], stages: u32) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
+    let at = g.z.align(8)
+    for (slot, kind) in slots {
+        let _ = g.z.many([slot, kind, 1, stages])
+        g.z.u64(0)
+    }
+    let info = g.z.start(32)
+    g.z.u32(0); g.z.u32(slots.len().to_u32()); g.z.u64(at)
+    g.make(g.find(c"vkCreateDescriptorSetLayout")?, info)?
+}
+
 fn Gpu.make_mesh_pipelines(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
     let make = g.find(c"vkCreateGraphicsPipelines")?
     let size = MESH_SHADERS.len() * 4
@@ -116,27 +128,28 @@ fn Gpu.make_mesh_pipelines(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trou
     g.z.u32(0); g.z.u64(size); g.z.u64(code)
     let shader = g.make(g.find(c"vkCreateShaderModule")?, info)?
     defer { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyShaderModule"), g.device, shader, 0) }
-    let corners: [std.ffi.CStr; 2] = [c"mesh_vs", c"edge_vs"]
-    let paint: [std.ffi.CStr; 2] = [c"mesh_fs", c"edge_fs"]
+    let corners: [std.ffi.CStr; 4] = [c"mesh_vs", c"edge_vs", c"crowd_vs", c"crowd_edge_vs"]
+    let paint: [std.ffi.CStr; 4] = [c"mesh_fs", c"edge_fs", c"crowd_fs", c"edge_fs"]
     let used = g.z.used
-    for kind in 0..2u64 {
+    for kind in 0..4u64 {
         if g.stage.pipelines[kind] != 0 { continue }
         g.z.used = used
         let stages = g.z.start(18)
         g.z.u32(0); g.z.u32(1); g.z.u64(shader); g.z.u64(corners[kind].as_ptr()); g.z.u64(0)
         let _ = g.z.start(18)
         g.z.u32(0); g.z.u32(0x10); g.z.u64(shader); g.z.u64(paint[kind].as_ptr()); g.z.u64(0)
-        let row = g.z.many([0, std.mem.size_of<gfx.MeshPoint>().to_u32(), 0])
-        let parts = g.z.many([0, 0, 106, 0, 1, 0, 106, 12, 2, 0, 103, 24, 3, 0, 100, 32, 4, 0, 100, 36, 5, 0, 109, 40, 6, 0, 109, 56])
+        let row = g.z.many([0, std.mem.size_of<gfx.MeshPoint>().to_u32(), 0, 1, 4, 1])
+        let parts = g.z.many([0, 0, 106, 0, 1, 0, 106, 12, 2, 0, 103, 24, 3, 0, 100, 32, 4, 0, 100, 36, 5, 0, 109, 40, 6, 0, 109, 56, 7, 1, 98, 0])
+        let more: u32 = if kind < 2 { 0 } else { 1 }
         let input = g.z.start(19)
-        g.z.u32(0); g.z.u32(1); g.z.u64(row); g.z.u32(7); g.z.u64(parts)
+        g.z.u32(0); g.z.u32(1 + more); g.z.u64(row); g.z.u32(7 + more); g.z.u64(parts)
         let shape = g.z.start(20)
         for v in [0u32, 3, 0] { g.z.u32(v) }
         let port = g.z.start(22)
         g.z.u32(0); g.z.u32(1); g.z.u64(0); g.z.u32(1); g.z.u64(0)
         // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
         let raster = g.z.start(23)
-        for v in [0u32, 0, 0, 0, kind.to_u32(), 0, 0, 0, 0, 0, bits(1.0)] { g.z.u32(v) }
+        for v in [0u32, 0, 0, 0, (kind % 2).to_u32(), 0, 0, 0, 0, 0, bits(1.0)] { g.z.u32(v) }
         let samples = g.z.start(24)
         for v in [0u32, SAMPLES, 0, 0] { g.z.u32(v) }
         g.z.u64(0); g.z.u32(0); g.z.u32(0)
@@ -200,6 +213,7 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
     put<f32>(base + 64, s.sun)
     for i in 0..s.draws.len() { put<gfx.MeshInst>(base + AT_DRAWS + i * DRAW_STEP, [s.draws[i].inst]) }
     put<f32>(base + AT_POSES, s.joints())
+    g.pick_crowds(s)
     let c = s.background
     let clear = g.z.many([bits(c[0]), bits(c[1]), bits(c[2]), bits(c[3]), bits(1.0), 0, 0, 0])
     let info = g.z.start(43)
@@ -230,6 +244,7 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
                 let _ = call(g.stage.f.indices, g.commands, shape.block.buffer, shape.indices_at, 1)
                 let _ = call(g.stage.f.draw, g.commands, shape.count, 1, 0, 0, 0)
             }
+            g.draw_crowds(s, kind)
         }
     }
     let _ = call(g.f.end_pass, g.commands)
@@ -239,6 +254,10 @@ fn Gpu.drop_stage(mut g: Gpu) needs { std.Unsafe, Driver } {
     if !g.pictures.is_empty() { g.drop_view() }
     if g.stage.white.image != 0 { g.drop_picture(g.stage.white) }
     for i in 0..g.stage.shapes.len() { let s = g.stage.shapes[i]; if s.count != 0 { g.drop_block(s.block) } }
+    for i in 0..g.stage.crowds.len() { g.drop_crowd(i) }
+    if g.stage.picker != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipeline"), g.device, g.stage.picker, 0) }
+    if g.stage.pick_layout != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipelineLayout"), g.device, g.stage.pick_layout, 0) }
+    if g.stage.pick_set != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyDescriptorSetLayout"), g.device, g.stage.pick_set, 0) }
     if g.stage.lists.buffer != 0 { g.drop_block(g.stage.lists) }
     for v in g.stage.pipelines { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipeline"), g.device, v, 0) } }
     if g.stage.layout != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipelineLayout"), g.device, g.stage.layout, 0) }
