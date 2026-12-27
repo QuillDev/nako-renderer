@@ -62,12 +62,11 @@ struct Shell {
     live: u64
     live_ctx: u64
 
-    /// The renderer, in a box. 0 until the first drawing, and again after the card is lost.
-    gpu: u64
+    /// The renderers, retained resources and last readable pixels.
+    drawing: u64
+    gpu: bool
     /// The text engine, in a box, opened the first time text is measured or drawn.
     text: u64
-    /// Keeps uploaded pixels even while the graphics card draws.
-    plain: u64
     recovery: recovery.Policy
     solid: Solid
     /// The last readable frame. A resize invalidates it even before the next draw.
@@ -314,10 +313,10 @@ fn enter(host: u64) -> Option<Host> needs { Win } {
     if host == 0 { return .None }
     if Win.shell_enter(host) == 0 { .None } else { .Some(Host { at: host }) }
 }
-fn Host.leave(h: Host) needs { std.Unsafe, Win, vulkan.Driver } {
+fn Host.leave(h: Host) needs { std.Unsafe, Win, gfx.Driver } {
     if Win.shell_leave(h.at) != 0 { h.finish_closing() }
 }
-fn Host.finish_closing(h: Host) needs { std.Unsafe, Win, vulkan.Driver } {
+fn Host.finish_closing(h: Host) needs { std.Unsafe, Win, gfx.Driver } {
     let s = h.read()
     if !s.closing || s.users != 0 || s.gone { return }
     h.edit { mut s => s.gone = true }
@@ -328,14 +327,9 @@ fn Host.finish_closing(h: Host) needs { std.Unsafe, Win, vulkan.Driver } {
         s = h.read()
     }
     for id in s.hotkeys { if id != 0 && s.window != 0 { let _ = Win.drop_hotkey(s.window, id.to_i32()) } }
-    if s.gpu != 0 {
-        let g = std.hot.box_into_inner<vulkan.Device>(s.gpu)
-        vulkan.Device.close(move g)
-        h.edit { mut s => s.gpu = 0 }
-    }
-    if s.plain != 0 {
-        std.hot.box_drop<Plain>(s.plain)
-        h.edit { mut s => s.plain = 0 }
+    if s.drawing != 0 {
+        Drawing.close(std.hot.box_into_inner<Drawing>(s.drawing))
+        h.edit { mut s => s.drawing = 0; s.gpu = false }
     }
     s.canvas.drop()
     if s.text != 0 {

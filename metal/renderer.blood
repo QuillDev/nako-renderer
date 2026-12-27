@@ -15,6 +15,13 @@ fn with<T>(state: u64, run: (mut Presenter) -> T from { run }) -> T {
 
 pub layer Renderer: gfx.Driver needs { Metal } {
     fn backend() -> gfx.Backend { .Metal }
+    fn available(target: gfx.Target) -> bool {
+        if !(target is .Layer { .. } || target is .Memory || target is .Fastest) { return false }
+        let .Some(device) = Metal.default_device() else { return false }
+        Metal.release(device)
+        true
+    }
+    fn pending(state: u64, token: u64) -> u64 { with<u64>(state) { p => p.pending(token) } }
     fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
         let p = match target {
             .Layer { layer } => Presenter.open(layer) ?? fail gfx.Lost {}
@@ -39,7 +46,7 @@ pub layer Renderer: gfx.Driver needs { Metal } {
     fn respot(state: u64, slot: u64, from: u64, spots: [gfx.Spot]) fails { gfx.Lost } {
         if !with(state, { p => p.draw.stage.load_spots(p.device, slot, from, spots) }) { fail gfx.Lost {} }
     }
-    fn atlas(state: u64, mask: [u8]) fails { gfx.Lost } {
+    fn atlas(state: u64, mask: [u8], _from: u64, _to: u64) fails { gfx.Lost } {
         if !with(state, { p => p.draw.replace(p.device, ATLAS_SLOT, gfx.ATLAS, gfx.ATLAS, mask) }) { fail gfx.Lost {} }
     }
     fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { p => p.begin(f, w, h)? }? }

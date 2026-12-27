@@ -14,7 +14,8 @@ pub struct Resources {
     priv versions: Vec<u64>
     priv mask_version: u64 = 0
     priv mask: Vec<u8> = []
-    priv changed: bool = false
+    priv first_row: u64 = ATLAS
+    priv end_row: u64 = 0
     priv meshes: Vec<Mesh>
     priv mesh_updates: Vec<u64> = []
     priv crowds: Vec<Vec<Spot>>
@@ -31,11 +32,14 @@ fn Resources.mark(mut r: Resources, slot: u64) {
     for i in r.updates { if i == slot { return } }
     r.updates.push(slot)
 }
-pub fn Resources.upload(mut r: Resources, slot: u64, move b: paint.Bitmap) -> bool {
-    if slot >= SLOTS || b.w == 0 || b.h == 0 || b.w > 16_384 || b.h > 16_384 || b.px.len() != b.w * b.h * 4 { return false }
-    r.pictures[slot] = move b
+/// Replace a picture, returning its previous contents so a rejected upload can be undone.
+pub fn Resources.replace_picture(mut r: Resources, slot: u64, move b: paint.Bitmap) -> Option<paint.Bitmap> {
+    if slot >= SLOTS || b.w == 0 || b.h == 0 || b.w > 16_384 || b.h > 16_384 || b.px.len() != b.w * b.h * 4 { return .None }
     r.mark(slot)
-    true
+    .Some(std.mem.replace(mut r.pictures[slot], move b))
+}
+pub fn Resources.upload(mut r: Resources, slot: u64, move b: paint.Bitmap) -> bool {
+    r.replace_picture(slot, move b).is_some()
 }
 pub fn Resources.forget(mut r: Resources, slot: u64) -> bool {
     if slot >= SLOTS { return false }
@@ -74,7 +78,18 @@ pub fn Resources.atlas(mut r: Resources, move mask: Vec<u8>) -> bool {
     if mask.len() != ATLAS * ATLAS { return false }
     r.mask = move mask
     r.mask_version += 1
-    r.changed = true
+    r.first_row = 0
+    r.end_row = ATLAS
+    true
+}
+/// Copy changed rows from a complete glyph mask. A new mask always starts with all rows.
+pub fn Resources.atlas_rows(mut r: Resources, mask: [u8], from: u64, to: u64) -> bool {
+    if mask.len() != ATLAS * ATLAS || from >= to || to > ATLAS { return false }
+    if r.mask.is_empty() { return r.atlas(mask.to_vec()) }
+    r.mask.copy_from_slice(from * ATLAS, mask, from * ATLAS, (to - from) * ATLAS)
+    r.mask_version += 1
+    r.first_row = std.num.min(r.first_row, from)
+    r.end_row = std.num.max(r.end_row, to)
     true
 }
 pub fn Resources.draw(r: Resources, frame: Frame, mut surface: paint.Surface, width: u32, height: u32) -> bool {
@@ -89,17 +104,15 @@ pub fn Resources.meshes(r: Resources) -> [Mesh] { r.meshes.view_of() }
 pub fn Resources.mesh_updates(r: Resources) -> [u64] { r.mesh_updates.view_of() }
 pub fn Resources.crowds(r: Resources) -> [Vec<Spot>] { r.crowds.view_of() }
 pub fn Resources.crowd_updates(r: Resources) -> [CrowdUpdate] { r.crowd_updates.view_of() }
-pub fn Resources.changed(r: Resources) -> bool { r.changed }
+pub fn Resources.changed(r: Resources) -> bool { r.first_row < r.end_row }
 /// Pictures and meshes are on the device. `mask` is whether the glyph mask still has to go.
 pub fn Resources.uploaded(mut r: Resources, mask: bool) {
     r.updates.clear()
     r.mesh_updates.clear()
     r.crowd_updates.clear()
-    r.changed = mask
+    r.first_row = if mask { 0 } else { ATLAS }
+    r.end_row = if mask { ATLAS } else { 0 }
 }
 pub fn Resources.synced(mut r: Resources) {
-    r.updates.clear()
-    r.mesh_updates.clear()
-    r.crowd_updates.clear()
-    r.changed = false
+    r.uploaded(false)
 }

@@ -700,22 +700,6 @@ fn Gpu.draw(g: Gpu, kind: gfx.Kind, from: u64, to: u64) needs { Driver } {
     let _ = call(g.f.draw, g.commands, 6, to - from, 0, from)
 }
 
-/// Draws a frame, to the window when `shown` or else to memory at `pw` by `ph` pixels. `rows` are the atlas rows that changed.
-/// Returns false if there was nothing to draw on.
-fn Gpu.render(mut g: Gpu, f: gfx.Frame, background: gfx.Background, atlas: [u8], rows: Option<(u64, u64)>, shown: bool, pw: u32, ph: u32) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
-    if !g.begin(f, shown, pw, ph)? { return false }
-    if rows is .Some(r) { g.letters(atlas, r.0, r.1) }
-    if f.scene_view() is .Some(s) { g.draw_scene(s) }
-    g.flat(background.color)
-    for i in 0..f.steps().len() {
-        let s = f.steps()[i]
-        let from = if i == 0 && background.replaces_first { s.from + 1 } else { s.from }
-        if from >= s.to { continue }
-        if s.what == .Image { g.images(s.slot, from, s.to) } else { g.draw(s.what, from, s.to) }
-    }
-    g.finish()?
-}
-
 /// Everything that can wait or fail for want of a window comes first. Then the frame's lists go to the card and recording starts.
 fn Gpu.begin(mut g: Gpu, f: gfx.Frame, shown: bool, pw: u32, ph: u32) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
     g.rest()?
@@ -762,12 +746,12 @@ fn Gpu.letters(mut g: Gpu, atlas: [u8], y0: u64, y1: u64) needs { std.Unsafe, Dr
     g.copy_rows(g.atlas_up.buffer, g.atlas.image, gfx.ATLAS.to_u32(), y0.to_u32(), y1.to_u32(), true)
 }
 
-/// Replaces the whole glyph mask between frames.
-fn Gpu.replace_letters(mut g: Gpu, mask: [u8]) needs { std.Unsafe, Driver } fails { Trouble } {
-    if mask.len() != gfx.ATLAS * gfx.ATLAS { fail .Vulkan }
+/// Replaces changed rows of the glyph mask between frames.
+fn Gpu.replace_letters(mut g: Gpu, mask: [u8], from: u64, to: u64) needs { std.Unsafe, Driver } fails { Trouble } {
+    if mask.len() != gfx.ATLAS * gfx.ATLAS || from >= to || to > gfx.ATLAS { fail .Vulkan }
     g.rest()?
     g.record()?
-    g.letters(mask, 0, gfx.ATLAS)
+    g.letters(mask, from, to)
     g.send(0, 0)?
 }
 
@@ -850,7 +834,7 @@ fn Gpu.pixels(mut g: Gpu, mut out: [u8]) -> u64 needs { std.Unsafe, Driver } fai
 /// The frame still being drawn, or 0. `token` 0 asks about the newest.
 fn Gpu.pending(g: Gpu, token: u64) -> u64 needs { Driver } {
     let t = if token == 0 { g.sent } else { token }
-    if g.busy && t == g.sent && call(g.f.status, g.device, g.fence) == 1 { t } else { 0 }
+    if g.busy && g.timed && t == g.sent && call(g.f.status, g.device, g.fence) == 1 { t } else { 0 }
 }
 
 /// Also runs when opening a replacement fails partway through.

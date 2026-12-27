@@ -177,6 +177,7 @@ pub linear struct Presenter {
     priv uploads: [Upload; 2] = [Upload {}, Upload {}]
     priv draw: Draw = Draw {}
     priv next: u64 = 0
+    priv sent: u64 = 0
     priv open: Recording = Recording {}
     priv detailed: bool = false
     priv last: gfx.Report = gfx.Report { backend: .Metal }
@@ -264,6 +265,13 @@ fn Upload.begin(mut slot: Upload, mut report: gfx.Report, detailed: bool) -> boo
     true
 }
 
+fn Presenter.pending(p: Presenter, token: u64) -> u64 needs { Metal } {
+    let t = if token == 0 { p.sent } else { token }
+    if t == 0 || t > p.sent || p.sent - t >= 2 { return 0 }
+    let .Some(commands) = p.uploads[(t - 1) % 2].pending else { return 0 }
+    if Metal.status(commands) < COMPLETED { t } else { 0 }
+}
+
 fn Presenter.wait(mut p: Presenter) -> gfx.Completion needs { Metal } {
     let result: gfx.Completion = .Complete
     for i in [p.next, 1 - p.next] { if !p.uploads[i].finish(mut p.last) { result = .Lost } }
@@ -349,6 +357,7 @@ fn Presenter.submit(mut p: Presenter, commands: Object, drawable: Option<Object>
     p.uploads[p.next].work.submit()
     Metal.commit(commands)
     p.uploads[p.next].pending = .Some(Metal.retain(commands))
+    p.sent += 1
     p.next = 1 - p.next
 }
 

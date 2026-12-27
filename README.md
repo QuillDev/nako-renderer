@@ -30,6 +30,8 @@ fn run() needs { gfx.Driver } {
 }
 ```
 
+`gfx.Driver.available(target)` probes for a renderer without opening the target. After a draw, `renderer.pending()` returns the newest frame's token if it is still in flight. Poll `renderer.pending(token)` on the same renderer until it returns zero.
+
 For measurements, `renderer.wait()` returns `Complete` when every submitted frame has finished, or `Lost` if the renderer needs replacing. On WebGPU it can return `Pending`: yield to the browser before checking again. Being ready to accept another frame does not mean the previous one finished.
 
 Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but prefers a high-performance card on Vulkan and Metal. Browser drivers keep the adapter the page opened. After a successful present, `renderer.readback(mut out)` returns `Ready(n)` for `n` bytes of tightly packed BGRA, top row first, or `Unavailable` for a short buffer or no readable frame. On `Pending`, yield to the browser and retry before presenting again. Frame completion and readback completion are separate. For `Target.Canvas`, start the read before returning to the browser. Native windows are not memory targets.
@@ -43,8 +45,9 @@ Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but pre
 
 | Feature | Vulkan, Linux | Vulkan, Windows | Vulkan, Android | Metal, macOS | WebGL 2 | CPU |
 |---|---|---|---|---|---|---|
-| Shapes, strokes and text | Tested, software driver | Tested before, under Wine | Tested before, in the emulator | Tested before | Written | Tested |
-| Images | Tested, software driver | Tested before, under Wine | Tested before, in the emulator | Tested before | Tested with the scene picture only | Tested |
+| Shapes, strokes and text | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Written | Tested |
+| `Resources.atlas_rows` | Written | Tested under Wine, software driver | Written | Written | Written | Tested under Wine |
+| Images | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Tested with the scene picture only | Tested |
 | Meshes, depth and pictures | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Cel shading and outlines | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Meshes bent by joints | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
@@ -54,9 +57,10 @@ Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but pre
 | `Report.passes`: GPU time by part | Tested, software driver | Written | Written | Written, with `is_slowed` when passes split | Tested in Chrome, software driver | Not supported |
 | `gfx.Trace`: time by part on the CPU | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Written |
 | `Report.is_rough`: GPU time without a GPU timer | Not needed | Not needed | Not needed | Not needed | Tested in Chrome with the timer hidden, software driver | Not supported |
+| `Driver.available` and `Renderer.pending` | Tested, software driver | Tested under Wine, software driver | Written | Written | Written; JS fences tested in Chrome | Tested on Linux and under Wine, immediate |
 | `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, including context loss | Tested on Linux, immediate |
 | Scenes without `smooth` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Always rough |
-| `Renderer.readback` on `Memory` and `Fastest` | Tested, software driver | Tested before under Wine, software driver | Written | Written | Tested in Chrome, software driver, also on `Canvas` | Tested on Linux |
+| `Renderer.readback` on `Memory` and `Fastest` | Tested, software driver | Tested under Wine, software driver | Written | Written | Tested in Chrome, software driver, also on `Canvas` | Tested on Linux |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written, with view-only culling if depth is unavailable | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
 | Leaving out the backs of `closed` crowds | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Draws them |
 
@@ -76,6 +80,7 @@ Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but pre
 | Drawing a scene straight on the canvas, where the browser smooths it right | Tested in Chrome, software driver, with direct placement forced | Not supported |
 | Skipping hidden spots when visible geometry outweighs the depth pass | Tested in Chrome, software driver, with dense and sparse crowds | Not supported |
 | `Report.passes`: GPU time by part, and `Report.is_slowed` | Tested in Chrome, software driver; earlier version tested on a Mali-G715 phone | Not supported |
+| `Driver.available` and `Renderer.pending` | Written | Written, immediate |
 | `Renderer.wait` | Tested in Chrome, software driver: pending, complete and device loss | Tested in Chrome, immediate |
 | `Renderer.readback` on `Memory`, `Fastest` and `Canvas` | Tested in Chrome, software driver: pending then ready | Tested in Chrome, immediate |
 | Opening a lost card again | Tested in Chrome, software driver | Not needed |

@@ -15,6 +15,8 @@ fn with<T>(state: u64, run: (mut Device) -> T from { run }) -> T {
 
 pub layer Renderer: gfx.Driver needs { Driver, std.Unsafe } {
     fn backend() -> gfx.Backend { .Vulkan }
+    fn available(target: gfx.Target) -> bool { !(target is .Layer { .. } || target is .Canvas) && vulkan.available(target is .Android { .. }) }
+    fn pending(state: u64, token: u64) -> u64 { with(state) { d => d.pending(token) } }
     fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
         let d = Device.open(target) ?? fail gfx.Lost {}
         match std.hot.try_box_new<Device>(move d) {
@@ -29,7 +31,7 @@ pub layer Renderer: gfx.Driver needs { Driver, std.Unsafe } {
     fn mesh(state: u64, slot: u64, m: gfx.Mesh) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.mesh(slot, m)? } ?? fail gfx.Lost {} }
     fn crowd(state: u64, slot: u64, spots: [gfx.Spot]) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.gpu.load_crowd(slot, spots)? } ?? fail gfx.Lost {} }
     fn respot(state: u64, slot: u64, from: u64, spots: [gfx.Spot]) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.gpu.load_spots(slot, from, spots)? } ?? fail gfx.Lost {} }
-    fn atlas(state: u64, mask: [u8]) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.gpu.replace_letters(mask)? } ?? fail gfx.Lost {} }
+    fn atlas(state: u64, mask: [u8], from: u64, to: u64) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.gpu.replace_letters(mask, from, to)? } ?? fail gfx.Lost {} }
     fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } {
         attempt<bool, Trouble>(state) { d => let shown = d.gpu.android || d.gpu.surface != 0; d.gpu.begin(f, shown, w, h)? } ?? fail gfx.Lost {}
     }

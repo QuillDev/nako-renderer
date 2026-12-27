@@ -65,7 +65,8 @@ pub extern service Gl {
     fn forget(point: u32) = "webgl_forget";
     /// Whether the card has fallen two frames behind. `sent` marks the end of a frame.
     fn is_behind() -> u32 = "webgl_is_behind";
-    fn sent() = "webgl_sent";
+    fn sent() -> u64 = "webgl_sent";
+    fn pending(token: u64) -> u32 = "webgl_pending";
     fn viewport(x: i32, y: i32, w: u32, h: u32) = "webgl_viewport";
     fn scissor(x: i32, y: i32, w: u32, h: u32) = "webgl_scissor";
     fn clear(r: f32, g: f32, b: f32, a: f32, mask: u32) = "webgl_clear";

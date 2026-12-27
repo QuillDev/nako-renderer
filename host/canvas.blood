@@ -1,4 +1,4 @@
-/// Shows a finished drawing from memory. Used without Vulkan, and for windows the desktop shows through, which Vulkan can't do on Windows.
+/// Show memory frames through GDI, including windows with per-pixel alpha.
 namespace host
 
 @repr(C) @derive(Copy)
@@ -38,47 +38,29 @@ fn Canvas.update(c: Canvas, window: u64, top: u64, bottom: u64) -> bool needs { 
     let info = z.list([80, 0, 0, size, c.dc, start, 0, mix, 0x0a, area])
     Win.update_area(window, info) != 0
 }
-fn Canvas.same_row(c: Canvas, from: u64, pixels: [u32], row: u64) -> bool needs { std.Unsafe } {
-    let offset = 4 * row * c.w.to_u64()
-    if from == 0 {
-        let start = row * c.w.to_u64()
-        let saved = std.ffi.Ptr.from_raw<u32>(c.at + offset)
-        for i in 0..c.w.to_u64() { if saved.read_at(i) != pixels[start + i] { return false } }
-        return true
-    }
-    // A row can start on a four-byte boundary, so load arrays instead of aligned SIMD pointers.
-    let a = std.ffi.Ptr.from_raw<[u32; 4]>(c.at + offset)
-    let b = std.ffi.Ptr.from_raw<[u32; 4]>(from + offset)
-    let groups = c.w.to_u64() / 4
-    for i in 0..groups {
-        let x = std.simd.u32x4.from_array(a.read_at(i))
-        let y = std.simd.u32x4.from_array(b.read_at(i))
-        if (x != y).any() { return false }
-    }
-    let p = std.ffi.Ptr.from_raw<u32>(c.at + offset)
-    let q = std.ffi.Ptr.from_raw<u32>(from + offset)
-    for i in groups * 4..c.w.to_u64() { if p.read_at(i) != q.read_at(i) { return false } }
-    true
+fn Canvas.same_row(c: Canvas, pixels: [u8], row: u64) -> bool needs { Win } {
+    let bytes = 4 * c.w.to_u64()
+    let offset = row * bytes
+    Win.compare(c.at + offset, pixels[offset..offset + bytes], bytes) == 0
 }
 
 /// After the first successful update, Windows keeps the unchanged rows of a layered window.
-fn Host.show(h: Host, from: u64, w: u32, tall: u32, pixels: [u32]) -> bool needs { std.Unsafe, Win } {
+fn Host.show(h: Host, w: u32, tall: u32, pixels: [u8]) -> bool needs { std.Unsafe, Win } {
     let c = h.canvas(w, tall)
-    if c.at == 0 || (from == 0 && pixels.len() != w.to_u64() * tall.to_u64()) { return false }
+    if c.at == 0 || pixels.len() != 4 * w.to_u64() * tall.to_u64() { return false }
     let _ = Win.gdi_flush()
     let s = h.read()
     let row = w.to_u64() * 4
     let top: u64 = 0
     let bottom = tall.to_u64()
     if s.layered && c.shown {
-        while top < bottom && c.same_row(from, pixels, top) { top += 1 }
-        while bottom > top && c.same_row(from, pixels, bottom - 1) { bottom -= 1 }
+        while top < bottom && c.same_row(pixels, top) { top += 1 }
+        while bottom > top && c.same_row(pixels, bottom - 1) { bottom -= 1 }
     }
     let ok = true
     if top < bottom {
         let size = row * (bottom - top)
-        if from == 0 { let _ = Win.copy_pixels(c.at + row * top, pixels[top * w.to_u64()..bottom * w.to_u64()], size) }
-        else { let _ = Win.copy(c.at + row * top, from + row * top, size) }
+        let _ = Win.copy_in(c.at + row * top, pixels[row * top..row * bottom], size)
         let part = top > 0 || bottom < tall.to_u64()
         ok = (part && c.update(s.window, top, bottom)) || h.repaint()
         if s.layered && c.shown != ok { h.edit { mut s => s.canvas.shown = ok } }
@@ -101,8 +83,7 @@ fn Host.repaint(h: Host) -> bool needs { std.Unsafe, Win } {
 }
 
 /// Whether nothing behind the pixels could show.
-fn opaque(at: u64, n: u64) -> bool needs { std.Unsafe } {
-    let p = std.ffi.Ptr.from_raw<u32>(at)
-    for i in 0..n { if p.read_at(i) >> 24 != 255 { return false } }
+fn opaque(pixels: [u8]) -> bool {
+    for i in 0..pixels.len() / 4 { if pixels[i * 4 + 3] != 255 { return false } }
     true
 }

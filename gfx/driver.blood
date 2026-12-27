@@ -33,6 +33,9 @@ pub enum Readback { Ready(u64), Pending, Unavailable }
 /// A frame is `begin`, `scene` if it has one, `flat`, its 2D commands in order, then `finish`.
 pub service Driver {
     fn backend() -> Backend;
+    /// Whether a renderer is available here, without taking ownership of a target.
+    fn available(target: Target) -> bool;
+    fn pending(state: u64, token: u64) -> u64;
     fn open(target: Target) -> u64 fails { Lost };
     fn close(state: u64);
     /// An empty picture or mesh frees its slot.
@@ -42,7 +45,8 @@ pub service Driver {
     fn crowd(state: u64, slot: u64, spots: [Spot]) fails { Lost };
     /// Changes part of a crowd, starting at `from`.
     fn respot(state: u64, slot: u64, from: u64, spots: [Spot]) fails { Lost };
-    fn atlas(state: u64, mask: [u8]) fails { Lost };
+    /// The mask is complete. Only rows [from, to) need copying.
+    fn atlas(state: u64, mask: [u8], from: u64, to: u64) fails { Lost };
     /// False when there is nothing to draw on right now.
     fn begin(state: u64, f: Frame, w: u32, h: u32) -> bool fails { Lost };
     fn scene(state: u64, s: Scene, r: Resources) fails { Lost };
@@ -77,7 +81,9 @@ pub fn swap_rb(mut out: [u8], n: u64) {
 /// For what only one platform has, such as a replaced Android window.
 pub fn Renderer.state(r: Renderer) -> u64 { r.state }
 
-fn Renderer.sync(mut r: Renderer, mut own: Resources) needs { Driver } fails { Lost } {
+/// Send changes without acknowledging them. With shared resources, sync the other
+/// renderers first. `present` sends changes to the final renderer and acknowledges them.
+pub fn Renderer.sync(mut r: Renderer, own: Resources) needs { Driver } fails { Lost } {
     let pictures = if r.fresh { own.pictures().len() } else { own.updates().len() }
     for n in 0..pictures {
         let i = if r.fresh { n } else { own.updates()[n] }
@@ -95,8 +101,9 @@ fn Renderer.sync(mut r: Renderer, mut own: Resources) needs { Driver } fails { L
             if u.whole { Driver.crowd(r.state, u.crowd, spots)? } else { Driver.respot(r.state, u.crowd, u.from, spots[u.from..u.to])? }
         }
     }
-    if !own.mask().is_empty() && (r.fresh || own.changed()) { Driver.atlas(r.state, own.mask())? }
-    own.synced()
+    if !own.mask().is_empty() && (r.fresh || own.changed()) {
+        Driver.atlas(r.state, own.mask(), if r.fresh { 0 } else { own.first_row }, if r.fresh { ATLAS } else { own.end_row })?
+    }
     r.fresh = false
 }
 
@@ -104,7 +111,8 @@ fn Renderer.sync(mut r: Renderer, mut own: Resources) needs { Driver } fails { L
 pub fn present(mut r: Renderer, f: Frame, mut own: Resources, w: u32, h: u32) -> bool needs { Driver } fails { Lost } {
     let (x, y, scale) = f.viewport()
     if w == 0 || h == 0 || w > 16_384 || h > 16_384 || x == 0 || y == 0 || !std.f32.is_finite(scale) || scale <= 0.0 { return false }
-    r.sync(mut own)?
+    r.sync(own)?
+    own.synced()
     if !Driver.begin(r.state, f, w, h)? { return false }
     if f.scene_view() is .Some(s) { Driver.scene(r.state, s, own)? }
     Driver.flat(r.state, f)?

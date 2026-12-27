@@ -12,9 +12,9 @@ pub const MOST_IMAGES: u64 = 1024
 pub const PICTURES: u64 = 256
 pub const OUTSIDE: u64 = 64
 
-/// Use a clear instead of the first draw only for a matching opaque full-screen quad.
+/// Linear colour for the render-pass clear.
 @derive(Copy)
-pub struct Background { color: [f32; 4] = [0.0; 4], replaces_first: bool = false }
+pub struct Background { color: [f32; 4] = [0.0; 4] }
 
 /// Native layout of the six storage buffers, shared with the bundled shaders.
 @repr(C, nopad) @derive(Copy)

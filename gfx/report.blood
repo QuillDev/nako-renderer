@@ -30,6 +30,10 @@ pub struct Report {
 /// `detailed` asks for `passes` from the next frame on, which can cost a little time itself.
 pub fn Renderer.report(r: Renderer, detailed: bool = false) -> Report needs { Driver } { Driver.report(r.state, detailed) }
 
+/// Poll without waiting. Zero asks for the newest submission. Returns the token
+/// while that frame is in flight, zero otherwise. Tokens belong to one renderer.
+pub fn Renderer.pending(r: Renderer, token: u64 = 0) -> u64 needs { Driver } { Driver.pending(r.state, token) }
+
 /// Whether every submitted frame has finished. On loss, close the renderer and open another.
 @derive(Copy, Eq)
 pub enum Completion { Complete, Pending, Lost }
