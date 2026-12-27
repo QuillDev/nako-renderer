@@ -9,6 +9,8 @@ pub const RGBA: u32 = 43
 const GRAY: u32 = 9
 /// The most times taken in one frame.
 const MARKS: u64 = 16
+/// The pipeline after the ones for each `gfx.Kind`.
+const PAGE: u64 = 6
 
 /// Where each list sits in the shared buffer. Every start is a multiple of 256.
 const AT_QUADS: u64 = 256
@@ -52,18 +54,19 @@ struct Gpu {
     surface: u64
     format: u32
     android: bool
+    transparent: bool
     command_pool: u64
     commands: u64
     fence: u64
     busy: bool = false
     /// How many frames have been sent.
     sent: u64 = 0
-    /// Draw passes that end ready to show, and ready to copy.
-    passes: [u64; 2] = [0, 0]
+    /// Draw passes that end ready to show, ready to copy, and ready to sample.
+    passes: [u64; 3] = [0, 0, 0]
     layouts: [u64; 2] = [0, 0]
     layout: u64 = 0
     pool: u64 = 0
-    pipelines: [u64; 6] = [0; 6]
+    pipelines: [u64; 7] = [0; 7]
     set: u64 = 0
     lists: Block = Block {}
     atlas: Picture = Picture {}
@@ -73,6 +76,9 @@ struct Gpu {
     chain: u64 = 0
     pages: Vec<Page> = []
     arrived: u64 = 0
+    /// A transparent window's frame, before its colours are readied for the views behind it.
+    sheet: Picture = Picture {}
+    sheet_frame: u64 = 0
     stale: bool = true
     w: u32 = 0
     h: u32 = 0
@@ -108,7 +114,7 @@ fn surface_formats(mut z: Zone, find: u64, instance: u64, card: u64, surface: u6
 }
 
 fn Gpu.open(target: gfx.Target) -> Gpu needs { std.Unsafe, Driver } fails { Trouble } {
-    let android = target is .Android { .. }
+    let (android, transparent) = match target { .Android { transparent, .. } => (true, transparent), _ => (false, false) }
     let library = need(load(android))?
     errdefer unload(library)
     let find = need(resolve(library))?
@@ -199,7 +205,7 @@ fn Gpu.open(target: gfx.Target) -> Gpu needs { std.Unsafe, Driver } fails { Trou
     errdefer { let _ = call(Driver.find(find, instance, c"vkDestroyFence"), device, fence, 0) }
 
     let g = Gpu {
-        family, format: format, android: android, library: library, find: find, command_pool: pool,
+        family, format: format, android: android, transparent: transparent, library: library, find: find, command_pool: pool,
         z: move z, instance: instance, device: device, card: card, queue: queue, memory: move memory, surface: surface, commands: commands, fence: fence,
         f: Calls {
             wait: need(Driver.find(find, instance, c"vkWaitForFences"))?, reset: need(Driver.find(find, instance, c"vkResetFences"))?
@@ -386,13 +392,15 @@ fn Gpu.drop_picture(mut g: Gpu, p: Picture) needs { std.Unsafe, Driver } {
 
 /// Clears, draws, and leaves the picture ready to show or to copy.
 fn Gpu.make_passes(mut g: Gpu, make: u64) needs { std.Unsafe, Driver } fails { Trouble } {
-    let ends: [u32; 2] = [if g.surface == 0 { 6 } else { 1_000_001_002 }, 6]
-    for i in 0..2u64 {
+    let ends: [u32; 3] = [if g.surface == 0 { 6 } else { 1_000_001_002 }, 6, 5]
+    for i in 0..3u64 {
         let part = g.z.many([0, g.format, 1, 1, 0, 2, 1, 0, ends[i]])
         let color = g.z.many([0, 2])
         let step = g.z.align(8)
         g.z.u32(0); g.z.u32(0); g.z.u32(0); g.z.u64(0); g.z.u32(1); g.z.u64(color); g.z.u64(0); g.z.u64(0); g.z.u32(0); g.z.u64(0)
         let order = g.z.many([0xffff_ffff, 0, 0x400, 0x400, 0, 0x180, 0, 0, 0xffff_ffff, 0x400, 0x1000, 0x100, 0x800, 0])
+        // Passes that share pipelines must wait for the same things.
+        if g.transparent { order = g.z.many([0xffff_ffff, 0, 0x480, 0x400, 0x20, 0x180, 0, 0, 0xffff_ffff, 0x400, 0x1080, 0x100, 0x820, 0]) }
         let info = g.z.start(38)
         g.z.u32(0); g.z.u32(1); g.z.u64(part); g.z.u32(1); g.z.u64(step); g.z.u32(2); g.z.u64(order)
         g.passes[i] = g.make(make, info)?
@@ -418,7 +426,7 @@ fn Gpu.make_layouts(mut g: Gpu, set: u64, pipeline: u64, pool: u64) needs { std.
     g.layout = g.make(pipeline, info)?
     // Each crowd takes two sets: one to pick who shows and one to draw them. The depths take one more.
     let crowds = gfx.CROWDS.to_u32()
-    let most = (gfx.SCENE + 6).to_u32()
+    let most = (gfx.SCENE + 7).to_u32()
     let sizes = g.z.many([0, most, 2, most, 6, 2 + crowds, 7, 8 + crowds * 6, 8, 3 + crowds * 3])
     let info = g.z.start(33)
     g.z.u32(1); g.z.u32(most + crowds * 2); g.z.u32(5); g.z.u64(sizes)
@@ -431,6 +439,7 @@ fn Gpu.prepare_pipelines(mut g: Gpu, f: gfx.Frame) needs { std.Unsafe, Driver } 
     for step in f.steps() {
         if g.pipelines[step.what.index()] == 0 { needed |= 1u64 << step.what.index() }
     }
+    if g.transparent && g.pipelines[PAGE] == 0 { needed |= 1u64 << PAGE }
     if needed == 0 { return }
 
     let module = need(Driver.find(g.find, g.instance, c"vkCreateShaderModule"))?
@@ -443,10 +452,10 @@ fn Gpu.prepare_pipelines(mut g: Gpu, f: gfx.Frame) needs { std.Unsafe, Driver } 
     g.z.u32(0); g.z.u64(size); g.z.u64(code)
     let shader = g.make(module, info)?
     defer { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyShaderModule"), g.device, shader, 0) }
-    let corners: [std.ffi.CStr; 6] = [c"quad_vs", c"quad_vs", c"tri_vs", c"glyph_vs", c"stroke_vs", c"image_vs"]
-    let paint: [std.ffi.CStr; 6] = [c"quad_fs", c"vibrancy_fs", c"tri_fs", c"glyph_fs", c"stroke_fs", c"image_fs"]
+    let corners: [std.ffi.CStr; 7] = [c"quad_vs", c"quad_vs", c"tri_vs", c"glyph_vs", c"stroke_vs", c"image_vs", c"page_vs"]
+    let paint: [std.ffi.CStr; 7] = [c"quad_fs", c"vibrancy_fs", c"tri_fs", c"glyph_fs", c"stroke_fs", c"image_fs", c"page_fs"]
     let used = g.z.used
-    for kind in 0..6u64 {
+    for kind in 0..7u64 {
         if needed & (1u64 << kind) == 0 { continue }
         g.z.used = used
         let stages = g.z.start(18)
@@ -600,7 +609,13 @@ fn Gpu.new_frame(mut g: Gpu, view: u64, w: u32, h: u32) -> u64 needs { std.Unsaf
     g.z.u32(0); g.z.u64(g.passes[0]); g.z.u32(1); g.z.u64(list); g.z.u32(w); g.z.u32(h); g.z.u32(1)
     g.make(g.f.frame, info)?
 }
-fn Gpu.drop_pages(mut g: Gpu) needs { Driver } {
+fn Gpu.drop_pages(mut g: Gpu) needs { std.Unsafe, Driver } {
+    if g.sheet.image != 0 {
+        let _ = call(g.f.drop_frame, g.device, g.sheet_frame, 0)
+        g.drop_picture(g.sheet)
+        g.sheet = Picture {}
+        g.sheet_frame = 0
+    }
     for p in g.pages {
         let _ = call(g.f.drop_frame, g.device, p.frame, 0)
         let _ = call(g.f.drop_view, g.device, p.view, 0)
@@ -613,7 +628,7 @@ fn Gpu.drop_pages(mut g: Gpu) needs { Driver } {
 fn Gpu.fit(mut g: Gpu, pw: u32, ph: u32) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
     let about = g.z.zeros(56)
     good(call(need(g.f.surface_info)?, g.card, g.surface, about))?
-    let (w, h, transform, blend) = swap_settings(g.android, pw, ph,
+    let (w, h, transform, blend) = swap_settings(g.android, g.transparent, pw, ph,
         peek32(about + 8), peek32(about + 12), peek32(about + 36), peek32(about + 40), peek32(about + 44))?
     if w == 0 || h == 0 { return false }
     if !g.stale && w == g.w && h == g.h { return true }
@@ -641,6 +656,11 @@ fn Gpu.fit(mut g: Gpu, pw: u32, ph: u32) -> bool needs { std.Unsafe, Driver } fa
         let ready = g.make(g.f.semaphore, info)?
         errdefer { let _ = call(g.f.drop_semaphore, g.device, ready, 0) }
         g.pages.push(Page { view: view, frame: g.new_frame(view, w, h)?, ready: ready })
+    }
+    if g.transparent {
+        g.sheet = g.picture(g.format, w, h, 0x14)?
+        g.sheet.set = g.picture_set(g.sheet.view)?
+        g.sheet_frame = g.new_frame(g.sheet.view, w, h)?
     }
     g.w = w
     g.h = h
@@ -748,15 +768,20 @@ fn Gpu.replace_letters(mut g: Gpu, mask: [u8]) needs { std.Unsafe, Driver } fail
     g.send(0, 0)?
 }
 
+fn Gpu.enter(mut g: Gpu, pass: u64, frame: u64, c: [f32; 4]) needs { std.Unsafe, Driver } {
+    let clear = g.z.many([bits(c[0]), bits(c[1]), bits(c[2]), bits(c[3])])
+    let info = g.z.start(43)
+    g.z.u64(g.passes[pass]); g.z.u64(frame)
+    for v in [0u32, 0, g.draw_w, g.draw_h, 1] { g.z.u32(v) }
+    g.z.u64(clear)
+    let _ = call(g.f.begin_pass, g.commands, info, 0)
+}
+
 /// Clears, and gets ready for the 2D commands.
 fn Gpu.flat(mut g: Gpu, c: [f32; 4]) needs { std.Unsafe, Driver } {
     let (w, h) = (g.draw_w, g.draw_h)
-    let clear = g.z.many([bits(c[0]), bits(c[1]), bits(c[2]), bits(c[3])])
-    let info = g.z.start(43)
-    g.z.u64(g.passes[if g.shown { 0u64 } else { 1u64 }]); g.z.u64(if g.shown { g.pages[g.page].frame } else { g.target_frame })
-    for v in [0u32, 0, w, h, 1] { g.z.u32(v) }
-    g.z.u64(clear)
-    let _ = call(g.f.begin_pass, g.commands, info, 0)
+    let (pass, frame) = if !g.shown { (1u64, g.target_frame) } else if g.transparent { (2u64, g.sheet_frame) } else { (0u64, g.pages[g.page].frame) }
+    g.enter(pass, frame, c)
     // The shaders' Y points up and Vulkan's points down, so the view is flipped.
     let view = g.z.many([0, bits(h.to_f32()), bits(w.to_f32()), bits(-h.to_f32()), 0, bits(1.0)])
     let _ = call(g.f.view_port, g.commands, 0, 1, view)
@@ -778,6 +803,14 @@ fn Gpu.images(mut g: Gpu, slot: u64, from: u64, to: u64) needs { std.Unsafe, Dri
 
 fn Gpu.finish(mut g: Gpu) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
     let _ = call(g.f.end_pass, g.commands)
+    if g.shown && g.transparent {
+        g.enter(0, g.pages[g.page].frame, [0.0; 4])
+        let hand = g.z.list([g.sheet.set])
+        let _ = call(g.f.use_sets, g.commands, 0, g.layout, 1, 1, hand, 0, 0)
+        let _ = call(g.f.use_pipeline, g.commands, 0, g.pipelines[PAGE])
+        let _ = call(g.f.draw, g.commands, 3, 1, 0, 0)
+        let _ = call(g.f.end_pass, g.commands)
+    }
     if !g.shown {
         let area = g.z.list([0])
         for v in [0u32, 0, 1, 0, 0, 1, 0, 0, 0, g.draw_w, g.draw_h, 1] { g.z.u32(v) }
