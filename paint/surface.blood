@@ -5,11 +5,19 @@ pub struct Surface {
     priv pixels: Vec<u32> = []
     priv w: u64 = 0, priv h: u64 = 0
     priv view: View
+    /// Pixels drawing may touch, across and down.
+    priv only: ((u64, u64), (u64, u64))
     priv ink: Ink
     priv linear: Vec<f32>
     /// Turns linear light back into stored bytes: a first guess, then where each byte begins.
     priv guess: Vec<u8>, priv edges: Vec<f32>
+    /// Edges and shadows of boxes drawn before, so a box that stays put is not worked out again.
+    priv rings: Vec<Ring> = []
+    priv turn: u64 = 0
 }
+const RINGS: u64 = 24
+/// `at` starts empty and is filled the second time the same box is drawn. Each row lists its colours left of the solid part, then right of it.
+struct Ring { shape: [[f32; 4]; 7], used: u64, at: Vec<u64> = [], colors: Vec<[f32; 4]> = [] }
 @derive(Copy)
 struct View { kx: f32 = 1.0, ky: f32 = 1.0, scale: f32 = 1.0, aa: f32 = 0.5 }
 const ATLAS: u64 = 2048
@@ -25,6 +33,7 @@ pub fn Surface.new() -> Surface {
         guess.push(g.to_u8())
     }
     Surface {
+        only: ((0, 0), (0, 0)),
         view: View {}, ink: Ink { mix: text_mix(0.0, 0), ready: false, map: [0.0; 256] }
         linear: [from_srgb(i.to_f32() / 255.0) for i in 0..256u64]
         guess: move guess, edges: move edges
@@ -38,16 +47,24 @@ pub fn Surface.begin(mut p: Surface, width: u32, height: u32, points: (u32, u32)
     p.w = width.to_u64()
     p.h = height.to_u64()
     p.view = View { kx: width.to_f32() / points.0.to_f32(), ky: height.to_f32() / points.1.to_f32(), scale: scale, aa: 0.5 / big(scale, 1.0) }
+    p.only = ((0, p.w), (0, p.h))
     if p.pixels.len() != p.w * p.h { p.pixels = Vec.filled(p.w * p.h, background) }
     else { for pixel in mut p.pixels { pixel = background } }
     true
+}
+
+/// Start over inside one box of pixels and keep the rest of the last frame. Drawing stays in the box until the next call.
+pub fn Surface.again(mut p: Surface, x: (u64, u64), y: (u64, u64), background: u32) {
+    p.only = (both((0, p.w), x), both((0, p.h), y))
+    let (across, down) = p.only
+    p.fill(across, down, background)
 }
 
 /// Premultiplied sRGB, 0xAARRGGBB, top to bottom with no padding.
 pub fn Surface.pixels(p: Surface) -> [u32] { p.pixels.view_of() }
 
 /// Release backing storage after switching back to the GPU.
-pub fn Surface.reset(mut p: Surface) { p.pixels = []; p.w = 0; p.h = 0 }
+pub fn Surface.reset(mut p: Surface) { p.pixels = []; p.rings = []; p.w = 0; p.h = 0 }
 
 fn four(v: simd<f32, 4>) -> [f32; 4] { std.simd.f32x4.to_array(v) }
 fn is_none(v: [f32; 4]) -> bool { v[0] == 0.0 && v[1] == 0.0 && v[2] == 0.0 && v[3] == 0.0 }
@@ -140,8 +157,9 @@ fn cut_by(rect: simd<f32, 4>, radii: simd<f32, 4>) -> Cut {
 /// Narrows pixels to those the cut leaves.
 fn Cut.narrow(c: Cut, v: View, x: (u64, u64), y: (u64, u64), p: Surface) -> ((u64, u64), (u64, u64)) {
     if c.empty { return ((0, 0), (0, 0)) }
-    if !c.any { return (x, y) }
-    (both(x, pixels_in(c.x, c.x1, v.kx, p.w)), both(y, pixels_in(c.y, c.y1, v.ky, p.h)))
+    let (across, down) = (both(x, p.only.0), both(y, p.only.1))
+    if !c.any { return (across, down) }
+    (both(across, pixels_in(c.x, c.x1, v.kx, p.w)), both(down, pixels_in(c.y, c.y1, v.ky, p.h)))
 }
 /// How much of a pixel the cut leaves, for one already inside its box.
 fn Cut.cover(c: Cut, x: f32, y: f32, aa: f32) -> f32 {
@@ -221,8 +239,17 @@ fn Panel.gradient(q: Panel, x: f32, y: f32) -> [f32; 4] {
     for i in 0..4u64 { c[i] += (q.ink[i] - q.fill[i]) * t }
     c
 }
+/// The pixels of one row that a rounded box covers completely, clear of its border.
+fn Panel.inside(q: Panel, y: f32, kx: f32, most: u64) -> (u64, u64) {
+    let rad = small(q.most, small(q.hx, q.hy))
+    let left = rad - big(q.border[0], 0.0) - q.aa - 0.01
+    let over_ = big(std.f32.abs(y - q.y - q.hy) - q.hy + rad, 0.0)
+    if left <= over_ { return (0, 0) }
+    let half = q.hx - rad + std.f32.sqrt(left * left - over_ * over_)
+    pixels_in(q.x + q.hx - half, q.x + q.hx + half, kx, most)
+}
 /// The colour of a quad at one pixel. `px` and `py` are in pixels, `x` and `y` in points. An alpha of 0 draws nothing.
-fn Panel.at(q: Panel, px: f32, py: f32, x: f32, y: f32, cut: f32) -> [f32; 4] {
+fn Panel.at(q: Panel, px: f32, py: f32, x: f32, y: f32, cut: f32, bare: bool = false) -> [f32; 4] {
     let none = [0.0f32, 0.0, 0.0, 0.0]
     let cx = x - q.x - q.hx
     let cy = y - q.y - q.hy
@@ -267,13 +294,11 @@ fn Panel.at(q: Panel, px: f32, py: f32, x: f32, y: f32, cut: f32) -> [f32; 4] {
     }
     c = times(c, cut)
     if c[3] <= 0.0005 { return none }
-    if q.shaded && own < 1.0 {
-        // Black shadows and gray fills have the same dither scale on all three channels.
-        if c[0] == c[1] && c[0] == c[2] { return noise(px, py, c, [slope(c[0] / c[3]); 3]) }
-        return dither(px, py, c)
-    }
+    if q.shaded && own < 1.0 && !bare { return noise(px, py, c, soft(c)) }
     c
 }
+/// Black shadows and gray fills have the same dither scale on all three channels.
+fn soft(c: [f32; 4]) -> [f32; 3] { if c[0] == c[1] && c[0] == c[2] { [slope(c[0] / c[3]); 3] } else { slopes(c) } }
 /// A glass surface or pill, with its lit rim.
 fn Panel.glass(q: Panel, px: f32, py: f32, y: f32, cx: f32, cy: f32, d: f32, cover: f32, cut: f32) -> [f32; 4] {
     let pill = q.kind == 3
@@ -341,6 +366,59 @@ fn Surface.ramp(mut p: Surface, q: Panel, x: (u64, u64), y: (u64, u64)) {
     }
 }
 
+/// Draw a solid rounded box and its shadow from the colours kept last time. False when they are not kept yet.
+fn Surface.ring(mut p: Surface, q: Panel, r: [f32; 4], pad: f32, x: (u64, u64), y: (u64, u64)) -> bool {
+    let v = p.view
+    let shape = [r, q.r, q.border, q.fill, q.ink, q.shadow, [v.kx, v.ky, v.aa, p.w.to_f32() * 16384.0 + p.h.to_f32()]]
+    p.turn += 1
+    let slot = p.rings.len()
+    for i in 0..p.rings.len() { if p.rings[i].shape == shape { slot = i; break } }
+    if slot == p.rings.len() {
+        let fresh = Ring { shape, used: p.turn }
+        if slot < RINGS { p.rings.push(move fresh); return false }
+        let old: u64 = 0
+        for i in 1..RINGS { if p.rings[i].used < p.rings[old].used { old = i } }
+        p.rings[old] = move fresh
+        return false
+    }
+    let own = std.mem.replace(mut p.rings[slot], Ring { shape, used: p.turn })
+    own.used = p.turn
+    let wide = pixels_in(r[0] - pad, r[0] + r[2] + pad, v.kx, p.w)
+    let tall = pixels_in(r[1] - pad, r[1] + r[3] + pad, v.ky, p.h)
+    if own.at.len() == 0 {
+        for j in tall.0..tall.1 {
+            own.at.push(own.colors.len())
+            let py = j.to_f32() + 0.5
+            let full = q.solid_row(py / v.ky, v.kx, wide, p.w)
+            for i in wide.0..wide.1 {
+                if i >= full.0 && i < full.1 { continue }
+                let px = i.to_f32() + 0.5
+                own.colors.push(q.at(px, py, px / v.kx, py / v.ky, 1.0))
+            }
+        }
+    }
+    let ink = solid(p, q.fill)
+    for j in y.0..y.1 {
+        let full = q.solid_row((j.to_f32() + 0.5) / v.ky, v.kx, wide, p.w)
+        let from = own.at[j - tall.0]
+        let row = j * p.w
+        let left = both(x, (wide.0, full.0))
+        for i in left.0..left.1 { let c = own.colors[from + i - wide.0]; if c[3] > 0.0005 { p.lay(row + i, c) } }
+        let mid = both(x, full)
+        p.fill(mid, (j, j + 1), ink)
+        let right = both(x, (full.1, wide.1))
+        let skip = wide.0 + full.1 - full.0
+        for i in right.0..right.1 { let c = own.colors[from + i - skip]; if c[3] > 0.0005 { p.lay(row + i, c) } }
+    }
+    p.rings[slot] = move own
+    true
+}
+/// The solid part of a row, or an empty span at the right end.
+fn Panel.solid_row(q: Panel, y: f32, kx: f32, wide: (u64, u64), most: u64) -> (u64, u64) {
+    let full = both(wide, q.inside(y, kx, most))
+    if full.0 < full.1 { full } else { (wide.1, wide.1) }
+}
+
 pub fn Surface.quad(mut p: Surface, shape: Quad, clip: Clip) {
     let v = p.view
     let r = four(shape.rect)
@@ -353,6 +431,8 @@ pub fn Surface.quad(mut p: Surface, shape: Quad, clip: Clip) {
     let pad = if q.shaded { shadow[0] * 2.4 + std.f32.abs(shadow[1]) + 2.0 } else { 1.5 }
     let cut = cut_by(clip.rect, clip.radii)
     let (x, y) = cut.narrow(v, pixels_in(r[0] - pad, r[0] + r[2] + pad, v.kx, p.w), pixels_in(r[1] - pad, r[1] + r[3] + pad, v.ky, p.h), p)
+    let steady = q.shaded && q.fill[3] >= 1.0 && q.most > 0.01 && !q.squircle && round_ == [round_[0]; 4] && (!cut.any || cut.most <= 0.01)
+    if steady && p.ring(q, r, pad, x, y) { return }
     // The middle is away from corners, border and shadow.
     let mx: (u64, u64) = (0, 0)
     let my: (u64, u64) = (0, 0)
@@ -371,11 +451,45 @@ pub fn Surface.quad(mut p: Surface, shape: Quad, clip: Clip) {
         else { p.wash(mx, my, q.fill) }
     }
     let middle = mx.0 < mx.1 && my.0 < my.1
+    // Between the corners a shadow only changes across its edge, so its colour is worked out once along it.
+    let long_x: (u64, u64) = (0, 0)
+    let long_y: (u64, u64) = (0, 0)
+    let even = q.kind == 0 && q.most > 0.01 && round_ == [round_[0]; 4] && (!cut.any || cut.most <= 0.01)
+    if even && one && q.shaded && mx.0 < mx.1 {
+        let in_ = q.most + v.aa * 2.0 + big(q.border[0], 0.0) + big(shadow[0] * 0.5, 0.5) + std.f32.abs(shadow[1]) + 1.0
+        long_x = both(mx, pixels_in(r[0] + in_, r[0] + r[2] - in_, v.kx, p.w))
+        long_y = both(my, pixels_in(r[1] + in_, r[1] + r[3] - in_, v.ky, p.h))
+    }
+    if long_y.0 < long_y.1 {
+        for i in x.0..x.1 {
+            if i >= mx.0 && i < mx.1 { continue }
+            let px = i.to_f32() + 0.5
+            let c = q.at(px, 0.0, px / v.kx, (long_y.0.to_f32() + 0.5) / v.ky, 1.0, true)
+            if c[3] <= 0.0005 { continue }
+            let shade = c[3] < 1.0
+            let scale = soft(c)
+            for j in long_y.0..long_y.1 { p.lay(j * p.w + i, if shade { noise(px, j.to_f32() + 0.5, c, scale) } else { c }) }
+        }
+    }
     for j in y.0..y.1 {
+        if j >= long_y.0 && j < long_y.1 { continue }
         let py = j.to_f32() + 0.5
         let i = x.0
+        let full: (u64, u64) = if even && !q.squircle && q.fill[3] >= 1.0 { both(x, q.inside(py / v.ky, v.kx, p.w)) } else { (0, 0) }
+        if full.0 < full.1 { p.fill(full, (j, j + 1), solid(p, q.fill)) }
         while i < x.1 {
+            if i == full.0 && i < full.1 { i = full.1; continue }
             if middle && i == mx.0 && j >= my.0 && j < my.1 { i = mx.1; continue }
+            if i == long_x.0 && i < long_x.1 {
+                let c = q.at(0.0, py, (i.to_f32() + 0.5) / v.kx, py / v.ky, 1.0, true)
+                if c[3] > 0.0005 {
+                    let shade = c[3] < 1.0
+                    let scale = soft(c)
+                    for n in long_x.0..long_x.1 { p.lay(j * p.w + n, if shade { noise(n.to_f32() + 0.5, py, c, scale) } else { c }) }
+                }
+                i = long_x.1
+                continue
+            }
             let px = i.to_f32() + 0.5
             let ptx = px / v.kx
             let pty = py / v.ky
@@ -715,7 +829,40 @@ pub fn Surface.image(mut p: Surface, m: Image, b: Bitmap, clip: Clip) {
     let wide = b.w.to_f32()
     let tall = b.h.to_f32()
     let plain = tint == [1.0, 1.0, 1.0, 1.0]
+    // A whole picture at its own size on whole pixels is copied. Only see-through texels need blending.
+    let (left, top_) = (r[0] * v.kx, r[1] * v.ky)
+    let exact = plain && uv == [0.0, 0.0, 1.0, 1.0] && (!cut.any || cut.most <= 0.01) && r[2] * v.kx == wide && r[3] * v.ky == tall
+        && left == std.f32.round(left) && top_ == std.f32.round(top_)
+    if exact && x.0 < x.1 {
+        let (dx, dy) = (left.to_i64(), top_.to_i64())
+        let n = x.1 - x.0
+        for j in y.0..y.1 {
+            let from = ((j.to_i64() - dy).to_u64() * b.w + (x.0.to_i64() - dx).to_u64()) * 4
+            let row = b.px[from..from + n * 4]
+            let start = j * p.w + x.0
+            for i in 0..n {
+                let (red, green, blue, alpha) = (row[i * 4], row[i * 4 + 1], row[i * 4 + 2], row[i * 4 + 3])
+                if alpha == 255 { p.pixels[start + i] = 0xff00_0000 | (red.to_u32() << 16) | (green.to_u32() << 8) | blue.to_u32(); continue }
+                let k = alpha.to_f32() / 255.0
+                if k > 0.0005 { p.lay(start + i, [p.linear[red.to_u64()] * k, p.linear[green.to_u64()] * k, p.linear[blue.to_u64()] * k, k]) }
+            }
+        }
+        return
+    }
+    // Away from the corners and edges the clip covers every pixel.
+    let clear = cut.most + v.aa
+    let deep = both(y, pixels_in(cut.y + clear, cut.y1 - clear, v.ky, p.h))
+    let flat = both(x, pixels_in(cut.x + v.aa, cut.x1 - v.aa, v.kx, p.w))
+    let inner = both(x, pixels_in(cut.x + clear, cut.x1 - clear, v.kx, p.w))
+    let shallow = both(y, pixels_in(cut.y + v.aa, cut.y1 - v.aa, v.ky, p.h))
+    let columns: Vec<(u64, u64, f32)> = []
+    for i in x.0..x.1 {
+        let tx = std.f32.clamp((uv[0] + (uv[2] - uv[0]) * ((i.to_f32() + 0.5) / v.kx - r[0]) / r[2]) * wide - 0.5, 0.0, wide - 1.0)
+        let x0 = tx.to_u64()
+        columns.push((x0, std.num.min(x0 + 1, b.w - 1), tx - x0.to_f32()))
+    }
     for j in y.0..y.1 {
+        let whole = if !cut.any { x } else if j >= deep.0 && j < deep.1 { flat } else if j >= shallow.0 && j < shallow.1 { inner } else { (x.0, x.0) }
         let py = (j.to_f32() + 0.5) / v.ky
         let ty = std.f32.clamp((uv[1] + (uv[3] - uv[1]) * (py - r[1]) / r[3]) * tall - 0.5, 0.0, tall - 1.0)
         let y0 = ty.to_u64()
@@ -723,12 +870,9 @@ pub fn Surface.image(mut p: Surface, m: Image, b: Bitmap, clip: Clip) {
         let fy = ty - y0.to_f32()
         for i in x.0..x.1 {
             let px = (i.to_f32() + 0.5) / v.kx
-            let k = cut.cover(px, py, v.aa)
+            let k = if i >= whole.0 && i < whole.1 { 1.0 } else { cut.cover(px, py, v.aa) }
             if k <= 0.0005 { continue }
-            let tx = std.f32.clamp((uv[0] + (uv[2] - uv[0]) * (px - r[0]) / r[2]) * wide - 0.5, 0.0, wide - 1.0)
-            let x0 = tx.to_u64()
-            let x1 = std.num.min(x0 + 1, b.w - 1)
-            let fx = tx - x0.to_f32()
+            let (x0, x1, fx) = columns[i - x.0]
             // A fully covered opaque texel needs neither filtering nor a color conversion.
             if plain && fx == 0.0 && fy == 0.0 && k == 1.0 {
                 let at = (y0 * b.w + x0) * 4
