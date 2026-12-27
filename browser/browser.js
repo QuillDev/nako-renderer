@@ -45,14 +45,15 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
     browser_mesh(slot, p, np, i, ni, bounds) { if (active) draw.scenes.mesh(slot, bytes(p, np * 72), words(i, ni), floats(bounds, 8)) },
     browser_crowd(slot, p, n) { if (active) draw.scenes.crowd(slot, bytes(p, n * 48)) },
     browser_respot(slot, from, p, n) { if (active) draw.scenes.respot(slot, from, bytes(p, n * 48)) },
-    browser_scene(slot, w, h, look, insts, ni, draws, nd, crowds, nc, joints, nj) {
+    browser_scene(slot, w, h, look, insts, ni, draws, nd, crowds, nc, joints, nj, samples) {
       const f = floats(look, 52)
-      draw.scenes.prepare({ slot: slot + 1, w, h, view: f.subarray(0, 16), sun: f.subarray(16, 20), background: f.subarray(20, 24), sight: f.subarray(24, 52), insts: bytes(insts, ni * 128), draws: words(draws, nd), crowds: words(crowds, nc), joints: floats(joints, nj) })
+      draw.scenes.prepare({ slot: slot + 1, w, h, samples, view: f.subarray(0, 16), sun: f.subarray(16, 20), background: f.subarray(20, 24), sight: f.subarray(24, 52), insts: bytes(insts, ni * 128), draws: words(draws, nd), crowds: words(crowds, nc), joints: floats(joints, nj) })
     },
     browser_card: (p, n) => new TextEncoder().encodeInto(draw.card, bytes(p, n)).written,
     browser_report(detailed, p) {
       const r = draw.report(detailed)
       floats(p, 15).set([r.ms, r.calls, r.triangles, r.spots, Number(r.rough), Number(r.detailed), ...r.parts])
+      return r.samples
     },
     browser_atlas(p) { if (active) draw.atlas(new Uint8Array(memory().buffer, p >>> 0, ATLAS * ATLAS)) },
     browser_begin(width, height, w, h, scale, clear) {

@@ -54,7 +54,7 @@ For measurements, `renderer.wait()` returns `Complete` when every submitted fram
 | `Report.is_rough`: GPU time without a GPU timer | Not needed | Not needed | Not needed | Not needed | Tested in Chrome with the timer hidden, software driver | Not supported |
 | `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, including context loss | Tested on Linux, immediate |
 | `Target.Fastest` and reading the picture back with `vulkan.picture` | Tested, software driver | Tested under Wine, software driver | Written | Not supported | Not supported | Not supported |
-| Scenes without `smooth` | Stays smooth | Stays smooth | Stays smooth | Stays smooth | Tested in Chrome, software driver | Always rough |
+| Scenes without `smooth` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Always rough |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
 | Leaving out the backs of `closed` crowds | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Draws them |
 
@@ -69,6 +69,7 @@ For measurements, `renderer.wait()` returns `Complete` when every submitted fram
 | `gfx.show`, ordered quads, picture slot zero, glyph mask and scene background | Tested in Chromium, software driver | Tested in Chromium |
 | `transparent`: see-through fills over the page | Tested in Chromium, software driver | Tested in Chromium |
 | 3D meshes, joints, outlines and crowds | Tested in Chrome, software driver | Written, CPU rasterization |
+| Scenes without `smooth` | Tested in Chrome, software driver | Always rough |
 | Drawing a scene in one pass | Tested in Chrome, software driver, and on a Mali-G715 phone | Not supported |
 | Drawing a scene straight on the canvas, where the browser smooths it right | Tested in Chrome, software driver, for placement only | Not supported |
 | Skipping what is hidden in a crowd, from 240,000 things in a scene | Tested in Chrome, software driver, with a lower limit | Not supported |

@@ -94,8 +94,9 @@ struct Gpu {
     timed: bool = false
     /// What was done before each time after the first.
     marks: Vec<str> = []
-    last: gfx.Report = gfx.Report { backend: .Vulkan, samples: SAMPLES }
+    last: gfx.Report = gfx.Report { backend: .Vulkan }
     /// The frame being recorded: whether it goes to the window, on which of its images, and its size.
+    samples: u32 = 1
     shown: bool = false
     page: u64 = 0
     draw_w: u32 = 0
@@ -300,6 +301,7 @@ fn Gpu.tally(mut g: Gpu) needs { std.Unsafe, Driver } {
         spots += n
         triangles += peek32(at).to_u64() / 3 * n * g.stage.counts[i]
     } }
+    g.last.samples = g.samples
     g.last.calls = .Some(g.stage.calls)
     g.last.triangles = .Some(triangles)
     g.last.spots = .Some(spots)
@@ -719,7 +721,7 @@ fn Gpu.begin(mut g: Gpu, f: gfx.Frame, shown: bool, pw: u32, ph: u32) -> bool ne
     g.rest()?
     g.prepare_pipelines(f)?
     g.fit_target(pw, ph, shown)?
-    if f.scene_view() is .Some(s) { g.make_stage()?; g.fit_stage(s.w, s.h)?; g.fit_crowds(s)? }
+    if f.scene_view() is .Some(s) { g.make_stage(s.samples())?; g.fit_stage(s.w, s.h)?; g.fit_crowds(s)? }
     if shown {
         if !g.fit(pw, ph)? { return false }
         let at = g.z.many([0])
@@ -743,6 +745,7 @@ fn Gpu.begin(mut g: Gpu, f: gfx.Frame, shown: bool, pw: u32, ph: u32) -> bool ne
     put<gfx.StrokeInst>(base + AT_STROKES, f.strokes())
     put<gfx.ImageInst>(base + AT_IMAGES, f.images())
     put<gfx.TriInst>(base + AT_TRIS, f.tris())
+    g.samples = 1
     g.stage.counts.clear()
     g.stage.calls = 0
     g.stage.triangles = 0

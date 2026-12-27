@@ -1,5 +1,5 @@
 // Draws a gfx.Scene with WebGPU. gfx/mesh.wgsl, cull.wgsl and depth.wgsl are the shaders, as on Vulkan.
-const SAMPLES = 4, DEPTH = 'depth32float'
+const DEPTH = 'depth32float'
 // No card asks for uniform offsets coarser than this.
 const STEP = 256
 const POSE = 16384, SPOT = 48, LOOK = 256, DETAILS = 4, CALL = 20, CALLS = DETAILS * CALL
@@ -22,32 +22,36 @@ export function createScenes(device, format, stored, { mesh, cull, depth }, { la
   const meshLayout = groupLayout([uniform(0, V | F), uniform(1, V | F, true), uniform(2, V, true)])
   const crowdLayout = groupLayout([uniform(0, V | F), uniform(1, V | F, true), store(3, V)])
   const pickLayout = groupLayout([uniform(0, C, true), store(1, C), store(2, C, 'storage'), store(3, C, 'storage'), store(4, C, 'storage'), store(5, C)])
-  const levelLayout = groupLayout([uniform(0, C, true), store(1, C, 'storage'), { binding: 2, visibility: C, texture: { sampleType: 'depth', multisampled: true } }])
   const layout = own => device.createPipelineLayout({ bindGroupLayouts: own })
   const module = device.createShaderModule({ code: mesh })
-  const pipe = (vs, fs, own, buffers, cullMode) => device.createRenderPipeline({
-    layout: layout([own, pictureLayout, pictureLayout]),
-    vertex: { module, entryPoint: vs, buffers }, fragment: { module, entryPoint: fs, targets: [{ format }] },
-    primitive: { cullMode }, multisample: { count: SAMPLES }, depthStencil: { format: DEPTH, depthWriteEnabled: true, depthCompare: 'less' },
-  })
-  const crowdPipe = (fs, cullMode) => pipe('crowd_vs', fs, crowdLayout, [CORNER, MEMBER], cullMode)
-  // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
-  const pipes = {
-    mesh: pipe('mesh_vs', 'mesh_fs', meshLayout, [CORNER], 'none'),
-    edge: pipe('edge_vs', 'edge_fs', meshLayout, [CORNER], 'front'),
-    crowdEdge: pipe('crowd_edge_vs', 'edge_fs', crowdLayout, [CORNER, MEMBER], 'front'),
-    crowd: [crowdPipe('crowd_fs', 'none'), crowdPipe('crowd_fs', 'back'), crowdPipe('crowd_plain_fs', 'none'), crowdPipe('crowd_plain_fs', 'back')],
-  }
-  // Only the depth, of an open crowd and of a closed one.
-  const depthPipe = cullMode => device.createRenderPipeline({
-    layout: layout([crowdLayout]), vertex: { module, entryPoint: 'crowd_vs', buffers: [CORNER, MEMBER] },
-    primitive: { cullMode }, multisample: { count: SAMPLES }, depthStencil: { format: DEPTH, depthWriteEnabled: true, depthCompare: 'less' },
-  })
-  const ahead = [depthPipe('none'), depthPipe('back')]
   const compute = (code, entryPoint, own) => device.createComputePipeline({ layout: layout([own]), compute: { module: code, entryPoint } })
   const deepen = device.createShaderModule({ code: depth })
   const pick = compute(device.createShaderModule({ code: cull }), 'cull', pickLayout)
-  const levels = [compute(deepen, 'depth_first', levelLayout), compute(deepen, 'depth_next', levelLayout)]
+  const variants = {}
+  function pipelines(samples) {
+    const levelLayout = groupLayout([uniform(0, C, true), store(1, C, 'storage'), { binding: 2, visibility: C, texture: { sampleType: 'depth', multisampled: samples > 1 } }])
+    const pipe = (vs, fs, own, buffers, cullMode) => device.createRenderPipeline({
+      layout: layout([own, pictureLayout, pictureLayout]),
+      vertex: { module, entryPoint: vs, buffers }, fragment: { module, entryPoint: fs, targets: [{ format }] },
+      primitive: { cullMode }, multisample: { count: samples }, depthStencil: { format: DEPTH, depthWriteEnabled: true, depthCompare: 'less' },
+    })
+    const crowdPipe = (fs, cullMode) => pipe('crowd_vs', fs, crowdLayout, [CORNER, MEMBER], cullMode)
+    // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
+    const pipes = {
+      mesh: pipe('mesh_vs', 'mesh_fs', meshLayout, [CORNER], 'none'),
+      edge: pipe('edge_vs', 'edge_fs', meshLayout, [CORNER], 'front'),
+      crowdEdge: pipe('crowd_edge_vs', 'edge_fs', crowdLayout, [CORNER, MEMBER], 'front'),
+      crowd: [crowdPipe('crowd_fs', 'none'), crowdPipe('crowd_fs', 'back'), crowdPipe('crowd_plain_fs', 'none'), crowdPipe('crowd_plain_fs', 'back')],
+    }
+    // Only the depth, of an open crowd and of a closed one.
+    const depthPipe = cullMode => device.createRenderPipeline({
+      layout: layout([crowdLayout]), vertex: { module, entryPoint: 'crowd_vs', buffers: [CORNER, MEMBER] },
+      primitive: { cullMode }, multisample: { count: samples }, depthStencil: { format: DEPTH, depthWriteEnabled: true, depthCompare: 'less' },
+    })
+    const ahead = [depthPipe('none'), depthPipe('back')]
+    const levels = [compute(deepen, samples > 1 ? 'depth_first' : 'depth_single', levelLayout), compute(deepen, 'depth_next', levelLayout)]
+    return { ...pipes, ahead, levels, levelLayout }
+  }
 
   const buffer = (size, usage) => device.createBuffer({ size, usage })
   const shapes = new Map(), crowds = new Map(), lists = {}
@@ -73,18 +77,20 @@ export function createScenes(device, format, stored, { mesh, cull, depth }, { la
   }
   /** The scene is `w` by `h`, and goes into a picture `wide` by `high`. */
   function fit(w, h, wide, high, hides, direct, split) {
-    if (target?.w === w && target.h === h && target.wide === wide && target.high === high && target.hides === hides && target.direct === direct && !(target.brief && split)) return
+    const { samples } = next
+    if (target?.samples === samples && target.w === w && target.h === h && target.wide === wide && target.high === high && target.hides === hides && target.direct === direct && !(target.brief && split)) return
     dropTarget()
-    const T = GPUTextureUsage, image = (own, usage, size = [wide, high]) => device.createTexture({ size, format: own, viewFormats: own === stored ? [format] : [], sampleCount: SAMPLES, usage })
-    target = { w, h, wide, high, hides, direct, look: [w, h], shown: null, steps: [] }
+    const T = GPUTextureUsage, image = (own, usage, size = [wide, high]) => device.createTexture({ size, format: own, viewFormats: own === stored ? [format] : [], sampleCount: samples, usage })
+    const pipes = variants[samples] ??= pipelines(samples)
+    target = { w, h, wide, high, hides, direct, samples, pipes, look: [w, h], shown: null, steps: [] }
     // One pass never leaves a phone's tile memory, so it needs no other.
     target.brief = split ? 0 : T.TRANSIENT_ATTACHMENT ?? 0
     // A brief texture can't be seen in another format.
-    target.color = image(direct ? stored : format, T.RENDER_ATTACHMENT | (direct ? 0 : target.brief))
+    if (samples > 1) target.color = image(direct ? stored : format, T.RENDER_ATTACHMENT | (direct ? 0 : target.brief))
     target.depth = image(DEPTH, T.RENDER_ATTACHMENT | target.brief)
     if (!hides) { target.deep = buffer(4, U.STORAGE); return }
-    // Four samples of half the size are one for each pixel.
-    let [x, y, source, start] = [w + 1 >> 1, h + 1 >> 1, 0, 0]
+    // Four samples of half the size are one for each pixel. With one sample, test at full size.
+    let [x, y, source, start] = [samples > 1 ? w + 1 >> 1 : w, samples > 1 ? h + 1 >> 1 : h, 0, 0]
     target.look = [x, y]
     target.tested = image(DEPTH, T.RENDER_ATTACHMENT | T.TEXTURE_BINDING, target.look)
     const sizes = []
@@ -99,7 +105,7 @@ export function createScenes(device, format, stored, { mesh, cull, depth }, { la
     target.deep = buffer(start * 4, U.STORAGE)
     target.sizes = buffer(sizes.length * 4, U.UNIFORM | U.COPY_DST)
     device.queue.writeBuffer(target.sizes, 0, new Uint32Array(sizes))
-    target.levels = bind(levelLayout, [[0, { buffer: target.sizes, size: 16 }], [1, { buffer: target.deep }], [2, target.tested.createView()]])
+    target.levels = bind(pipes.levelLayout, [[0, { buffer: target.sizes, size: 16 }], [1, { buffer: target.deep }], [2, target.tested.createView()]])
   }
   function shown() {
     if (!target.shown) {
@@ -110,7 +116,7 @@ export function createScenes(device, format, stored, { mesh, cull, depth }, { la
   }
 
   function drawMeshes(pass, outline) {
-    pass.setPipeline(outline ? pipes.edge : pipes.mesh)
+    pass.setPipeline(outline ? target.pipes.edge : target.pipes.mesh)
     next.draws.forEach((d, i) => {
       const shape = shapes.get(d.mesh)
       if (!shape || outline && !d.outlined) return
@@ -123,7 +129,7 @@ export function createScenes(device, format, stored, { mesh, cull, depth }, { la
   function drawCrowds(pass, outline) {
     for (const d of next.crowds) {
       if (outline && !d.outlined) continue
-      pass.setPipeline(outline ? pipes.crowdEdge : pipes.crowd[d.kind])
+      pass.setPipeline(outline ? target.pipes.crowdEdge : target.pipes.crowd[d.kind])
       pass.setBindGroup(0, d.own.draw, [d.at * STEP])
       pass.setBindGroup(1, picture(d.picture)); pass.setBindGroup(2, picture(d.shade))
       drawDetails(pass, d)
@@ -174,7 +180,7 @@ export function createScenes(device, format, stored, { mesh, cull, depth }, { la
     respot(slot, from, spots) { device.queue.writeBuffer(crowds.get(slot).spots, from * SPOT, spots) },
 
     /** Sends what one frame shows. The arrays are Blood's and only last for this call. */
-    prepare({ slot, view, sun, background, sight, insts, draws, crowds: many, joints, w, h }) {
+    prepare({ slot, view, sun, background, sight, insts, draws, crowds: many, joints, w, h, samples = 4 }) {
       const first = new Float32Array(20)
       first.set(view); first.set(sun, 16)
       device.queue.writeBuffer(about, 0, first)
@@ -184,7 +190,7 @@ export function createScenes(device, format, stored, { mesh, cull, depth }, { la
       let spots = 0
       for (let i = 0; i < many.length; i += 13) spots += crowds.get(many[i])?.count ?? 0
       const hides = spots >= MANY
-      next = { slot, w, h, background: [...background], hides, draws: [], crowds: [], calls: 0, triangles: 0 }
+      next = { slot, w, h, samples, background: [...background], hides, draws: [], crowds: [], calls: 0, triangles: 0 }
       for (let i = 0; i < draws.length; i += 5) {
         const [mesh, picture, shade, outlined, pose] = draws.subarray(i, i + 5), times = outlined ? 2 : 1
         const n = shapes.get(mesh)?.count
@@ -232,7 +238,8 @@ export function createScenes(device, format, stored, { mesh, cull, depth }, { la
     draw(encoder, clock, straight) {
       const at = straight ?? { x: 0, y: 0, wide: next.w, high: next.h }
       this.place(at, clock.detailed)
-      const resolveTarget = straight?.view ?? shown()
+      const output = straight?.view ?? shown()
+      const view = target.color?.createView({ format }) ?? output
       const [r, g, b, a] = next.background
       const pickAll = (late, part, counts = true) => {
         if (!next.crowds.length) return
@@ -248,9 +255,10 @@ export function createScenes(device, format, stored, { mesh, cull, depth }, { la
       }
       // Colour and depth stay in a phone's tile memory unless a later pass needs them.
       const paint = (part, first, last, run) => {
+        const resolveTarget = last && target.color ? output : undefined
         const pass = encoder.beginRenderPass({
           ...clock.pass(part),
-          colorAttachments: [{ view: target.color.createView({ format }), loadOp: first ? 'clear' : 'load', clearValue: { r, g, b, a }, storeOp: last ? 'discard' : 'store', ...last && { resolveTarget } }],
+          colorAttachments: [{ view, resolveTarget, loadOp: first ? 'clear' : 'load', clearValue: { r, g, b, a }, storeOp: resolveTarget ? 'discard' : 'store' }],
           depthStencilAttachment: { view: target.depth.createView(), depthLoadOp: first ? 'clear' : 'load', depthClearValue: 1, depthStoreOp: last ? 'discard' : 'store' },
         })
         pass.setViewport(at.x, at.y, next.w, next.h, 0, 1)
@@ -264,14 +272,14 @@ export function createScenes(device, format, stored, { mesh, cull, depth }, { la
         for (const d of next.crowds) {
           // Pictures can have holes.
           if (!(d.kind & 2)) continue
-          pass.setPipeline(ahead[d.kind & 1])
+          pass.setPipeline(target.pipes.ahead[d.kind & 1])
           pass.setBindGroup(0, d.own.draw, [d.at * STEP])
           drawDetails(pass, d)
         }
         pass.end()
         const sum = encoder.beginComputePass(clock.pass(PART.depth))
         target.steps.forEach(([x, y], i) => {
-          sum.setPipeline(levels[Math.min(i, 1)])
+          sum.setPipeline(target.pipes.levels[Math.min(i, 1)])
           sum.setBindGroup(0, target.levels, [i * STEP])
           sum.dispatchWorkgroups(x, y)
         })
@@ -286,10 +294,10 @@ export function createScenes(device, format, stored, { mesh, cull, depth }, { la
       if (next.crowds.some(d => d.outlined)) parts.push([PART.crowdEdges, pass => drawCrowds(pass, true)])
       // One pass is quickest. Parts can only be timed apart in passes of their own.
       if (clock.detailed) {
-        parts.forEach(([part, run], i) => paint(part, i === 0, false, run))
-        paint(PART.smooth, false, true, () => {})
+        parts.forEach(([part, run], i) => paint(part, i === 0, !target.color && i === parts.length - 1, run))
+        if (target.color) paint(PART.smooth, false, true, () => {})
       } else paint(PART.models, true, true, pass => { for (const [, run] of parts) run(pass) })
-      clock.scene(next.calls, next.triangles)
+      clock.scene(next.calls, next.triangles, target.samples)
       next = null
     },
   }

@@ -15,10 +15,10 @@ pub extern service Canvas {
     fn crowd(slot: u32, @ptr spots: [gfx.Spot], n: u32) = "browser_crowd";
     fn respot(slot: u32, from: u32, @ptr spots: [gfx.Spot], n: u32) = "browser_respot";
     /// `look` holds the view, the sun, the background and the `Sight`. `send` says what is in a row of `draws` and `crowds`.
-    fn scene(slot: u32, w: u32, h: u32, @ptr look: [f32], @ptr insts: [gfx.MeshInst], ni: u32, @ptr draws: [u32], nd: u32, @ptr crowds: [u32], nc: u32, @ptr joints: [f32], nj: u32) = "browser_scene";
+    fn scene(slot: u32, w: u32, h: u32, @ptr look: [f32], @ptr insts: [gfx.MeshInst], ni: u32, @ptr draws: [u32], nd: u32, @ptr crowds: [u32], nc: u32, @ptr joints: [f32], nj: u32, samples: u32) = "browser_scene";
     fn card(@ptr mut to: [u8], most: u32) -> u32 = "browser_card";
-    /// Milliseconds, calls, triangles, spots, whether that time is rough and whether it is split up, then each of `PASSES`.
-    fn report(detailed: u32, @ptr mut to: [f32]) = "browser_report";
+    /// Milliseconds, calls, triangles, spots, whether that time is rough and whether it is split up, then each of `PASSES`. Returns the sample count.
+    fn report(detailed: u32, @ptr mut to: [f32]) -> u32 = "browser_report";
     fn begin(w: u32, h: u32, x: u32, y: u32, scale: f32, clear: u32) -> u32 = "browser_begin";
     fn flat(@ptr quads: [gfx.QuadInst], nq: u32, @ptr tris: [gfx.TriInst], nt: u32,
         @ptr strokes: [gfx.StrokeInst], ns: u32, @ptr glyphs: [gfx.GlyphInst], ng: u32,
@@ -61,7 +61,7 @@ fn send(s: gfx.Scene) needs { Canvas } {
         for i in 0..gfx.MOST_DETAILS { crowds.push(if i < c.details.len() { c.details[i].least.to_bits() } else { 0 }) }
     }
     let joints = s.joints()
-    Canvas.scene(gfx.SCENE.to_u32(), s.w, s.h, look, insts, insts.len().to_u32(), draws, draws.len().to_u32(), crowds, crowds.len().to_u32(), joints, joints.len().to_u32())
+    Canvas.scene(gfx.SCENE.to_u32(), s.w, s.h, look, insts, insts.len().to_u32(), draws, draws.len().to_u32(), crowds, crowds.len().to_u32(), joints, joints.len().to_u32(), s.samples())
 }
 
 fn report(detailed: bool) -> gfx.Report needs { Canvas } {
@@ -69,10 +69,10 @@ fn report(detailed: bool) -> gfx.Report needs { Canvas } {
     let name: Vec<u8> = Vec.filled(256, 0)
     let n = Canvas.card(mut name, 256).to_u64()
     let r: Vec<f32> = Vec.filled(6 + PASSES.len(), 0.0)
-    Canvas.report(if detailed { 1 } else { 0 }, mut r)
+    let samples = Canvas.report(if detailed { 1 } else { 0 }, mut r)
     let passes: Vec<gfx.Pass> = []
     if detailed && r[5] != 0.0 { for i in 0..PASSES.len() { if r[6 + i] >= 0.0 { passes.push(gfx.Pass { name: PASSES[i].clone(), ms: r[6 + i] }) } } }
-    gfx.Report { backend: .WebGpu, card: std.text.from_utf8_lossy(name.view_of()[0..n]), gpu_ms: if r[0] < 0.0 { .None } else { .Some(r[0]) }, calls: .Some(r[1].to_u64()), triangles: .Some(r[2].to_u64()), spots: .Some(r[3].to_u64()), passes: move passes, is_slowed: r[5] != 0.0, is_rough: r[4] != 0.0, samples: 4 }
+    gfx.Report { backend: .WebGpu, card: std.text.from_utf8_lossy(name.view_of()[0..n]), gpu_ms: if r[0] < 0.0 { .None } else { .Some(r[0]) }, calls: .Some(r[1].to_u64()), triangles: .Some(r[2].to_u64()), spots: .Some(r[3].to_u64()), passes: move passes, is_slowed: r[5] != 0.0, is_rough: r[4] != 0.0, samples }
 }
 fn backend() -> gfx.Backend needs { Canvas } { if on_card() { .WebGpu } else { .Canvas2D } }
 

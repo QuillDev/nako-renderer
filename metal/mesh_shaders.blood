@@ -934,4 +934,51 @@ kernel void depth_next(
     put(id_1.xy, _e52, level, deep, _buffer_sizes);
     return;
 }
+
+
+struct depth_singleInput {
+};
+kernel void depth_single(
+  metal::uint3 id_2 [[thread_position_in_grid]]
+, constant Level& level [[buffer(0)]]
+, device type_2& deep [[buffer(1)]]
+, metal::depth2d<float, metal::access::sample> single [[texture(0)]]
+, constant _mslBufferSizes& _buffer_sizes [[buffer(2)]]
+) {
+    float far_2 = 0.0;
+    uint k_2 = 0u;
+    bool _e2 = outside(id_2.xy, level);
+    if (_e2) {
+        return;
+    }
+    uint2 loop_bound_3 = uint2(4294967295u);
+    bool loop_init_3 = true;
+    while(true) {
+        if (metal::all(loop_bound_3 == uint2(0u))) { break; }
+        loop_bound_3 -= uint2(loop_bound_3.y == 0u, 1u);
+        if (!loop_init_3) {
+            uint _e39 = k_2;
+            k_2 = _e39 + 1u;
+        }
+        loop_init_3 = false;
+        uint _e7 = k_2;
+        if (_e7 < 4u) {
+        } else {
+            break;
+        }
+        {
+            uint _e13 = k_2;
+            uint _e16 = k_2;
+            uint _e23 = level.wide;
+            uint _e26 = level.high;
+            metal::uint2 p_2 = metal::min((id_2.xy * 2u) + metal::uint2(_e13 & 1u, _e16 >> 1u), metal::uint2(_e23, _e26) - metal::uint2(1u));
+            float _e32 = far_2;
+            float _e36 = single.read(metal::uint2(static_cast<metal::int2>(p_2)), 0);
+            far_2 = metal::max(_e32, _e36);
+        }
+    }
+    float _e42 = far_2;
+    put(id_2.xy, _e42, level, deep, _buffer_sizes);
+    return;
+}
 """

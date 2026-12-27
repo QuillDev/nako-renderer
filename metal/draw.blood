@@ -132,6 +132,7 @@ fn Presenter.begin(mut p: Presenter, f: gfx.Frame, w: u32, h: u32) -> bool needs
     if p.draw.disabled || !p.draw.prepare(p.device, f) { p.draw.disabled = true; fail gfx.Lost {} }
     if !p.uploads[p.next].finish() { fail gfx.Lost {} }
     p.last.gpu_ms = p.uploads[p.next].gpu_ms
+    p.last.samples = 1
     p.last.calls = .Some(0)
     p.last.triangles = .Some(0)
     p.last.spots = .Some(0)
@@ -150,6 +151,7 @@ fn Presenter.scene(mut p: Presenter, s: gfx.Scene) needs { Metal } fails { gfx.L
     // Only the graphics card knows how much of a crowd it drew.
     if !s.crowds.is_empty() { p.last.triangles = .None; p.last.spots = .None } else { p.last.triangles = .Some(triangles) }
     for c in s.crowds { calls += c.details.len() * (if c.outlined { 2 } else { 1 }) * (if p.draw.stage.hides(s) { 2 } else { 1 }) }
+    p.last.samples = p.draw.stage.samples.to_u32()
     p.last.calls = .Some(calls)
     let commands = p.open.commands ?? fail gfx.Lost {}
     if p.draw.textures.is_empty() {

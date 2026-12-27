@@ -77,7 +77,7 @@ fn Gpu.load_spots(mut g: Gpu, slot: u64, from: u64, spots: [gfx.Spot]) needs { s
 }
 
 fn Gpu.make_picker(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
-    if g.stage.pickers[2] != 0 { return }
+    if g.stage.pickers[3] != 0 { return }
     g.stage.c = CrowdCalls { copy: g.find(c"vkCmdCopyBuffer")?, update: g.find(c"vkCmdUpdateBuffer")?, dispatch: g.find(c"vkCmdDispatch")?, draw: g.find(c"vkCmdDrawIndexedIndirect")?, fill: g.find(c"vkCmdFillBuffer")? }
     if g.stage.pick_set == 0 { g.stage.pick_set = g.set_layout([(0, 8), (1, 7), (2, 7), (3, 7), (4, 7), (5, 7)], 0x20)? }
     if g.stage.level_set == 0 { g.stage.level_set = g.set_layout([(0, 8), (1, 7), (2, 2)], 0x20)? }
@@ -86,6 +86,7 @@ fn Gpu.make_picker(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
     if g.stage.pickers[0] == 0 { g.stage.pickers[0] = g.compute(CULL_SHADERS, c"cull", g.stage.pick_layout)? }
     if g.stage.pickers[1] == 0 { g.stage.pickers[1] = g.compute(DEPTH_SHADERS, c"depth_first", g.stage.level_layout)? }
     if g.stage.pickers[2] == 0 { g.stage.pickers[2] = g.compute(DEPTH_SHADERS, c"depth_next", g.stage.level_layout)? }
+    g.stage.pickers[3] = g.compute(DEPTH_SHADERS, c"depth_single", g.stage.level_layout)?
 }
 fn Gpu.compute_layout(mut g: Gpu, set: u64) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
     let list = g.z.list([set])
@@ -257,7 +258,7 @@ fn Gpu.sum_depth(mut g: Gpu, w: u32, h: u32) needs { std.Unsafe, Driver } {
     for i in 0..MOST_LEVELS {
         g.z.used = used
         put<u32>(g.stage.lists.at + AT_LEVELS + i * DRAW_STEP, [wide, high, source, start])
-        let _ = call(g.f.use_pipeline, g.commands, 1, g.stage.pickers[if i == 0 { 1u64 } else { 2u64 }])
+        let _ = call(g.f.use_pipeline, g.commands, 1, g.stage.pickers[if i > 0 { 2u64 } else if g.stage.samples == 1 { 3u64 } else { 1u64 }])
         let hand = g.z.list([g.stage.levels])
         let offset = g.z.many([(i * DRAW_STEP).to_u32()])
         let _ = call(g.f.use_sets, g.commands, 1, g.stage.level_layout, 0, 1, hand, 1, offset)
@@ -280,7 +281,7 @@ fn Gpu.draw_crowds(mut g: Gpu, s: gfx.Scene, kind: u64) needs { std.Unsafe, Driv
         let n = g.stage.crowds[d.crowd].count
         if n == 0 || kind == 1 && !d.outlined { continue }
         g.z.used = used
-        let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.pipelines[if kind == 0 && d.closed { 4 } else { 2 + kind }])
+        let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.active.pipelines[if kind == 0 && d.closed { 4 } else { 2 + kind }])
         let hand = g.z.list([g.stage.crowds[d.crowd].set, g.picture_or_white(d.picture), g.picture_or_white(d.shade_picture)])
         let offset = g.z.many([((gfx.MOST_DRAWS + i) * DRAW_STEP).to_u32(), 0])
         let _ = call(g.f.use_sets, g.commands, 0, g.stage.layout, 0, 3, hand, 2, offset)
