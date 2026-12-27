@@ -28,3 +28,56 @@ test "CPU fallback keeps an opaque black clear when a picture is unavailable" {
     assert r.draw(f, mut p, 1, 1)
     assert p.pixels() == [0xff00_0000u32]
 }
+
+test "redrawing only what changed gives the same picture as drawing everything" {
+    same_after_redraw(true)
+}
+
+test "a see-through frame redraws the same and uncovers what a shape leaves behind" {
+    same_after_redraw(false)
+}
+
+fn same_after_redraw(opaque: bool) {
+    let r = Resources.new()
+    let whole = paint.Surface.new()
+    let kept = paint.Surface.new()
+    let changes = Changes.new()
+    let uv = std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0])
+    for n in 0..8u64 {
+        // The box moves, rests, then the picture beside it is replaced and removed.
+        if n == 0 { assert r.upload(2, paint.Bitmap { w: 1, h: 1, px: [255, 0, 0, 255] }) }
+        if n == 5 { assert r.upload(2, paint.Bitmap { w: 1, h: 1, px: [0, 0, 255, 255] }) }
+        if n == 7 { assert r.forget(2) }
+        let f = Frame.new(160, 96, 1.0)
+        if opaque { f.clear(0x203040) }
+        let x = std.num.min(n, 3).to_f32() * 9.5
+        assert f.image(paint.Image { rect: std.simd.f32x4.from_array([110.0, 10.0, 40.0, 30.0]), uv }, 2, paint.Clip {})
+        assert f.quad(paint.Quad {
+            rect: std.simd.f32x4.from_array([10.0 + x, 30.0, 50.0, 40.0]), fill: std.simd.f32x4.from_array([0.8, 0.2, 0.1, 1.0]).to_f16()
+            radii: std.simd.f16x4.splat(8.0), shadow: std.simd.f32x4.from_array([6.0, 2.0, 0.0, 0.5]).to_f16()
+        }, paint.Clip {})
+        // A cutout crosses the box, and a half-covered shape sits over nothing.
+        assert f.quad(paint.Quad { rect: std.simd.f32x4.from_array([50.0, 40.0, 20.0, 20.0]), fill: std.simd.f16x4.splat(1.0), kind: 1, radii: std.simd.f16x4.splat(6.0) }, paint.Clip {})
+        assert f.quad(paint.Quad { rect: std.simd.f32x4.from_array([5.0 + x, 78.0, 30.0, 12.0]), fill: std.simd.f16x4.splat(0.5) }, paint.Clip {})
+        assert r.draw(f, mut whole, 160, 96)
+        assert r.redraw(f, mut changes, mut kept, 160, 96)
+        assert kept.pixels() == whole.pixels()
+        // Inside the box's first place, and the first pixels it moves away from.
+        if !opaque && n == 0 { assert kept.pixels()[50 * 160 + 12] >> 24 == 255 }
+        if !opaque && n == 3 { assert kept.pixels()[50 * 160 + 12] >> 24 < 255; assert kept.pixels()[84 * 160 + 8] == 0 }
+    }
+}
+
+test "a scene picture without a scene redraws as nothing" {
+    let r = Resources.new()
+    let p = paint.Surface.new()
+    let changes = Changes.new()
+    let f = Frame.new(1, 1, 1.0)
+    f.clear(0x203040)
+    let pixel = std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0])
+    assert f.image(paint.Image { rect: pixel, uv: pixel }, SCENE, paint.Clip {})
+    for _ in 0..2u64 {
+        assert r.redraw(f, mut changes, mut p, 1, 1)
+        assert p.pixels() == [0xff20_3040u32]
+    }
+}

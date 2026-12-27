@@ -5,6 +5,7 @@ pub linear struct Renderer {
     priv window: u64 = 0
     priv device: Option<gfx.Renderer> = .None
     priv cpu: paint.Surface
+    priv changes: gfx.Changes
     priv resources: gfx.Resources
     priv policy: recovery.Policy = recovery.Policy.new()
     priv cpu_only: bool = false
@@ -15,7 +16,7 @@ pub linear struct Renderer {
 
 /// `transparent` lets the views behind the window show where a frame leaves them uncovered. Give the surface a translucent format.
 pub fn Renderer.new(transparent: bool = false) -> Renderer {
-    Renderer { cpu: paint.Surface.new(), resources: gfx.Resources.new(), transparent, stored: if transparent { android.stored_colors() } else { [] } }
+    Renderer { cpu: paint.Surface.new(), changes: gfx.Changes.new(), resources: gfx.Resources.new(), transparent, stored: if transparent { android.stored_colors() } else { [] } }
 }
 
 pub fn Renderer.detach(mut r: Renderer) needs { std.Unsafe, gfx.Driver, vulkan.Driver } {
@@ -28,6 +29,7 @@ pub fn Renderer.detach(mut r: Renderer) needs { std.Unsafe, gfx.Driver, vulkan.D
         }
     }
     r.cpu.reset()
+    r.changes.forget()
     r.window = 0
 }
 
@@ -88,11 +90,11 @@ priv fn Renderer.post(mut r: Renderer, window: u64, frame: gfx.Frame, w: u32, h:
         gfx.Renderer.close(move d)
         r.policy.lost(std.perf.now_ns())
     }
-    if replay(window, mut r.cpu, r.resources, frame, r.stored) { .Some(.Cpu) } else { .None }
+    if replay(window, mut r.cpu, mut r.changes, r.resources, frame, r.stored) { .Some(.Cpu) } else { .None }
 }
 
-priv fn replay(window: u64, mut cpu: paint.Surface, resources: gfx.Resources, frame: gfx.Frame, stored: [u8]) -> bool needs { std.Unsafe, android.Ndk } {
-    android.present_frame(window, mut cpu, stored) { mut p, w, h => resources.draw(frame, mut p, w, h) }
+priv fn replay(window: u64, mut cpu: paint.Surface, mut changes: gfx.Changes, resources: gfx.Resources, frame: gfx.Frame, stored: [u8]) -> bool needs { std.Unsafe, android.Ndk } {
+    android.present_frame(window, mut cpu, stored) { mut p, w, h => resources.redraw(frame, mut changes, mut p, w, h) }
 }
 
 /// After the first CPU lock Android keeps the producer connected even after
