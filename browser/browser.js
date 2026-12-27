@@ -26,6 +26,7 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
   const bytes = (p, n) => new Uint8Array(memory().buffer, p >>> 0, n >>> 0), floats = (p, n) => new Float32Array(memory().buffer, p >>> 0, n), words = (p, n) => new Uint32Array(memory().buffer, p >>> 0, n)
   const ready = () => active && !closed && draw.ready()
   const imports = {
+    browser_available: () => Number(!closed && draw.ready()),
     browser_ready: () => Number(ready()),
     browser_submitted: () => BigInt(draw.submitted?.() ?? 0),
     browser_completed: () => BigInt(draw.completed?.() ?? 0),

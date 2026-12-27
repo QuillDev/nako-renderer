@@ -12,7 +12,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "blood_ui_*", "@indirect", "calloc", "free", "memcpy", "LoadLibraryExA", "GetProcAddress"
+            "blood_ui_*", "@indirect", "calloc", "free", "memcpy", "memcmp", "LoadLibraryExA", "GetProcAddress"
             "RegisterClassExW", "CreateWindowExW", "DestroyWindow", "DefWindowProcW", "FindWindowExW", "GetWindowThreadProcessId", "SetWindowLongPtrW", "GetWindowLongPtrW"
             "ShowWindowAsync", "SetForegroundWindow", "LoadIconW", "GetSystemMetricsForDpi", "SystemParametersInfoW"
             "DragAcceptFiles", "DragQueryFileW", "DragQueryPoint", "DragFinish"

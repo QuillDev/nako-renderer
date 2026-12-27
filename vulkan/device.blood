@@ -11,60 +11,11 @@ pub fn Device.close(move device: Device) needs { std.Unsafe, Driver } {
     gpu.close()
 }
 
-/// Present in submission order. Offscreen devices write to memory instead.
-/// False means retry (minimized, resizing or busy); an error means close the device.
-pub fn Device.present(mut d: Device, f: gfx.Frame, w: u32, h: u32) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
-    let shown = d.gpu.android || d.gpu.surface != 0
-    d.render(f, [], .None, shown, w, h, f.background())?
-}
-
-/// A window device can also render offscreen. Only dirty 2048-byte rows of the glyph atlas are uploaded.
-/// The explicit background overrides the frame clear.
-pub fn Device.render(mut d: Device, f: gfx.Frame, atlas: [u8], rows: Option<(u64, u64)>, shown: bool, w: u32, h: u32, background: gfx.Background) -> bool needs { std.Unsafe, Driver } fails { Trouble } {
-    let (fw, fh, scale) = f.viewport()
-    if w == 0 || h == 0 || w > 16_384 || h > 16_384 || fw == 0 || fh == 0 || !std.f32.is_finite(scale) || scale <= 0.0 { return false }
-    if shown && d.gpu.surface == 0 { return false }
-    if rows is .Some(r) && (r.0 >= r.1 || r.1 > gfx.ATLAS || atlas.len() < r.1 * gfx.ATLAS) { return false }
-    d.gpu.render(f, background, atlas, rows, shown, w, h)?
-}
-
-/// Draw for inspection. Keep the new BGRA pixels only if requested, otherwise
-/// leave any earlier capture of the same size available to `pixels`.
-/// Returns the callback decision, or `None` if rendering was skipped.
-pub fn Device.preview(mut d: Device, f: gfx.Frame, atlas: [u8], rows: Option<(u64, u64)>, w: u32, h: u32, background: gfx.Background,
-    keep: u64 -> bool) -> Option<bool> needs { std.Unsafe, Driver } fails { Trouble } {
-    let saved = Block {}
-    if d.gpu.target.image != 0 && d.gpu.target_w == w && d.gpu.target_h == h {
-        d.gpu.rest()?
-        let spare = d.gpu.block(d.gpu.readback.size, 2, 8)?
-        saved = std.mem.replace(mut d.gpu.readback, spare)
-    }
-    errdefer { if saved.buffer != 0 { d.gpu.drop_block(saved) } }
-    let drew = d.render(f, atlas, rows, false, w, h, background)?
-    if drew && keep(d.readback()?) {
-        if saved.buffer != 0 { d.gpu.drop_block(saved) }
-        return .Some(true)
-    }
-    if saved.buffer != 0 {
-        d.gpu.drop_block(d.gpu.readback)
-        d.gpu.readback = saved
-    } else if drew { d.gpu.drop_target() }
-    if drew { .Some(false) } else { .None }
-}
-
 pub fn Device.pixels(mut d: Device, mut out: [u8]) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
     d.gpu.pixels(mut out)?
 }
 
 pub fn Device.pending(d: Device, token: u64) -> u64 needs { Driver } { d.gpu.pending(token) }
-pub fn Device.fresh(d: Device) -> bool { d.gpu.sent == 0 }
-
-/// Borrow the completed BGRA image for a native blit. Invalid after a draw or close.
-pub fn Device.readback(mut d: Device) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
-    d.gpu.rest()?
-    if d.gpu.format != BGRA { fail .Vulkan }
-    need(d.gpu.readback.at)?
-}
 
 pub fn Device.upload(mut d: Device, slot: u64, pixels: [u8], w: u32, h: u32, rows: u64, format: u32 = RGBA) needs { std.Unsafe, Driver } fails { Trouble } {
     if slot >= gfx.PICTURES + gfx.OUTSIDE || w == 0 || h == 0 || w > 16_384 || h > 16_384 || (format != RGBA && format != BGRA) { fail .Vulkan }
@@ -76,15 +27,6 @@ pub fn Device.upload(mut d: Device, slot: u64, pixels: [u8], w: u32, h: u32, row
 pub fn Device.forget(mut d: Device, slot: u64) needs { std.Unsafe, Driver } fails { Trouble } {
     if slot >= gfx.PICTURES + gfx.OUTSIDE { fail .Vulkan }
     d.gpu.forget(slot)?
-}
-
-/// Rebuild textures from tight, red-first pixels before the first frame.
-pub fn Device.restore(mut d: Device, pictures: [paint.Bitmap]) needs { std.Unsafe, Driver } fails { Trouble } {
-    for i in 0..pictures.len() {
-        let b = pictures[i]
-        if b.w > 16_384 || b.h > 16_384 { fail .Vulkan }
-        if b.w != 0 { d.upload(i, b.px, b.w.to_u32(), b.h.to_u32(), b.w * 4)? }
-    }
 }
 
 /// Whether a driver here lists a graphics device. Opens no window and keeps nothing.

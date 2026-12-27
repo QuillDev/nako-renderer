@@ -8,16 +8,26 @@ export function webgl(canvas, memory, restored = () => {}) {
   // Timing waits for someone to ask, since it can slow drawing down.
   let clock = null, asked = 0, timing = null, waiting = [], spent = -1, passes = []
   // The frames the card may still be drawing, and when each was sent.
-  let marks = [], came = 0, watched = -Infinity, rough = -1, polling = false
+  let marks = [], submitted = 0n, came = 0, watched = -Infinity, rough = -1, polling = false
   // How the canvas stores colours, once that was asked for.
   let stored = 0, readable = false
   canvas.addEventListener('webglcontextlost', v => v.preventDefault())
   canvas.addEventListener('webglcontextrestored', () => { objects.length = 1; free.length = 0; context += 1; clock = null; timing = null; waiting = []; spent = -1; passes = []; marks = []; rough = -1; stored = 0; restored() })
   const part = i => { const query = gl.createQuery(); gl.beginQuery(clock.TIME_ELAPSED_EXT, query); timing.parts.push([i, query]) }
+  // A synchronous read also finishes earlier work when sync objects are unavailable or stale.
+  const finish = () => {
+    const buffer = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, buffer)
+  }
   // Browsers that hide the card's own timer still say when a frame came back. It was busy with it since then or since the last one came.
-  const settle = (finished = false) => {
-    // A mark that never arrives must not stop the drawing for good.
-    while (marks.length && (finished || gl.getSyncParameter(marks[0][0], gl.SYNC_STATUS) === gl.SIGNALED || performance.now() - marks[0][1] > 1000)) {
+  const settle = (finished = false, recover = false) => {
+    while (marks.length) {
+      if (!finished && gl.getSyncParameter(marks[0][0], gl.SYNC_STATUS) !== gl.SIGNALED) {
+        if (!recover || performance.now() - marks[0][1] <= 1000) break
+        finish(); finished = true
+      }
       const [mark, sent] = marks.shift(), now = performance.now()
       gl.deleteSync(mark); rough = now - Math.max(sent, came); came = now
     }
@@ -63,12 +73,13 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_read_pixels: (at, w, h, offscreen) => {
       if (!offscreen && (!readable || gl.drawingBufferWidth !== w || gl.drawingBufferHeight !== h)) return 0
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, bytes(at, w * h * 4))
-      return Number(!gl.getError() && !gl.isContextLost())
+      if (gl.getError() || gl.isContextLost()) return 0
+      settle(true)
+      return 1
     },
     // Reading a pixel makes the browser finish everything before it.
     webgl_wait() {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+      finish()
       // Sync objects may still read as unsignaled until the next browser task.
       settle(true)
     },
@@ -134,8 +145,9 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_complete: () => gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE ? 1 : 0,
     webgl_resolve: (w, h) => gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST),
     webgl_forget: point => gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [point]),
+    webgl_pending: token => { settle(); return Number(marks.some(mark => mark[2] === token)) },
     webgl_is_behind: () => {
-      settle()
+      settle(false, true)
       return marks.length > 1 ? 1 : 0
     },
     webgl_sent: () => {
@@ -143,8 +155,11 @@ export function webgl(canvas, memory, restored = () => {}) {
       readable = true
       queueMicrotask(() => { readable = false })
       const mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
-      if (mark) marks.push([mark, performance.now()])
+      submitted++
+      if (mark) marks.push([mark, performance.now(), submitted])
+      else { finish(); settle(true) }
       gl.flush(); watch()
+      return submitted
     },
     webgl_viewport: (x, y, w, h) => gl.viewport(x, y, w, h),
     webgl_scissor: (x, y, w, h) => gl.scissor(x, y, w, h),

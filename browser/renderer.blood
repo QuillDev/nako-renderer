@@ -6,6 +6,7 @@ pub extern service Canvas {
     fn open(memory: u32) -> u32 = "browser_open";
     /// Byte count (negative for RGBA), 0 unavailable, 1 pending, 2 lost.
     fn readback(@ptr mut out: [u8], capacity: u32) -> i32 = "browser_readback";
+    fn available() -> u32 = "browser_available";
     fn close() = "browser_close";
     fn ready() -> u32 = "browser_ready";
     fn submitted() -> u64 = "browser_submitted";
@@ -72,6 +73,13 @@ fn backend() -> gfx.Backend needs { Canvas } { if on_card() { .WebGpu } else { .
 
 pub layer Renderer: gfx.Driver needs { Canvas } {
     fn backend() -> gfx.Backend { browser.backend() }
+    fn available(target: gfx.Target) -> bool { (target is .Canvas || target is .Memory || target is .Fastest) && Canvas.available() != 0 }
+    fn pending(_state: u64, token: u64) -> u64 {
+        if !on_card() || Canvas.ready() == 0 { return 0 }
+        let last = Canvas.submitted()
+        let t = if token == 0 { last } else { token }
+        if t > Canvas.completed() && t <= last { t } else { 0 }
+    }
     fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
         let memory = target is .Memory || target is .Fastest
         if (!memory && !(target is .Canvas)) || Canvas.open(if memory { 1 } else { 0 }) == 0 { fail gfx.Lost {} }
@@ -89,7 +97,7 @@ pub layer Renderer: gfx.Driver needs { Canvas } {
     }
     fn crowd(_state: u64, slot: u64, spots: [gfx.Spot]) { if on_card() { Canvas.crowd(slot.to_u32(), spots, spots.len().to_u32()) } }
     fn respot(_state: u64, slot: u64, from: u64, spots: [gfx.Spot]) { if on_card() { Canvas.respot(slot.to_u32(), from.to_u32(), spots, spots.len().to_u32()) } }
-    fn atlas(_state: u64, mask: [u8]) { Canvas.atlas(mask) }
+    fn atlas(_state: u64, mask: [u8], _from: u64, _to: u64) { Canvas.atlas(mask) }
     fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } {
         let (x, y, scale) = f.viewport()
         let status = Canvas.begin(w, h, x, y, scale, f.clear_pixel())
