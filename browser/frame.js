@@ -35,7 +35,7 @@ function lane(mem, [at, n], size, keyOf) {
     if (part) part[1]++
     else parts.set(keys[i], [to, 1])
   })
-  return { ...view(bytes), parts }
+  return { ...view(bytes), parts, order }
 }
 
 // Join consecutive images of one texture, quads of one kind or glyphs of one atlas.

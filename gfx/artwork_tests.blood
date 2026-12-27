@@ -1,0 +1,44 @@
+namespace gfx
+
+test "fit leaves clear bars while cover crops the edges without softening pixel art" {
+    let r = Resources.new()
+    assert r.upload(0, paint.Bitmap { w: 3, h: 1, px: [255,0,0,255, 0,255,0,255, 0,0,255,255] })
+    let fit = r.pixels(3, 3, [PixelLayer { slot: 0 }])
+    assert fit.px[0..12] == [0u8,0,0,0, 0,0,0,0, 0,0,0,0]
+    assert fit.px[12..24] == [255u8,0,0,255, 0,255,0,255, 0,0,255,255]
+    assert fit.px[24..36] == fit.px[0..12]
+    let crop = r.pixels(2, 2, [PixelLayer { slot: 0, sizing: .Cover }])
+    assert crop.px == [0u8,255,0,255, 0,255,0,255, 0,255,0,255, 0,255,0,255]
+}
+
+test "a sliced frame preserves its corners on tiny buttons and stretches only its centre" {
+    let r = Resources.new()
+    assert r.upload(0, paint.Bitmap { w: 3, h: 3, px: [255,0,0,255, 0,0,0,0, 0,255,0,255,
+        0,0,0,0, 255,255,255,255, 0,0,0,0, 0,0,255,255, 0,0,0,0, 0,0,0,255] })
+    let border = PixelLayer { slot: 0, sizing: .Slice(8.0) }
+    assert r.pixels(2, 2, [border]).px == [255u8,0,0,255, 0,255,0,255, 0,0,255,255, 0,0,0,255]
+    let wide = r.pixels(5, 3, [border])
+    assert wide.px[20..40] == [0u8,0,0,0, 255,255,255,255, 255,255,255,255, 255,255,255,255, 0,0,0,0]
+}
+
+test "mixing poses preserves a shared silhouette and rounds faint pixels only once" {
+    let r = Resources.new()
+    assert r.upload(0, paint.Bitmap { w: 2, h: 1, px: [255,0,0,255, 255,0,0,1] })
+    assert r.upload(1, paint.Bitmap { w: 2, h: 1, px: [0,0,255,255, 0,0,255,1] })
+    let a = PixelLayer { slot: 0, weight: 85 }
+    let mix = r.pixels(2, 1, [a, PixelLayer { slot: 1, weight: 85 }, a])
+    assert mix.px == [170u8,0,85,255, 170,0,85,1]
+    assert r.upload(2, move mix)
+    let f = Frame.new(2, 1, 1.0)
+    let rect = std.simd.f32x4.from_array([0.0, 0.0, 2.0, 1.0])
+    assert f.image(paint.Image { rect, uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, 2, paint.Clip {})
+    let photo = r.snapshot(f, 2, 1)
+    assert r.forget(2)
+    assert photo.px[0..4] == [170u8,0,85,255]
+    assert photo.px[7] == 1
+}
+
+test "a centred pixel label lands its left edge and baseline on physical pixels" {
+    let (x, y) = pixel_origin([0.2, 1.4, 20.0, 12.0], 9.6, 7.0, 1, 2.0)
+    assert x == 5.5 && y == 11.0
+}

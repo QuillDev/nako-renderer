@@ -36,6 +36,14 @@ For measurements, `renderer.wait()` returns `Complete` when every submitted fram
 
 Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but prefers a high-performance card on Vulkan and Metal. Browser drivers keep the adapter the page opened. After a successful present, `renderer.readback(mut out)` returns `Ready(n)` for `n` bytes of tightly packed BGRA, top row first, or `Unavailable` for a short buffer or no readable frame. On `Pending`, yield to the browser and retry before presenting again. Frame completion and readback completion are separate. For `Target.Canvas`, start the read before returning to the browser. Native windows are not memory targets.
 
+### Pixel artwork
+
+Use `resources.pixels(w, h, [gfx.PixelLayer { slot: 0, sizing: .Cover }])` to sample a picture at physical resolution. `.Fit` leaves transparent bars, `.Cover` crops, `.Stretch` fills, and `.Slice(8.0)` keeps an eight-pixel border. Supply multiple layers with weights totalling at most 255 to mix them before drawing over the background. Upload the result to another slot and draw it one-to-one with `frame.image`. `resources.snapshot(frame, w, h)` replays a frame on the CPU and returns the same kind of straight-alpha bitmap.
+
+`gfx.pixel_origin(rect, width, cap, align, scale)` returns the snapped left edge and baseline for a measured line. For SVG path data, opt into `paths` and call `paths.stroke(mut frame, data, pen, clip)`. It turns curves and optional dash pairs into ordinary strokes, so drivers and apps without paths do not need SVG.
+
+For single-line browser UI frames, `browser.artwork` uses the same patch layout and alignment. Export `native_artwork(runs: [browser.Run], text: [u8], scale: f32)` and call `browser.artwork(runs, text, scale, styles)` inside `provide { browser.Art }`. Pass `artwork: { wasm: () => exports }` to `openRenderer` and include `draw.artwork.imports` in the module environment. Picture keys accept `pixel:`, `fit:`, `cover:`, `slice:8:` or `mix:100:a|mix:155:b`. Unprefixed pictures stretch smoothly. `load(image, key)` can decode local handles; `resolve(key, width)` can return a snapshot, `null` while pending, or `undefined` for normal loading.
+
 ### What has been tested
 
 <details>
@@ -47,6 +55,7 @@ Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but pre
 |---|---|---|---|---|---|---|
 | Shapes, strokes and text | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Written | Tested |
 | `Resources.atlas_rows` | Written | Tested under Wine, software driver | Written | Written | Written | Tested under Wine |
+| Pixel art, slices, isolated mixes, snapshots, paths and pixel origins | Written | Written | Written | Written | Written | Tested on Linux |
 | Images | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Tested with the scene picture only | Tested |
 | Meshes, depth and pictures | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Cel shading and outlines | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
@@ -57,7 +66,7 @@ Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but pre
 | `Report.passes`: GPU time by part | Tested, software driver | Written | Written | Written, with `is_slowed` when passes split | Tested in Chrome, software driver | Not supported |
 | `gfx.Trace`: time by part on the CPU | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Written |
 | `Report.is_rough`: GPU time without a GPU timer | Not needed | Not needed | Not needed | Not needed | Tested in Chrome with the timer hidden, software driver | Not supported |
-| `Driver.available` and `Renderer.pending` | Tested, software driver | Tested under Wine, software driver | Written | Written | Written; JS fences tested in Chrome | Tested on Linux and under Wine, immediate |
+| `Driver.available` and `Renderer.pending` | Tested, software driver | Tested under Wine, software driver | Written | Written | Tested in Chrome, software driver | Tested on Linux and under Wine, immediate |
 | `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, including context loss | Tested on Linux, immediate |
 | Scenes without `smooth` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Always rough |
 | `Renderer.readback` on `Memory` and `Fastest` | Tested, software driver | Tested under Wine, software driver | Written | Written | Tested in Chrome, software driver, also on `Canvas` | Tested on Linux |
@@ -71,16 +80,17 @@ Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but pre
 
 | Browser renderer | WebGPU | Canvas 2D |
 |---|---|---|
+| Pixel UI images, slices, mixes, snapshots, paths and aligned labels | Tested in Chrome, software driver | Tested in Chrome |
 | UI frames, text, clipping and overlays | Tested in Chromium, software driver | Tested in Chromium and Firefox, including denied WebGPU in Chromium |
 | `gfx.show`, ordered quads, picture slot zero, glyph mask and scene background | Tested in Chromium, software driver | Tested in Chromium |
 | `transparent`: see-through fills over the page | Tested in Chromium, software driver | Tested in Chromium |
-| 3D meshes, joints, outlines and crowds | Tested in Chrome, software driver, including textured levels of detail | Written, CPU rasterization |
+| 3D meshes, joints, outlines and crowds | Tested in Chrome, software driver, including textured levels of detail | Only a single unskinned mesh tested in Chrome, CPU rasterization |
 | Scenes without `smooth` | Tested in Chrome, software driver | Always rough |
 | Drawing a scene in one pass | Tested in Chrome, software driver; earlier version tested on a Mali-G715 phone | Not supported |
 | Drawing a scene straight on the canvas, where the browser smooths it right | Tested in Chrome, software driver, with direct placement forced | Not supported |
 | Skipping hidden spots when visible geometry outweighs the depth pass | Tested in Chrome, software driver, with dense and sparse crowds | Not supported |
 | `Report.passes`: GPU time by part, and `Report.is_slowed` | Tested in Chrome, software driver; earlier version tested on a Mali-G715 phone | Not supported |
-| `Driver.available` and `Renderer.pending` | Written | Written, immediate |
+| `Driver.available` and `Renderer.pending` | Tested in Chrome, software driver | Tested in Chrome, immediate |
 | `Renderer.wait` | Tested in Chrome, software driver: pending, complete and device loss | Tested in Chrome, immediate |
 | `Renderer.readback` on `Memory`, `Fastest` and `Canvas` | Tested in Chrome, software driver: pending then ready | Tested in Chrome, immediate |
 | Opening a lost card again | Tested in Chrome, software driver | Not needed |

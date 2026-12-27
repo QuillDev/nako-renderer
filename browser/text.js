@@ -128,6 +128,10 @@ export function createText(pictures, paint = null) {
 
   return {
     inks, colors,
+    family(face) {
+      const fallback = face === 4 || face === 6 ? MONO : REST
+      return faces.get(face) ? `"${faces.get(face)}", ${fallback}` : fallback
+    },
     scale(to) { if (to !== scale) { scale = to; shapes.clear(); widths.clear(); forget() } },
     face(slot, file) { faces.set(slot, file); metrics.delete(slot); shapes.clear(); widths.clear(); forget() },
     measure(face, pt, text) { return pt > 0 ? shape(face, sized(pt), text).width / scale : 0 },

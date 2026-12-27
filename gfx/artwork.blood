@@ -1,0 +1,122 @@
+namespace gfx
+
+/// Pixel art is resolved at the destination resolution before upload. Each driver
+/// then samples the same straight-alpha picture one-to-one, without atlas limits.
+@derive(Copy)
+pub enum Sizing { Stretch, Fit, Cover, Slice(f32) }
+
+/// Source and destination in pixels. No empty patches even for a tiny destination.
+@derive(Copy)
+pub struct Patch { src: [f32; 4], dst: [f32; 4] }
+
+pub fn patches(iw: f32, ih: f32, w: f32, h: f32, sizing: Sizing) -> Vec<Patch> {
+    if !std.f32.is_finite(iw + ih + w + h) || !(iw >= 1.0 && ih >= 1.0 && w > 0.0 && h > 0.0) { return [] }
+    let src = [0.0f32, 0.0, iw, ih]
+    let dst = [0.0f32, 0.0, w, h]
+    match sizing {
+        .Stretch => [Patch { src, dst }]
+        .Fit => {
+            let k = std.f32.min(w / iw, h / ih)
+            [Patch { src, dst: [(w - iw * k) * 0.5, (h - ih * k) * 0.5, iw * k, ih * k] }]
+        }
+        .Cover => {
+            let k = std.f32.min(iw / w, ih / h)
+            [Patch { src: [(iw - w * k) * 0.5, (ih - h * k) * 0.5, w * k, h * k], dst }]
+        }
+        .Slice(border) => {
+            if !std.f32.is_finite(border) { return [] }
+            let d = std.f32.floor(std.f32.clamp(border, 0.0, (std.f32.min(iw, ih) - 1.0) * 0.5))
+            let edge = std.f32.floor(std.f32.min(d, std.f32.min(w, h) * 0.5))
+            let sx = [0.0f32, d, iw - d, iw]
+            let sy = [0.0f32, d, ih - d, ih]
+            let dx = [0.0f32, edge, w - edge, w]
+            let dy = [0.0f32, edge, h - edge, h]
+            let out: Vec<Patch> = []
+            for i in 0..3u64 { for j in 0..3u64 {
+                if dx[i + 1] <= dx[i] || dy[j + 1] <= dy[j] { continue }
+                out.push(Patch {
+                    src: [sx[i], sy[j], sx[i + 1] - sx[i], sy[j + 1] - sy[j]]
+                    dst: [dx[i], dy[j], dx[i + 1] - dx[i], dy[j + 1] - dy[j]]
+                })
+            } }
+            out
+        }
+    }
+}
+
+/// Single-line, cap-centred origin in points, snapped after alignment and translation.
+pub fn pixel_origin(rect: [f32; 4], width: f32, cap: f32, align: u8, scale: f32) -> (f32, f32) {
+    let x = rect[0] + (rect[2] - width) * align.to_f32() * 0.5
+    let y = rect[1] + (rect[3] + cap) * 0.5
+    if !(scale > 0.0) || !std.f32.is_finite(scale) { return (x, y) }
+    (std.f32.round(x * scale) / scale, std.f32.round(y * scale) / scale)
+}
+
+@derive(Copy)
+pub struct PixelLayer { slot: u64, sizing: Sizing = .Fit, weight: u8 = 255 }
+
+fn edge_pixel(x: f32, limit: u64) -> u64 { std.f32.clamp(std.f32.ceil(x - 0.5), 0.0, limit.to_f32()).to_u64() }
+fn texel(x: u64, left: f32, width: f32, start: f32, span: f32, limit: u64) -> u64 {
+    std.f32.clamp(start + (x.to_f32() + 0.5 - left) * span / width, 0.0, (limit - 1).to_f32()).to_u64()
+}
+
+/// Add weighted premultiplied colours in isolation. Weights totalling 255 keep
+/// shared opaque pixels opaque. Only the result is drawn over the background.
+pub fn Resources.pixels(r: Resources, w: u64, h: u64, layers: [PixelLayer]) -> paint.Bitmap {
+    if w == 0 || h == 0 || w > 16384 || h > 16384 || layers.is_empty() { return paint.Bitmap {} }
+    let total = 0u64
+    for l in layers {
+        total += l.weight.to_u64()
+        if total > 255 || l.slot >= r.pictures.len() || r.pictures[l.slot].w == 0 { return paint.Bitmap {} }
+    }
+    let plans: Vec<Vec<Patch>> = []
+    for l in layers {
+        let b = r.pictures[l.slot]
+        plans.push(patches(b.w.to_f32(), b.h.to_f32(), w.to_f32(), h.to_f32(), l.sizing))
+    }
+    // Accumulate a row before rounding, so many faint layers cannot vanish.
+    let row: Vec<u32> = Vec.filled(w * 4, 0)
+    let px: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        for k in 0..layers.len() {
+            let b = r.pictures[layers[k].slot]
+            for part in plans[k] {
+                let (s, d) = (part.src, part.dst)
+                if y < edge_pixel(d[1], h) || y >= edge_pixel(d[1] + d[3], h) { continue }
+                let v = texel(y, d[1], d[3], s[1], s[3], b.h)
+                for x in edge_pixel(d[0], w)..edge_pixel(d[0] + d[2], w) {
+                    let u = texel(x, d[0], d[2], s[0], s[2], b.w)
+                    let (i, j) = (4 * (v * b.w + u), 4 * x)
+                    let alpha = b.px[i + 3].to_u32() * layers[k].weight.to_u32()
+                    for c in 0..3u64 { row[j + c] += b.px[i + c].to_u32() * alpha }
+                    row[j + 3] += alpha
+                }
+            }
+        }
+        for x in 0..w {
+            let j = 4 * x
+            let a = row[j + 3]
+            for c in 0..3u64 { px.push(if a < 128 { 0 } else { ((row[j + c] + a / 2) / a).to_u8() }) }
+            px.push(((a + 127) / 255).to_u8())
+            for c in 0..4u64 { row[j + c] = 0 }
+        }
+    }
+    paint.Bitmap { w, h, px: move px }
+}
+
+/// Freeze a frame as an independent, uploadable picture. Surface stores
+/// premultiplied linear colours encoded as sRGB, whereas uploads are straight.
+pub fn Resources.snapshot(r: Resources, f: Frame, w: u32, h: u32) -> paint.Bitmap {
+    let p = paint.Surface.new()
+    if !r.draw(f, mut p, w, h) { return paint.Bitmap {} }
+    let px: Vec<u8> = Vec.with_capacity(p.pixels().len() * 4)
+    for pixel in p.pixels() {
+        let a = pixel >> 24
+        for shift in [16u32, 8, 0] {
+            let c = ((pixel >> shift) & 255).to_u8()
+            px.push(if a == 0 { 0 } else if a == 255 { c } else { stored(paint.from_srgb(c.to_f32() / 255.0) * 255.0 / a.to_f32()) })
+        }
+        px.push(a.to_u8())
+    }
+    paint.Bitmap { w: w.to_u64(), h: h.to_u64(), px: move px }
+}

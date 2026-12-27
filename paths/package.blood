@@ -1,0 +1,6 @@
+/// Optional SVG path geometry for renderer frames.
+Package {
+    name: "paths"
+    caps: []
+    deps: [Dep { name: "gfx" }, Dep { name: "paint" }, Dep { name: "svg", source: .Blood }]
+}

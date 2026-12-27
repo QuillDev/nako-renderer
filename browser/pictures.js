@@ -61,7 +61,7 @@ function paintPicture(ink, text, color, w, h, lookup) {
 }
 
 // Each window owns its decoded images. Never share a private URL across sessions.
-export function createPictures(redraw) {
+export function createPictures(redraw, load) {
   const sources = new Map()
   let revision = 0, closed = false
   function lookup(src) {
@@ -73,8 +73,8 @@ export function createPictures(redraw) {
       sources.set(src, item)
       // A tainted canvas cannot be read back for the GPU atlas.
       image.crossOrigin = 'anonymous'
-      image.src = src
-      image.decode().then(() => { item.state = 'ready' }, () => { item.state = 'missing' }).then(() => {
+      if (!load) image.src = src
+      item.ready = (load ? load(image, src) : image.decode()).then(() => { item.state = 'ready' }, () => { item.state = 'missing' }).then(() => {
         if (closed) return
         revision++
         redraw()
@@ -83,6 +83,8 @@ export function createPictures(redraw) {
     return item
   }
   return {
+    lookup,
+    clear() { sources.clear(); revision++ },
     get revision() { return revision },
     close() { closed = true; sources.clear() },
     paint(ctx, text, ink, w, h) {
