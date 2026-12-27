@@ -1,7 +1,7 @@
 namespace browser
 
 /// UI text lane, in the same order as the incoming frame (before band sorting).
-@repr(C, nopad) @derive(abi.C, Copy)
+@repr(C, nopad) @derive(Copy)
 pub struct Run {
     rect: [f32; 4], clip: [f32; 4], offset: u32, length: u32, size: u16, face: u8, flags: u8
     rgba: [u8; 4], shift: [f32; 2], loose: f32, fade: f32
@@ -11,7 +11,6 @@ pub struct Run {
 pub struct Lettering { weight: u32 = 400, cap: f32 = 0.7, snap_left: bool = true }
 
 /// Text measurement, decoded images and path rasterization belong to the browser.
-@derive(abi.C)
 pub extern service Art {
     fn begin(i: u32, x: f32, y: f32) = "browser_art_begin"
     fn measure(text: [u8], face: u32, size: f32, weight: u32) -> f32 = "browser_art_measure"
