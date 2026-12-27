@@ -293,7 +293,7 @@ fn Gpu.draw_pass(mut g: Gpu, s: gfx.Scene, which: u64) needs { std.Unsafe, Drive
             }
             if which != 2 { g.mark(if kind == 0 { "Models" } else { "Model outlines" }) }
             g.draw_crowds(s, kind)
-            if !s.crowds.is_empty() { g.mark(if kind == 0 { "Cubes" } else { "Cube outlines" }) }
+            if !s.crowds.is_empty() { g.mark(if kind == 0 { "Crowds" } else { "Crowd outlines" }) }
         }
     }
     let _ = call(g.f.end_pass, g.commands)

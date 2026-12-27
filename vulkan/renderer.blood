@@ -42,8 +42,10 @@ pub layer Renderer: gfx.Driver needs { Driver, std.Unsafe } {
     fn glyphs(state: u64, _f: gfx.Frame, _r: gfx.Resources, from: u64, to: u64) { with(state) { d => d.gpu.draw(.Glyph, from, to) } }
     fn images(state: u64, _f: gfx.Frame, _r: gfx.Resources, slot: u64, from: u64, to: u64) { with(state) { d => d.gpu.images(slot, from, to) } }
     fn report(state: u64, _detailed: bool) -> gfx.Report { with(state) { d => d.gpu.last.clone() } }
-    // The next frame finds out if this fails.
-    fn wait(state: u64) { let _: Option<()> = try attempt<(), Trouble>(state) { d => d.gpu.rest()? } }
+    fn wait(state: u64) -> gfx.Completion {
+        attempt<(), Trouble>(state) { d => d.gpu.rest()? } ?? return .Lost
+        .Complete
+    }
     fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, Trouble>(state) { d => d.gpu.finish()? } ?? fail gfx.Lost {} }
 }
 

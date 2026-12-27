@@ -2,7 +2,7 @@ namespace webgl
 
 const SAMPLES: u32 = 4
 /// The parts `Gl.time_pass` counts, by number.
-const PASSES: [str; 7] = ["Upload", "Models", "Cubes", "Model outlines", "Cube outlines", "Smoothing", "Show"]
+const PASSES: [str; 7] = ["Upload", "Models", "Crowds", "Model outlines", "Crowd outlines", "Smoothing", "Show"]
 /// WebGL never asks for uniform offsets coarser than this, in floats.
 const STEP: u64 = 64
 
@@ -506,6 +506,11 @@ pub layer Renderer: gfx.Driver needs { Gl } {
     fn glyphs(state: u64, f: gfx.Frame, own: gfx.Resources, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Glyph, from, to, own.mask()) } }
     fn images(state: u64, f: gfx.Frame, own: gfx.Resources, slot: u64, from: u64, to: u64) { with<()>(state) { r => r.images(f, own, slot, from, to) } }
     fn report(state: u64, detailed: bool) -> gfx.Report { with<gfx.Report>(state) { r => r.report(detailed) } }
-    fn wait(_state: u64) { Gl.wait() }
+    fn wait(state: u64) -> gfx.Completion {
+        with<gfx.Completion>(state) { r =>
+            if Gl.ready() == r.context { Gl.wait() }
+            if Gl.ready() == r.context { .Complete } else { .Lost }
+        }
+    }
     fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { r => r.finish()? }? }
 }

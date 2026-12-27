@@ -40,7 +40,7 @@ pub layer Driver.Cpu: Driver {
     fn images(state: u64, f: Frame, r: Resources, slot: u64, from: u64, to: u64) { cpu_step(state, f, Step { what: .Image, from, to, slot }, r.pictures(), []) }
     fn finish(_state: u64) -> bool { true }
     fn report(_state: u64, _detailed: bool) -> Report { Report {} }
-    fn wait(_state: u64) {}
+    fn wait(_state: u64) -> Completion { .Complete }
 }
 
 /// The last frame a CPU renderer drew, as premultiplied 0xAARRGGBB.

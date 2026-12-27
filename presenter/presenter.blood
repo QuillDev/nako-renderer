@@ -45,8 +45,7 @@ pub fn Presenter.atlas(mut p: Presenter, move mask: Vec<u8>) -> bool { p.resourc
 
 /// What the last finished frame took.
 pub fn Presenter.report(p: Presenter, detailed: bool = false) -> gfx.Report needs { gfx.Driver } { if p.device is .Some(r) { r.report(detailed) } else { gfx.Report {} } }
-/// Waits until the graphics card has finished every frame.
-pub fn Presenter.wait(p: Presenter) needs { gfx.Driver } { if p.device is .Some(r) { r.wait() } }
+pub fn Presenter.wait(p: Presenter) -> gfx.Completion needs { gfx.Driver } { if p.device is .Some(r) { r.wait() } else { .Complete } }
 
 /// Borrow the CPU result until the next frame. Empty after the renderer drew.
 pub fn Presenter.pixels(p: Presenter) -> [u32] { p.software.pixels() }

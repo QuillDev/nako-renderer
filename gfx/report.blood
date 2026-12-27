@@ -29,8 +29,13 @@ pub struct Report {
 /// Call this after `present`. The figures can be a few frames old, since the graphics card finishes later.
 /// `detailed` asks for `passes` from the next frame on, which can cost a little time itself.
 pub fn Renderer.report(r: Renderer, detailed: bool = false) -> Report needs { Driver } { Driver.report(r.state, detailed) }
-/// Waits until the graphics card has finished every frame. For measuring only, since it stops both from working at once.
-pub fn Renderer.wait(r: Renderer) needs { Driver } { Driver.wait(r.state) }
+
+/// Whether every submitted frame has finished. On loss, close the renderer and open another.
+@derive(Copy, Eq)
+pub enum Completion { Complete, Pending, Lost }
+
+/// For measuring only. Blocks where possible. On `Pending`, yield to the host before asking again.
+pub fn Renderer.wait(r: Renderer) -> Completion needs { Driver } { Driver.wait(r.state) }
 
 /// Draw calls for the meshes that aren't in a crowd, and their triangles. `indices` is how many a mesh slot has.
 pub fn Scene.mesh_work(s: Scene, indices: u64 -> u64) -> (u64, u64) {

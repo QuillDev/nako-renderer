@@ -15,9 +15,9 @@ export function webgl(canvas, memory, restored = () => {}) {
   canvas.addEventListener('webglcontextrestored', () => { objects.length = 1; free.length = 0; context += 1; clock = null; timing = null; waiting = []; spent = -1; passes = []; marks = []; rough = -1; stored = 0; restored() })
   const part = i => { const query = gl.createQuery(); gl.beginQuery(clock.TIME_ELAPSED_EXT, query); timing.parts.push([i, query]) }
   // Browsers that hide the card's own timer still say when a frame came back. It was busy with it since then or since the last one came.
-  const settle = () => {
+  const settle = (finished = false) => {
     // A mark that never arrives must not stop the drawing for good.
-    while (marks.length && (gl.getSyncParameter(marks[0][0], gl.SYNC_STATUS) === gl.SIGNALED || performance.now() - marks[0][1] > 1000)) {
+    while (marks.length && (finished || gl.getSyncParameter(marks[0][0], gl.SYNC_STATUS) === gl.SIGNALED || performance.now() - marks[0][1] > 1000)) {
       const [mark, sent] = marks.shift(), now = performance.now()
       gl.deleteSync(mark); rough = now - Math.max(sent, came); came = now
     }
@@ -61,7 +61,12 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_now: () => performance.now(),
     webgl_pass_ms: i => passes[i] ?? -1,
     // Reading a pixel makes the browser finish everything before it.
-    webgl_wait: () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)) },
+    webgl_wait() {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+      // Sync objects may still read as unsignaled until the next browser task.
+      settle(true)
+    },
     webgl_size: (w, h, linear) => {
       const want = linear ? gl.SRGB8_ALPHA8 : gl.RGBA8
       if (canvas.width === w && canvas.height === h && (stored || gl.RGBA8) === want) return

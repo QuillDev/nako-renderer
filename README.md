@@ -5,7 +5,7 @@ One portable 2D and 3D drawing API for [Blood](https://github.com/anomalyco/bloo
 ## Why nako-renderer
 
 - **Write drawing code once.** Every backend consumes the same 2D `Frame` and 3D `Scene` commands through `gfx.Driver`.
-- **Automatic fallback and recovery.** If a GPU driver is missing or resets mid-run, drawing falls back cleanly and recovers when it can.
+- **Device recovery.** `gfx.show` closes a lost renderer and tries to open a new one on the next call. The host chooses whether to fall back to another backend.
 - **Native and browser targets.** Powers desktop, mobile, and WebAssembly apps across the Nako suite (and ships as part of [Nako Native](https://github.com/QuillDev/nako-native)).
 
 | Package | Draws with |
@@ -30,6 +30,8 @@ fn run() needs { gfx.Driver } {
 }
 ```
 
+For measurements, `renderer.wait()` returns `Complete` when every submitted frame has finished, or `Lost` if the renderer needs replacing. On WebGPU it can return `Pending`: yield to the browser before checking again. Being ready to accept another frame does not mean the previous one finished.
+
 ### What has been tested
 
 <details>
@@ -50,7 +52,7 @@ fn run() needs { gfx.Driver } {
 | `Report.passes`: GPU time by part | Tested, software driver | Written | Written | Not supported | Tested in Chrome, software driver | Not supported |
 | `gfx.Trace`: time by part on the CPU | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Written |
 | `Report.is_rough`: GPU time without a GPU timer | Not needed | Not needed | Not needed | Not needed | Tested in Chrome with the timer hidden, software driver | Not supported |
-| `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Nothing to wait for |
+| `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, including context loss | Tested on Linux, immediate |
 | `Target.Fastest` and reading the picture back with `vulkan.picture` | Tested, software driver | Tested under Wine, software driver | Written | Not supported | Not supported | Not supported |
 | Scenes without `smooth` | Stays smooth | Stays smooth | Stays smooth | Stays smooth | Tested in Chrome, software driver | Always rough |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
@@ -71,6 +73,7 @@ fn run() needs { gfx.Driver } {
 | Drawing a scene straight on the canvas, where the browser smooths it right | Tested in Chrome, software driver, for placement only | Not supported |
 | Skipping what is hidden in a crowd, from 240,000 things in a scene | Tested in Chrome, software driver, with a lower limit | Not supported |
 | `Report.passes`: GPU time by part, and `Report.is_slowed` | Tested in Chrome, software driver, and on a Mali-G715 phone | Not supported |
+| `Renderer.wait` | Tested in Chrome, software driver: pending, complete and device loss | Tested in Chrome, immediate |
 | Opening a lost card again | Tested in Chrome, software driver | Not needed |
 
 </details>
