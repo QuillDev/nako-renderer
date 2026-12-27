@@ -70,12 +70,12 @@ Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but pre
 | UI frames, text, clipping and overlays | Tested in Chromium, software driver | Tested in Chromium and Firefox, including denied WebGPU in Chromium |
 | `gfx.show`, ordered quads, picture slot zero, glyph mask and scene background | Tested in Chromium, software driver | Tested in Chromium |
 | `transparent`: see-through fills over the page | Tested in Chromium, software driver | Tested in Chromium |
-| 3D meshes, joints, outlines and crowds | Tested in Chrome, software driver | Written, CPU rasterization |
+| 3D meshes, joints, outlines and crowds | Tested in Chrome, software driver, including textured levels of detail | Written, CPU rasterization |
 | Scenes without `smooth` | Tested in Chrome, software driver | Always rough |
-| Drawing a scene in one pass | Tested in Chrome, software driver, and on a Mali-G715 phone | Not supported |
-| Drawing a scene straight on the canvas, where the browser smooths it right | Tested in Chrome, software driver, for placement only | Not supported |
-| Skipping what is hidden in a crowd, from 240,000 things in a scene | Tested in Chrome, software driver, with a lower limit | Not supported |
-| `Report.passes`: GPU time by part, and `Report.is_slowed` | Tested in Chrome, software driver, and on a Mali-G715 phone | Not supported |
+| Drawing a scene in one pass | Tested in Chrome, software driver; earlier version tested on a Mali-G715 phone | Not supported |
+| Drawing a scene straight on the canvas, where the browser smooths it right | Tested in Chrome, software driver, with direct placement forced | Not supported |
+| Skipping hidden spots when visible geometry outweighs the depth pass | Tested in Chrome, software driver, with dense and sparse crowds | Not supported |
+| `Report.passes`: GPU time by part, and `Report.is_slowed` | Tested in Chrome, software driver; earlier version tested on a Mali-G715 phone | Not supported |
 | `Renderer.wait` | Tested in Chrome, software driver: pending, complete and device loss | Tested in Chrome, immediate |
 | `Renderer.readback` on `Memory`, `Fastest` and `Canvas` | Tested in Chrome, software driver: pending then ready | Tested in Chrome, immediate |
 | Opening a lost card again | Tested in Chrome, software driver | Not needed |

@@ -47,13 +47,28 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
       if (!w || !h) { draw.release(slot + 1); return 1 }
       return draw.image(slot + 1, new Uint8Array(memory().buffer, p >>> 0, w * h * 4), w, h)
     },
-    browser_mesh(slot, p, np, i, ni, bounds) { if (active) draw.scenes.mesh(slot, bytes(p, np * 72), words(i, ni), floats(bounds, 8)) },
+    browser_mesh(slot, p, np, i, ni) { if (active) draw.scenes.mesh(slot, bytes(p, np * 72), words(i, ni)) },
     browser_crowd(slot, p, n) { if (active) draw.scenes.crowd(slot, bytes(p, n * 48)) },
     browser_respot(slot, from, p, n) { if (active) draw.scenes.respot(slot, from, bytes(p, n * 48)) },
-    browser_scene(slot, w, h, look, insts, ni, draws, nd, crowds, nc, joints, nj, samples) {
-      const f = floats(look, 52)
-      draw.scenes.prepare({ slot: slot + 1, w, h, samples, view: f.subarray(0, 16), sun: f.subarray(16, 20), background: f.subarray(20, 24), sight: f.subarray(24, 52), insts: bytes(insts, ni * 128), draws: words(draws, nd), crowds: words(crowds, nc), joints: floats(joints, nj) })
+    browser_smooths: () => Number(draw.smooths),
+    browser_depth_limit: () => draw.scenes.depthLimit,
+    browser_scene(slot, w, h, samples, direct, x, y, view, insts, ni, joints, nj, looks, nl, fresh, nc, wide, high, size, levels, nz) {
+      return draw.scene({ slot, w, h, samples, direct, x, y, about: floats(view, 20), background: floats(view + 80, 4),
+        insts: bytes(insts, ni * 256), joints: floats(joints, nj), looks: bytes(looks, nl * 256), fresh: bytes(fresh, nc * 20),
+        look: [wide, high], size, levels: bytes(levels, nz * 256) })
     },
+    browser_reset_calls: (slot, from, clear) => draw.scenes.resetCalls(slot, from, clear),
+    browser_compute: part => draw.scenes.compute(part),
+    browser_pick: (slot, at, groups) => draw.scenes.pick(slot, at, groups),
+    browser_count: (slot, times) => draw.scenes.count(slot, times),
+    browser_depth: part => draw.scenes.depth(part),
+    browser_reduce: (at, x, y) => draw.scenes.reduce(at, x, y),
+    browser_paint: (part, first, last) => draw.scenes.paint(part, first, last),
+    browser_model: (mesh, at, pose, picture, shade, edge) => draw.scenes.model(mesh, at, pose, picture, shade, edge),
+    browser_bind_crowd: (slot, at, picture, shade, pipe) => draw.scenes.bindCrowd(slot, at, picture, shade, pipe),
+    browser_detail: (mesh, k) => draw.scenes.detail(mesh, k),
+    browser_end_pass: () => draw.scenes.endPass(),
+    browser_end_scene: (calls, triangles) => draw.scenes.endScene(calls, triangles),
     browser_card: (p, n) => new TextEncoder().encodeInto(draw.card, bytes(p, n)).written,
     browser_report(detailed, p) {
       const r = draw.report(detailed)

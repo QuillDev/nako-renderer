@@ -1,0 +1,247 @@
+/// WebGPU scene uniforms and pass order. The page only holds GPU objects.
+namespace browser
+
+@derive(Copy)
+struct Shape { ball: gfx.Ball = gfx.Ball {}, half: [f32; 4] = [0.0; 4], indices: u32 = 0 }
+struct Stage {
+    shapes: Vec<Shape> = Vec.filled(gfx.MESHES, Shape {})
+    direct: Option<(u32, u32)> = .None
+}
+
+/// Only a whole, untinted scene can replace the final picture pass. A single clear
+/// must cover both the scene and any border around it.
+fn straight(f: gfx.Frame, w: u32, h: u32) -> Option<(u32, u32)> {
+    let .Some(s) = f.scene_view() else { return .None }
+    if f.steps().len() != 1 || s.background[3] != 1.0 { return .None }
+    let one = f.steps()[0]
+    if one.what != .Image || one.slot != gfx.SCENE || one.to != one.from + 1 { return .None }
+    let m = f.images()[one.from]
+    if m.flags & 32 != 0 || std.simd.f32x4.to_array(m.clip) != [0.0; 4] { return .None }
+    if std.simd.f32x4.to_array(m.uv) != [0.0, 0.0, 1.0, 1.0] { return .None }
+    for v in std.simd.f16x4.to_array(m.tint) { if v.to_f32() != 1.0 { return .None } }
+    let (fw, fh, _) = f.viewport()
+    let (kx, ky) = (w.to_f64() / fw.to_f64(), h.to_f64() / fh.to_f64())
+    let at = std.simd.f32x4.to_array(m.rect)
+    let (x, y) = (std.f64.floor(at[0].to_f64() * kx + 0.5), std.f64.floor(at[1].to_f64() * ky + 0.5))
+    if std.f64.floor(at[2].to_f64() * kx + 0.5) != s.w.to_f64() || std.f64.floor(at[3].to_f64() * ky + 0.5) != s.h.to_f64() { return .None }
+    if !(x >= 0.0 && y >= 0.0 && x + s.w.to_f64() <= w.to_f64() && y + s.h.to_f64() <= h.to_f64()) { return .None }
+    if s.w != w || s.h != h {
+        let clear = f.background().color
+        for i in 0..4u64 { if std.f32.abs(s.background[i] - clear[i]) > 0.0001 { return .None } }
+    }
+    .Some((x.to_u32(), y.to_u32()))
+}
+
+/// Pictures can have holes. Only solid draws may write the early depth buffer.
+fn plain(c: gfx.CrowdDraw) -> bool { c.picture.is_none() && c.shade_picture.is_none() && c.inst.color[3] >= 0.5 }
+
+/// A second pick scans every spot and reduces an image of depth samples. Only
+/// try it when the estimated index work in view outweighs both. Sample a bounded
+/// number of spots per crowd, using the same frustum and detail rules as cull.wgsl.
+fn Stage.hides(g: Stage, s: gfx.Scene, sight: gfx.Sight, crowds: [Vec<gfx.Spot>]) -> bool {
+    let (count, work, solid) = (0u64, 0u64, false)
+    for c in s.crowds { count += crowds[c.crowd].len() }
+    if count < gfx.WORTH_HIDING { return false }
+    let cost = count + s.w.to_u64() * s.h.to_u64()
+    for c in s.crowds {
+        let spots = crowds[c.crowd].view_of()
+        if spots.is_empty() { continue }
+        let shape = g.shapes[c.details[0].mesh]
+        let n = std.num.min(spots.len(), 128)
+        let indices = 0u64
+        for i in 0..n {
+            let b = spots[(2 * i + 1) * spots.len() / (2 * n)].ball(shape.ball)
+            if c.outlined { b.r += shape.half[3] }
+            if !sight.has(b) { continue }
+            if gfx.detail(c.details, sight.share(b)) is .Some(k) { indices += g.shapes[c.details[k].mesh].indices.to_u64() }
+        }
+        if indices > 0 && plain(c) { solid = true }
+        work += indices * spots.len() / n
+        if solid && work > cost { return true }
+    }
+    false
+}
+
+/// Dynamic uniform offsets are aligned to 256 bytes on every WebGPU device.
+const STEP: u32 = 256
+@repr(C)
+struct Instance { item: gfx.MeshInst, pad: [u32; 32] = [0; 32] }
+/// `Look` in gfx/cull.wgsl.
+@repr(C, nopad)
+struct Look {
+    planes: [[f32; 4]; 6], eye: [f32; 4], ball: [f32; 4], least: [f32; 4] = [0.0; 4]
+    view_proj: [f32; 16], half: [f32; 4]
+    count: u32, details: u32, room: u32, late: u32, wide: u32, high: u32, spare: [u32; 2] = [0; 2]
+}
+@repr(C, nopad) @derive(Copy)
+struct Call { indices: u32 = 0, instances: u32 = 0, first: u32 = 0, base: i32 = 0, start: u32 = 0 }
+@repr(C, nopad)
+struct Level { wide: u32, high: u32, source: u32, start: u32, pad: [u32; 60] = [0; 60] }
+
+/// Four samples at half size cover one per pixel. A single sample needs full size.
+struct Depth { wide: u32, high: u32, levels: Vec<Level> = [], bytes: u32 = 4 }
+fn depth(s: gfx.Scene, hides: bool) -> Depth {
+    if !hides { return Depth { wide: s.w, high: s.h } }
+    let (w, h) = if s.smooth { ((s.w + 1) / 2, (s.h + 1) / 2) } else { (s.w, s.h) }
+    let out = Depth { wide: w, high: h }
+    let (source, start) = (0u32, 0u32)
+    loop {
+        out.levels.push(Level { wide: w, high: h, source, start })
+        w = (w + 1) / 2
+        h = (h + 1) / 2
+        source = start
+        start += w * h
+        if w == 1 && h == 1 { break }
+    }
+    out.bytes = start * 4
+    out
+}
+
+/// Each active crowd has one set of indirect calls and one or two picker uniforms.
+struct Batch {
+    instances: Vec<Instance> = []
+    looks: Vec<Look> = []
+    fresh: Vec<Call> = []
+    mesh_edges: bool = false
+    crowd_edges: bool = false
+}
+fn Stage.pack(g: Stage, s: gfx.Scene, sight: gfx.Sight, crowds: [Vec<gfx.Spot>], z: Depth) -> Batch {
+    let out = Batch { instances: Vec.with_capacity(s.draws.len() + s.crowds.len()) }
+    for d in s.draws {
+        out.instances.push(Instance { item: d.inst })
+        if d.outlined { out.mesh_edges = true }
+    }
+    for c in s.crowds {
+        out.instances.push(Instance { item: c.inst })
+        let count = crowds[c.crowd].len().to_u32()
+        if count == 0 { continue }
+        let shape = g.shapes[c.details[0].mesh]
+        let b = shape.ball
+        let look = Look { planes: sight.planes, eye: sight.eye, ball: [b.at[0], b.at[1], b.at[2], b.r], view_proj: s.view_proj,
+            half: shape.half, count, details: c.details.len().to_u32(), room: count, late: 2, wide: z.wide, high: z.high }
+        if c.outlined { out.crowd_edges = true } else { look.half[3] = 0.0 }
+        for k in 0..gfx.MOST_DETAILS {
+            let call = Call {}
+            if k < c.details.len() {
+                look.least[k] = c.details[k].least
+                call.indices = g.shapes[c.details[k].mesh].indices
+            }
+            out.fresh.push(call)
+        }
+        if !z.levels.is_empty() {
+            look.late = 0
+            out.looks.push(look.clone())
+            look.late = 1
+        }
+        out.looks.push(move look)
+    }
+    out
+}
+
+/// Timed parts, in PASSES order.
+const PICK: u32 = 0
+const MODELS: u32 = 1
+const CROWDS: u32 = 2
+const EDGES: u32 = 3
+const CROWD_EDGES: u32 = 4
+const DEPTH: u32 = 5
+const AGAIN: u32 = 6
+const SMOOTH: u32 = 7
+fn flag(on: bool) -> u32 { if on { 1 } else { 0 } }
+
+priv fn pick(s: gfx.Scene, crowds: [Vec<gfx.Spot>], hides: bool, late: bool) needs { Canvas } {
+    let at = 0u32
+    for c in s.crowds {
+        if crowds[c.crowd].is_empty() { continue }
+        // Pick everything again against depth, not just what the first round missed.
+        Canvas.reset_calls(c.crowd.to_u32(), at, flag(late))
+        at += (gfx.MOST_DETAILS * std.mem.size_of<Call>()).to_u32()
+    }
+    if at == 0 { return }
+    Canvas.compute(if late { AGAIN } else { PICK })
+    at = flag(late) * STEP
+    for c in s.crowds {
+        let n = crowds[c.crowd].len().to_u32()
+        if n == 0 { continue }
+        Canvas.pick(c.crowd.to_u32(), at, (n + 63) / 64)
+        at += (1 + flag(hides)) * STEP
+    }
+    Canvas.end_pass()
+    if !hides || late {
+        for c in s.crowds { if !crowds[c.crowd].is_empty() { Canvas.count(c.crowd.to_u32(), 1 + flag(c.outlined)) } }
+    }
+}
+
+fn Stage.models(g: Stage, s: gfx.Scene, edge: bool) needs { Canvas } {
+    for i in 0..s.draws.len() {
+        let d = s.draws[i]
+        if g.shapes[d.mesh].indices == 0 || (edge && !d.outlined) { continue }
+        Canvas.model(d.mesh.to_u32(), i.to_u32() * STEP, (d.block() * gfx.POSE_BYTES).to_u32(), number(d.picture), number(d.shade_picture), flag(edge))
+    }
+}
+
+fn Stage.crowds(g: Stage, s: gfx.Scene, crowds: [Vec<gfx.Spot>], part: u32) -> u32 needs { Canvas } {
+    let calls = 0u32
+    for i in 0..s.crowds.len() {
+        let c = s.crowds[i]
+        if crowds[c.crowd].is_empty() || (part == CROWD_EDGES && !c.outlined) || (part == DEPTH && !plain(c)) { continue }
+        // Pipeline order in scene.js: textured, plain, outline, then depth only.
+        let pipe = if part == DEPTH { 5 + flag(c.closed) } else if part == CROWD_EDGES { 4u32 } else { 2 * flag(plain(c)) + flag(c.closed) }
+        Canvas.bind_crowd(c.crowd.to_u32(), (s.draws.len() + i).to_u32() * STEP, number(c.picture), number(c.shade_picture), pipe)
+        for k in 0..c.details.len() {
+            let mesh = c.details[k].mesh
+            if g.shapes[mesh].indices == 0 { continue }
+            Canvas.detail(mesh.to_u32(), k.to_u32())
+            calls += 1
+        }
+    }
+    calls
+}
+
+fn Stage.draw(g: Stage, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) needs { Canvas } {
+    let sight = s.sight()
+    let z = depth(s, g.hides(s, sight, crowds))
+    if !z.levels.is_empty() && z.bytes > Canvas.depth_limit() { z = depth(s, false) }
+    let hides = !z.levels.is_empty()
+    let batch = g.pack(s, sight, crowds, z)
+    let view: Vec<f32> = Vec.with_capacity(24)
+    for n in s.view_proj { view.push(n) }
+    for list in [s.sun, s.background] { for n in list { view.push(n) } }
+    let joints = s.joints()
+    let (x, y) = g.direct ?? (0u32, 0u32)
+    let split = Canvas.scene(gfx.SCENE.to_u32() + 1, s.w, s.h, s.samples(), flag(g.direct.is_some()), x, y, view,
+        batch.instances, batch.instances.len().to_u32(), joints, joints.len().to_u32(), batch.looks, batch.looks.len().to_u32(), batch.fresh, batch.fresh.len().to_u32(),
+        z.wide, z.high, z.bytes, z.levels, z.levels.len().to_u32()) != 0
+    let (models, triangles) = s.mesh_work { slot => g.shapes[slot].indices.to_u64() }
+    let calls = models.to_u32()
+    pick(s, crowds, hides, false)
+    if hides {
+        // Build depth from last frame's visible spots, then test this frame against it.
+        Canvas.depth(DEPTH)
+        calls += g.crowds(s, crowds, DEPTH)
+        Canvas.end_pass()
+        Canvas.compute(DEPTH)
+        for i in 0..z.levels.len() {
+            let l = z.levels[i]
+            Canvas.reduce(i.to_u32() * STEP, (l.wide + 15) / 16, (l.high + 15) / 16)
+        }
+        Canvas.end_pass()
+        pick(s, crowds, true, true)
+    }
+    // Keep color and depth in tile memory unless timing parts separately.
+    let parts: Vec<u32> = [MODELS]
+    if !batch.looks.is_empty() { parts.push(CROWDS) }
+    if batch.mesh_edges { parts.push(EDGES) }
+    if batch.crowd_edges { parts.push(CROWD_EDGES) }
+    if split && s.smooth { parts.push(SMOOTH) }
+    if !split { Canvas.paint(MODELS, 1, 1) }
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if split { Canvas.paint(part, flag(i == 0), flag(i + 1 == parts.len())) }
+        if part == MODELS || part == EDGES { g.models(s, part == EDGES) }
+        else if part != SMOOTH { calls += g.crowds(s, crowds, part) }
+        if split { Canvas.end_pass() }
+    }
+    if !split { Canvas.end_pass() }
+    Canvas.end_scene(calls, triangles.to_f64())
+}
