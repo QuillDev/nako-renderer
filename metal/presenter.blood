@@ -26,6 +26,9 @@ pub extern service Metal {
     @objc("GPUEndTime") priv fn ended(commands: Object) -> f64;
     priv fn default_device() -> Option<Object> = "MTLCreateSystemDefaultDevice";
 
+    priv fn devices() -> Option<Object> = "MTLCopyAllDevices";
+    @objc("count") priv fn count(list: Object) -> u64;
+    @objc("isLowPower") priv fn low_power(device: Object) -> u8;
     @objc("device") priv fn device(layer: Object) -> Option<Object>;
     @objc("setDevice:") priv fn set_device(layer: Object, device: Object);
     @objc("setPixelFormat:") priv fn set_format(layer: Object, format: u64);
@@ -47,6 +50,8 @@ pub extern service Metal {
     @objc("blitCommandEncoder") priv fn encoder(commands: Object) -> Option<Object>;
     @objc("copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:")
     priv fn blit(encoder: Object, buffer: Object, offset: u64, row: u64, image: u64, move size: Size, texture: Object, slice: u64, level: u64, move origin: Origin);
+    @objc("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:")
+    priv fn download(encoder: Object, texture: Object, slice: u64, level: u64, move origin: Origin, move size: Size, buffer: Object, offset: u64, row: u64, image: u64);
     @objc("endEncoding") priv fn end(encoder: Object);
     @objc("presentDrawable:") priv fn present(commands: Object, drawable: Object);
     @objc("commit") priv fn commit(commands: Object);
@@ -162,9 +167,10 @@ struct Upload {
     gpu_ms: Option<f32> = .None
 }
 
-/// A dedicated CAMetalLayer and one queue, used on the main thread.
+/// One queue and either a dedicated CAMetalLayer or a private texture.
 pub linear struct Presenter {
-    priv layer: Object
+    priv layer: Option<Object> = .None
+    priv memory: Option<Object> = .None
     priv device: Object
     priv queue: Object
     priv limit: u64
@@ -201,13 +207,36 @@ pub fn Presenter.open(layer: u64) -> Presenter needs { Metal } fails { Unavailab
         .Some(d) => Metal.retain(d)
         .None => Metal.default_device() ?? fail Unavailable {}
     }
-    errdefer Metal.release(device)
-    let queue = Metal.queue(device) ?? fail Unavailable {}
+    let p = Presenter.new(device)?
     Metal.set_device(target, device)
     Metal.set_format(target, BGRA_SRGB)
     Metal.framebuffer_only(target, 0)
     Metal.transactional(target, 0)
-    Presenter { layer: Metal.retain(target), device, queue, limit: Metal.limit(device), last: gfx.Report { backend: .Metal, card: card(device) } }
+    p.layer = .Some(Metal.retain(target))
+    p
+}
+
+fn preferred(fastest: bool) -> Option<Object> needs { Metal } {
+    if fastest && Metal.devices() is .Some(list) {
+        defer Metal.release(list)
+        for i in 0..Metal.count(list) {
+            let device = Metal.at(list, i)
+            if Metal.low_power(device) == 0 { return .Some(Metal.retain(device)) }
+        }
+    }
+    Metal.default_device()
+}
+
+fn Presenter.offscreen(fastest: bool) -> Presenter needs { Metal } fails { Unavailable } {
+    let pool = Metal.pool()
+    defer Metal.drain(pool)
+    Presenter.new(preferred(fastest) ?? fail Unavailable {})?
+}
+
+fn Presenter.new(device: Object) -> Presenter needs { Metal } fails { Unavailable } {
+    errdefer Metal.release(device)
+    let queue = Metal.queue(device) ?? fail Unavailable {}
+    Presenter { device, queue, limit: Metal.limit(device), last: gfx.Report { backend: .Metal, card: card(device) } }
 }
 
 fn card(device: Object) -> str needs { Metal } {
@@ -240,15 +269,16 @@ fn Presenter.wait(mut p: Presenter) -> gfx.Completion needs { Metal } {
 
 pub fn Presenter.close(move p: Presenter) needs { Metal } {
     p.stop()
-    let Presenter { layer, device, queue, uploads, draw, .. } = p
+    let Presenter { layer, memory, device, queue, uploads, draw, .. } = p
     for slot in mut uploads {
         let _ = slot.finish()
         if slot.buffer is .Some(buffer) { Metal.release(buffer) }
     }
     draw.release()
+    if memory is .Some(t) { Metal.release(t) }
     Metal.release(queue)
     Metal.release(device)
-    Metal.release(layer)
+    if layer is .Some(l) { Metal.release(l) }
 }
 
 @derive(Copy)
@@ -292,26 +322,49 @@ pub fn Presenter.present(mut p: Presenter, pixels: [u32], width: u32, height: u3
     let encoder = Metal.encoder(commands) ?? return false
     Metal.blit(encoder, buffer, 0, frame.row, 0, frame.size, texture, 0, 0, Origin {})
     Metal.end(encoder)
-    p.submit(commands, drawable)
+    p.submit(commands, .Some(drawable))
     true
 }
 
 fn Presenter.acquire(mut p: Presenter, width: u32, height: u32) -> Option<(Object, Object)> needs { Metal } {
+    let layer = p.layer ?? return .None
     if p.width != width || p.height != height {
-        Metal.resize(p.layer, DrawableSize { width: width.to_f64(), height: height.to_f64() })
+        Metal.resize(layer, DrawableSize { width: width.to_f64(), height: height.to_f64() })
         p.width = width
         p.height = height
     }
-    let drawable = Metal.next(p.layer) ?? return .None
+    let drawable = Metal.next(layer) ?? return .None
     let texture = Metal.texture(drawable) ?? return .None
     if Metal.width(texture) != width.to_u64() || Metal.height(texture) != height.to_u64()
         || Metal.format(texture) != BGRA_SRGB || Metal.restricted(texture) != 0 { return .None }
     .Some((drawable, texture))
 }
 
-fn Presenter.submit(mut p: Presenter, commands: Object, drawable: Object) needs { Metal } {
-    Metal.present(commands, drawable)
+fn Presenter.submit(mut p: Presenter, commands: Object, drawable: Option<Object>) needs { Metal } {
+    if drawable is .Some(d) { Metal.present(commands, d) }
     Metal.commit(commands)
     p.uploads[p.next].pending = .Some(Metal.retain(commands))
     p.next = 1 - p.next
+}
+
+/// The render target stays on the card. Only allocate a CPU-visible copy when asked.
+fn Presenter.readback(mut p: Presenter, mut out: [u8]) -> gfx.Readback needs { Metal } fails { gfx.Lost } {
+    let texture = p.memory ?? return .Unavailable
+    let frame = transfer(p.width, p.height, p.width.to_u64() * p.height.to_u64(), p.limit) ?? return .Unavailable
+    if out.len() < frame.bytes { return .Unavailable }
+    if !p.uploads[1 - p.next].finish() { fail gfx.Lost {} }
+    let pool = Metal.pool()
+    defer Metal.drain(pool)
+    let buffer = Metal.buffer(p.device, frame.bytes, 0) ?? fail gfx.Lost {}
+    defer Metal.release(buffer)
+    let commands = Metal.commands(p.queue) ?? fail gfx.Lost {}
+    let encoder = Metal.encoder(commands) ?? fail gfx.Lost {}
+    Metal.download(encoder, texture, 0, 0, Origin {}, frame.size, buffer, 0, frame.row, 0)
+    Metal.end(encoder)
+    Metal.commit(commands)
+    Metal.wait(commands)
+    let at = Metal.contents(buffer)
+    if Metal.status(commands) != COMPLETED || at == 0 { fail gfx.Lost {} }
+    let _ = Metal.read(mut out, at, frame.bytes)
+    .Ready(frame.bytes)
 }

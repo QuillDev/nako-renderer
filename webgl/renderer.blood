@@ -43,6 +43,8 @@ struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 
 struct Canvas {
     /// The context everything here belongs to. Nothing made in a lost one can be used or deleted in the next.
     context: u32
+    memory: bool
+    frame: u32 = 0, color: u32 = 0
     mesh: u32 = 0, edge: u32 = 0, crowd: u32 = 0, crowd_plain: u32 = 0, crowd_edge: u32 = 0, image: u32 = 0
     rect: u32 = 0, part: u32 = 0, tint: u32 = 0
     empty: u32 = 0, uniforms: u32 = 0, poses: u32 = 0, white: u32 = 0, sheet: u32 = 0
@@ -113,7 +115,11 @@ fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.poses = Gl.create_buffer()
     r.textures = Vec.filled(gfx.SCENE, 0)
     r.shapes = Vec.filled(gfx.MESHES, Shape {})
-    r.samples = Gl.canvas_samples()
+    if r.memory {
+        r.frame = Gl.create_framebuffer()
+        r.color = Gl.create_renderbuffer()
+        if r.frame == 0 || r.color == 0 { return false }
+    } else { r.samples = Gl.canvas_samples() }
     r.crowds = Vec.from_fn<Crowd>(gfx.CROWDS) { _ => Crowd {} }
     let name: Vec<u8> = Vec.filled(256, 0)
     let n = Gl.card(mut name, 256).to_u64()
@@ -199,6 +205,8 @@ fn Canvas.release(r: Canvas) needs { Gl } {
     for t in [r.white, r.sheet] { Gl.delete_texture(t) }
     for s in r.shapes { s.drop() }
     for c in r.crowds { Gl.delete_buffer(c.buffer) }
+    Gl.delete_framebuffer(r.frame)
+    Gl.delete_renderbuffer(r.color)
     r.target.drop()
     Gl.delete_buffer(r.uniforms)
     Gl.delete_buffer(r.poses)
@@ -354,8 +362,8 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], aroun
 /// Clears the canvas and gets ready to draw pictures on it.
 fn Canvas.start(r: Canvas, color: [f32; 4]) needs { Gl } {
     Gl.time_pass(6)
-    Gl.bind_framebuffer(FRAMEBUFFER, 0)
-    Gl.size(r.w, r.h, 0)
+    Gl.bind_framebuffer(FRAMEBUFFER, r.frame)
+    if !r.memory { Gl.size(r.w, r.h, 0) }
     Gl.viewport(0, 0, r.w, r.h)
     Gl.toggle(SCISSOR_TEST, 0)
     Gl.toggle(BLEND, 1)
@@ -391,6 +399,12 @@ fn Canvas.begin(mut r: Canvas, f: gfx.Frame, w: u32, h: u32) -> bool needs { Gl 
     r.calls = 0
     r.triangles = 0
     r.spots = 0
+    if r.memory && (w != r.w || h != r.h) {
+        Gl.bind_framebuffer(FRAMEBUFFER, r.frame)
+        Gl.renderbuffer(r.color, 0, RGBA8, w, h)
+        Gl.attach_renderbuffer(COLOR0, r.color)
+        if Gl.complete() == 0 { fail gfx.Lost {} }
+    }
     Gl.time()
     r.w = w
     r.h = h
@@ -456,6 +470,25 @@ fn Canvas.finish(mut r: Canvas) -> bool needs { Gl } fails { gfx.Lost } {
     true
 }
 
+fn Canvas.readback(r: Canvas, mut out: [u8]) -> gfx.Readback needs { Gl } fails { gfx.Lost } {
+    r.check()?
+    let row = r.w.to_u64() * 4
+    let n = row * r.h.to_u64()
+    if n == 0 || out.len() < n { return .Unavailable }
+    Gl.bind_framebuffer(FRAMEBUFFER, r.frame)
+    if Gl.read_pixels(mut out, r.w, r.h, if r.memory { 1 } else { 0 }) == 0 { r.check()?; return .Unavailable }
+    // readPixels starts at bottom left, red first.
+    for y in 0..r.h.to_u64() / 2 {
+        for x in 0..row {
+            let a = y * row + x
+            let b = n - (y + 1) * row + x
+            let v = out[a]; out[a] = out[b]; out[b] = v
+        }
+    }
+    gfx.swap_rb(mut out, n)
+    .Ready(n)
+}
+
 fn Canvas.report(mut r: Canvas, detailed: bool) -> gfx.Report needs { Gl } {
     // `Driver.Traced` asks for the steps in every frame, whatever the app asks afterwards.
     r.wants_detail = r.wants_detail || detailed
@@ -482,8 +515,9 @@ pub layer Renderer: gfx.Driver needs { Gl } {
     fn backend() -> gfx.Backend { .WebGl }
     fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
         let context = Gl.ready()
-        if context == 0 || !(target is .Canvas) { fail gfx.Lost {} }
-        let own = Canvas { context, surface: paint.Surface.new() }
+        let memory = target is .Memory || target is .Fastest
+        if context == 0 || (!memory && !(target is .Canvas)) { fail gfx.Lost {} }
+        let own = Canvas { context, memory, surface: paint.Surface.new() }
         if !own.prepare() { own.release(); fail gfx.Lost {} }
         std.hot.box_new<Canvas>(move own)
     }
@@ -505,6 +539,9 @@ pub layer Renderer: gfx.Driver needs { Gl } {
     fn strokes(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Stroke, from, to, []) } }
     fn glyphs(state: u64, f: gfx.Frame, own: gfx.Resources, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Glyph, from, to, own.mask()) } }
     fn images(state: u64, f: gfx.Frame, own: gfx.Resources, slot: u64, from: u64, to: u64) { with<()>(state) { r => r.images(f, own, slot, from, to) } }
+    fn readback(state: u64, mut out: [u8]) -> gfx.Readback fails { gfx.Lost } {
+        attempt<gfx.Readback, gfx.Lost>(state) { r => r.readback(mut out)? }?
+    }
     fn report(state: u64, detailed: bool) -> gfx.Report { with<gfx.Report>(state) { r => r.report(detailed) } }
     fn wait(state: u64) -> gfx.Completion {
         with<gfx.Completion>(state) { r =>

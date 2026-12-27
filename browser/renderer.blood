@@ -3,7 +3,9 @@ namespace browser
 /// One canvas per instance. The page opens it before starting WebAssembly.
 pub extern service Canvas {
     fn gpu() -> u32 = "browser_gpu";
-    fn open() -> u32 = "browser_open";
+    fn open(memory: u32) -> u32 = "browser_open";
+    /// Byte count (negative for RGBA), 0 unavailable, 1 pending, 2 lost.
+    fn readback(@ptr mut out: [u8], capacity: u32) -> i32 = "browser_readback";
     fn close() = "browser_close";
     fn ready() -> u32 = "browser_ready";
     fn submitted() -> u64 = "browser_submitted";
@@ -79,7 +81,8 @@ fn backend() -> gfx.Backend needs { Canvas } { if on_card() { .WebGpu } else { .
 pub layer Renderer: gfx.Driver needs { Canvas } {
     fn backend() -> gfx.Backend { browser.backend() }
     fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
-        if !(target is .Canvas) || Canvas.open() == 0 { fail gfx.Lost {} }
+        let memory = target is .Memory || target is .Fastest
+        if (!memory && !(target is .Canvas)) || Canvas.open(if memory { 1 } else { 0 }) == 0 { fail gfx.Lost {} }
         1
     }
     fn close(_state: u64) { Canvas.close() }
@@ -119,6 +122,14 @@ pub layer Renderer: gfx.Driver needs { Canvas } {
         if slot != gfx.SCENE || f.scene_view().is_some() { step(.Image, from, to, slot) }
     }
     fn finish(_state: u64) -> bool { Canvas.finish() != 0 }
+    fn readback(_state: u64, mut out: [u8]) -> gfx.Readback fails { gfx.Lost } {
+        let n = Canvas.readback(mut out, out.len().to_u32())
+        if n == 0 { return .Unavailable }
+        if n == 1 { return .Pending }
+        if n == 2 { fail gfx.Lost {} }
+        if n < 0 { gfx.swap_rb(mut out, (-n).to_u64()); return .Ready((-n).to_u64()) }
+        .Ready(n.to_u64())
+    }
     fn report(_state: u64, detailed: bool) -> gfx.Report { browser.report(detailed) }
     fn wait(_state: u64) -> gfx.Completion {
         if Canvas.ready() == 0 { return .Lost }

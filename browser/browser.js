@@ -9,7 +9,7 @@ const kinds = ['quad', 'hole', 'tri', 'glyph', 'stroke', 'image']
 // With `needsGpu` it returns null without WebGPU, and the canvas is still free for WebGL.
 // With `restored` a lost card is opened again, and `restored` runs when the app can draw.
 export async function openBrowser(canvas, memory, onLost = console.error, { needsGpu = false, restored } = {}) {
-  let active = false, closed = false, ended = false, frame, draw
+  let offscreen = false, active = false, closed = false, ended = false, frame, draw
   const open = needsGpu => openRenderer(canvas, { scenes: true, needsGpu, async lost(error) {
     // The app must open again, since everything it sent is gone.
     closed = true; active = false; frame = null; draw.close()
@@ -30,12 +30,17 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
     browser_submitted: () => BigInt(draw.submitted?.() ?? 0),
     browser_completed: () => BigInt(draw.completed?.() ?? 0),
     browser_gpu: () => Number(draw.gpu),
-    browser_open() {
+    browser_open(memoryTarget) {
       if (closed || active || !draw.ready()) return 0
+      offscreen = !!memoryTarget
       active = true
       return 1
     },
     browser_close() { if (active) draw.reset(); active = false; frame = null },
+    browser_readback(p, n) {
+      if (!ready()) return 2
+      return draw.readback(bytes(p, n))
+    },
     browser_picture(slot, p, w, h) {
       if (!active) return 0
       // Image zero means allocate in the host API; gfx slots start at zero.
@@ -59,8 +64,11 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
     browser_begin(width, height, w, h, scale, clear) {
       if (!ready()) return 2
       if (draw.busy()) return 0
-      if (canvas.width !== width) canvas.width = width
-      if (canvas.height !== height) canvas.height = height
+      if (!offscreen) {
+        if (canvas.width !== width) canvas.width = width
+        if (canvas.height !== height) canvas.height = height
+      }
+      if (!draw.target(offscreen, width, height)) return 2
       draw.start?.()
       frame = { w, h, scale, clear, steps: [] }
       return 1

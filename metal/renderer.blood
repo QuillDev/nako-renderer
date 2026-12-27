@@ -16,8 +16,11 @@ fn with<T>(state: u64, run: (mut Presenter) -> T from { run }) -> T {
 pub layer Renderer: gfx.Driver needs { Metal } {
     fn backend() -> gfx.Backend { .Metal }
     fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
-        let .Layer { layer } = target else { fail gfx.Lost {} }
-        let p = Presenter.open(layer) ?? fail gfx.Lost {}
+        let p = match target {
+            .Layer { layer } => Presenter.open(layer) ?? fail gfx.Lost {}
+            .Memory | .Fastest => Presenter.offscreen(target is .Fastest) ?? fail gfx.Lost {}
+            _ => fail gfx.Lost {}
+        }
         match std.hot.try_box_new<Presenter>(move p) {
             .Ok(state) => state
             .Err(own) => { Presenter.close(move own); fail gfx.Lost {} }
@@ -53,6 +56,9 @@ pub layer Renderer: gfx.Driver needs { Metal } {
         attempt<(), gfx.Lost>(state) { p => let own = p.texture(slot); p.run(f, .Image, own, from, to)? }?
     }
     fn wait(state: u64) -> gfx.Completion { with(state) { p => p.wait() } }
+    fn readback(state: u64, mut out: [u8]) -> gfx.Readback fails { gfx.Lost } {
+        attempt<gfx.Readback, gfx.Lost>(state) { p => p.readback(mut out)? }?
+    }
     fn report(state: u64, _detailed: bool) -> gfx.Report { with(state, { p => p.last.clone() }) }
     fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { p => p.finish()? }? }
 }

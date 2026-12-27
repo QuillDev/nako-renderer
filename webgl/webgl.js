@@ -10,7 +10,7 @@ export function webgl(canvas, memory, restored = () => {}) {
   // The frames the card may still be drawing, and when each was sent.
   let marks = [], came = 0, watched = -Infinity, rough = -1, polling = false
   // How the canvas stores colours, once that was asked for.
-  let stored = 0
+  let stored = 0, readable = false
   canvas.addEventListener('webglcontextlost', v => v.preventDefault())
   canvas.addEventListener('webglcontextrestored', () => { objects.length = 1; free.length = 0; context += 1; clock = null; timing = null; waiting = []; spent = -1; passes = []; marks = []; rough = -1; stored = 0; restored() })
   const part = i => { const query = gl.createQuery(); gl.beginQuery(clock.TIME_ELAPSED_EXT, query); timing.parts.push([i, query]) }
@@ -60,6 +60,11 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_is_rough: () => clock ? 0 : 1,
     webgl_now: () => performance.now(),
     webgl_pass_ms: i => passes[i] ?? -1,
+    webgl_read_pixels: (at, w, h, offscreen) => {
+      if (!offscreen && (!readable || gl.drawingBufferWidth !== w || gl.drawingBufferHeight !== h)) return 0
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, bytes(at, w * h * 4))
+      return Number(!gl.getError() && !gl.isContextLost())
+    },
     // Reading a pixel makes the browser finish everything before it.
     webgl_wait() {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
@@ -133,7 +138,14 @@ export function webgl(canvas, memory, restored = () => {}) {
       settle()
       return marks.length > 1 ? 1 : 0
     },
-    webgl_sent: () => { const mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); if (mark) marks.push([mark, performance.now()]); gl.flush(); watch() },
+    webgl_sent: () => {
+      // The default drawing buffer can be discarded when control returns to the browser.
+      readable = true
+      queueMicrotask(() => { readable = false })
+      const mark = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+      if (mark) marks.push([mark, performance.now()])
+      gl.flush(); watch()
+    },
     webgl_viewport: (x, y, w, h) => gl.viewport(x, y, w, h),
     webgl_scissor: (x, y, w, h) => gl.scissor(x, y, w, h),
     webgl_clear: (r, g, b, a, mask) => { gl.clearColor(r, g, b, a); gl.clear(mask) },

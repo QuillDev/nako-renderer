@@ -39,14 +39,17 @@ pub layer Driver.Cpu: Driver {
     fn glyphs(state: u64, f: Frame, r: Resources, from: u64, to: u64) { cpu_step(state, f, Step { what: .Glyph, from, to }, [], r.mask()) }
     fn images(state: u64, f: Frame, r: Resources, slot: u64, from: u64, to: u64) { cpu_step(state, f, Step { what: .Image, from, to, slot }, r.pictures(), []) }
     fn finish(_state: u64) -> bool { true }
+    fn readback(state: u64, mut out: [u8]) -> Readback {
+        let own = std.hot.box_take<Cpu>(state)
+        defer std.hot.box_put(state, move own)
+        let pixels = own.surface.pixels()
+        if pixels.is_empty() || pixels.len() * 4 > out.len() { return .Unavailable }
+        for i in 0..pixels.len() {
+            let c = pixels[i]
+            for k in 0..4u64 { out[i * 4 + k] = ((c >> (k * 8).to_u32()) & 255).to_u8() }
+        }
+        .Ready(pixels.len() * 4)
+    }
     fn report(_state: u64, _detailed: bool) -> Report { Report {} }
     fn wait(_state: u64) -> Completion { .Complete }
-}
-
-/// The last frame a CPU renderer drew, as premultiplied 0xAARRGGBB.
-pub fn cpu_pixels(r: Renderer) -> Vec<u32> {
-    let own = std.hot.box_take<Cpu>(r.state)
-    let out = own.surface.pixels().to_vec()
-    std.hot.box_put(r.state, move own)
-    out
 }

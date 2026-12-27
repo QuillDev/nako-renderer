@@ -25,6 +25,7 @@ Package {
             "setResolveTexture:", "setClearDepth:", "setDepthStencilState:", "setCullMode:"
             "setFrontFacingWinding:", "setFragmentSamplerState:atIndex:", "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:"
             "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release"
+            "MTLCopyAllDevices", "count", "isLowPower", "copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:"
             "MTLCreateSystemDefaultDevice", "device", "setDevice:", "setPixelFormat:", "setFramebufferOnly:"
             "setPresentsWithTransaction:", "setDrawableSize:", "nextDrawable", "texture", "width", "height", "pixelFormat", "isFramebufferOnly"
             "newCommandQueue", "maxBufferLength", "newBufferWithLength:options:", "contents", "memcpy"

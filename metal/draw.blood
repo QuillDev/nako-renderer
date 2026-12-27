@@ -136,9 +136,20 @@ fn Presenter.begin(mut p: Presenter, f: gfx.Frame, w: u32, h: u32) -> bool needs
     p.last.calls = .Some(0)
     p.last.triangles = .Some(0)
     p.last.spots = .Some(0)
-    let .Some((drawable, texture)) = p.acquire(w, h) else { p.stop(); return false }
-    p.open.drawable = .Some(drawable)
-    p.open.texture = .Some(texture)
+    if p.layer.is_some() {
+        let .Some((drawable, texture)) = p.acquire(w, h) else { p.stop(); return false }
+        p.open.drawable = .Some(drawable)
+        p.open.texture = .Some(texture)
+    } else {
+        if p.width != w || p.height != h {
+            let texture = target(p.device, BGRA_SRGB, w, h, 1) ?? fail gfx.Lost {}
+            if p.memory is .Some(old) { Metal.release(old) }
+            p.memory = .Some(texture)
+            p.width = w
+            p.height = h
+        }
+        p.open.texture = p.memory
+    }
     p.open.commands = .Some(Metal.commands(p.queue) ?? fail gfx.Lost {})
     p.open.w = w
     p.open.h = h
@@ -216,7 +227,7 @@ fn Presenter.finish(mut p: Presenter) -> bool needs { Metal } fails { gfx.Lost }
     errdefer p.stop()
     Metal.end(p.open.encoder ?? fail gfx.Lost {})
     p.open.encoder = .None
-    p.submit(p.open.commands ?? fail gfx.Lost {}, p.open.drawable ?? fail gfx.Lost {})
+    p.submit(p.open.commands ?? fail gfx.Lost {}, p.open.drawable)
     p.stop()
     true
 }

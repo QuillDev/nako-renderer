@@ -41,6 +41,10 @@ pub layer Renderer: gfx.Driver needs { Driver, std.Unsafe } {
     fn strokes(state: u64, _f: gfx.Frame, from: u64, to: u64) { with(state) { d => d.gpu.draw(.Stroke, from, to) } }
     fn glyphs(state: u64, _f: gfx.Frame, _r: gfx.Resources, from: u64, to: u64) { with(state) { d => d.gpu.draw(.Glyph, from, to) } }
     fn images(state: u64, _f: gfx.Frame, _r: gfx.Resources, slot: u64, from: u64, to: u64) { with(state) { d => d.gpu.images(slot, from, to) } }
+    fn readback(state: u64, mut out: [u8]) -> gfx.Readback fails { gfx.Lost } {
+        let n = attempt<u64, Trouble>(state) { d => d.pixels(mut out)? } ?? fail gfx.Lost {}
+        if n == 0 { .Unavailable } else { .Ready(n) }
+    }
     fn report(state: u64, _detailed: bool) -> gfx.Report { with(state) { d => d.gpu.last.clone() } }
     fn wait(state: u64) -> gfx.Completion {
         attempt<(), Trouble>(state) { d => d.gpu.rest()? } ?? return .Lost
@@ -48,6 +52,3 @@ pub layer Renderer: gfx.Driver needs { Driver, std.Unsafe } {
     }
     fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, Trouble>(state) { d => d.gpu.finish()? } ?? fail gfx.Lost {} }
 }
-
-/// Copies out the last picture drawn to memory on a renderer this layer opened, blue first. Returns the bytes written.
-pub fn picture(r: gfx.Renderer, mut out: [u8]) -> u64 needs { Driver, std.Unsafe } fails { gfx.Lost } { attempt<u64, Trouble>(r.state()) { d => d.pixels(mut out)? } ?? fail gfx.Lost {} }

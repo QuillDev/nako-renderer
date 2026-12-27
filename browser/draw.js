@@ -98,7 +98,7 @@ function createPage(device, format, view) {
 export function createWebGPU({ device, context, code, scenes: shaders, smooths, card }, pictures, transparent = false) {
   device.onuncapturederror = e => console.error(e.error.message)
   const format = navigator.gpu.getPreferredCanvasFormat(), view = `${format}-srgb`
-  context.configure({ device, format, viewFormats: [view], alphaMode: transparent ? 'premultiplied' : 'opaque' })
+  context.configure({ device, format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, viewFormats: [view], alphaMode: transparent ? 'premultiplied' : 'opaque' })
   const page = transparent ? createPage(device, format, view) : null
   const module = device.createShaderModule({ code }), text = createText(pictures)
   const both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, seen = GPUShaderStage.FRAGMENT
@@ -162,13 +162,58 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
     }
     pass.end()
   }
+  let memory, source, copy
+  function discard() {
+    copy?.buffer.destroy()
+    copy = source = null
+  }
+  function output() {
+    source = memory ?? context.getCurrentTexture()
+    // After presentation the browser owns the swapchain texture. An issued copy still completes.
+    if (!memory) queueMicrotask(() => { if (!memory) source = null })
+    return source
+  }
   function reset() {
+    discard()
+    memory?.destroy()
+    memory = null
     scenes?.reset()
     for (const image of images.values()) image.texture.destroy()
     images.clear()
   }
   return {
     text, reset, scenes,
+    target(offscreen, w, h) {
+      discard()
+      if (Math.max(w, h) > device.limits.maxTextureDimension2D) return false
+      if (offscreen && (memory?.width !== w || memory.height !== h)) {
+        memory?.destroy()
+        memory = device.createTexture({ size: [w, h], format, viewFormats: [view], usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC })
+      }
+      return true
+    },
+    // Map only on request. Never keep a view of WASM memory across an asynchronous boundary.
+    readback(out) {
+      if (!copy) {
+        if (!source) return 0
+        const { width, height } = source, row = width * 4, stride = Math.ceil(row / 256) * 256
+        if (out.length < row * height || stride * height > device.limits.maxBufferSize) return 0
+        const buffer = device.createBuffer({ size: stride * height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
+        const encoder = device.createCommandEncoder()
+        encoder.copyTextureToBuffer({ texture: source }, { buffer, bytesPerRow: stride }, [width, height])
+        device.queue.submit([encoder.finish()])
+        const request = copy = { buffer, row, stride, height }
+        buffer.mapAsync(GPUMapMode.READ).then(() => {
+          if (copy === request) request.bytes = new Uint8Array(buffer.getMappedRange())
+        }).catch(() => { request.failed = true })
+      }
+      const { bytes, failed, row, stride, height } = copy
+      if (failed) return 2
+      if (out.length < row * height) return 0
+      if (!bytes) return 1
+      for (let y = 0; y < height; y++) out.set(bytes.subarray(y * stride, y * stride + row), y * row)
+      return format === 'bgra8unorm' ? row * height : -row * height
+    },
     /** Call this as a frame begins. What is asked for later counts from the next one. */
     start() { clock?.start() },
     card: [card.description, card.device, `${card.vendor} ${card.architecture}`].find(s => s?.trim()) ?? '',
@@ -178,7 +223,7 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
     completed: () => completed,
     busy: () => submitted - completed > 1,
     atlas(mask) { device.queue.writeTexture({ texture: atlas }, mask, { bytesPerRow: ATLAS }, [ATLAS, ATLAS]) },
-    close() { context.unconfigure(); device.destroy() },
+    close() { discard(); memory?.destroy(); context.unconfigure(); device.destroy() },
     image(id, bytes, w, h) {
       if (!w || !h || w * h * 4 > bytes.length || Math.max(w, h) > device.limits.maxTextureDimension2D) return 0
       const texture = device.createTexture({ size: [w, h], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
@@ -213,7 +258,7 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
       const encoder = device.createCommandEncoder()
       clock?.begin()
       const clearValue = [linear(clear >>> 16 & 255), linear(clear >>> 8 & 255), linear(clear & 255), (clear >>> 24) / 255]
-      const canvas = context.getCurrentTexture(), shown = page ? page.target(canvas) : canvas.createView({ format: view })
+      const canvas = output(), shown = page ? page.target(canvas) : canvas.createView({ format: view })
       const scene = scenes?.about()
       const place = scene && smooths && !page ? straight(f, scene, clearValue, canvas.width / w, canvas.height / h, canvas.width, canvas.height) : null
       if (scene) scenes.draw(encoder, clock, place && { ...place, view: shown })
