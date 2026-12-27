@@ -96,4 +96,4 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 
 ## License
 
-MIT. Includes parts adapted from Blood's host (also MIT); see [LICENSE.blood](LICENSE.blood) and [THIRD-PARTY-NOTICES.blood.md](THIRD-PARTY-NOTICES.blood.md).
+No license is granted for this code. Parts adapted from Blood's host stay under Blood's MIT license; see [LICENSE.blood](LICENSE.blood) and [THIRD-PARTY-NOTICES.blood.md](THIRD-PARTY-NOTICES.blood.md).
