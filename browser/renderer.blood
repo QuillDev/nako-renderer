@@ -12,12 +12,27 @@ pub extern service Canvas {
     fn completed() -> u64 = "browser_completed";
     fn picture(slot: u32, @ptr px: [u8], w: u32, h: u32) -> u32 = "browser_picture";
     fn atlas(@ptr mask: [u8]) = "browser_atlas";
-    /// `bounds` is the mesh's `Ball`, then its `half`. No points free the slot.
-    fn mesh(slot: u32, @ptr points: [gfx.MeshPoint], np: u32, @ptr indices: [u32], ni: u32, @ptr bounds: [f32]) = "browser_mesh";
+    fn mesh(slot: u32, @ptr points: [gfx.MeshPoint], np: u32, @ptr indices: [u32], ni: u32) = "browser_mesh";
     fn crowd(slot: u32, @ptr spots: [gfx.Spot], n: u32) = "browser_crowd";
     fn respot(slot: u32, from: u32, @ptr spots: [gfx.Spot], n: u32) = "browser_respot";
-    /// `look` holds the view, the sun, the background and the `Sight`. `send` says what is in a row of `draws` and `crowds`.
-    fn scene(slot: u32, w: u32, h: u32, @ptr look: [f32], @ptr insts: [gfx.MeshInst], ni: u32, @ptr draws: [u32], nd: u32, @ptr crowds: [u32], nc: u32, @ptr joints: [f32], nj: u32, samples: u32) = "browser_scene";
+    fn smooths() -> u32 = "browser_smooths";
+    fn depth_limit() -> u32 = "browser_depth_limit";
+    /// Opens the command encoder. Returns whether each part needs its own timed pass.
+    fn scene(slot: u32, w: u32, h: u32, samples: u32, direct: u32, x: u32, y: u32, @ptr view: [f32],
+        @ptr insts: [Instance], ni: u32, @ptr joints: [f32], nj: u32, @ptr looks: [Look], nl: u32, @ptr fresh: [Call], nc: u32,
+        wide: u32, high: u32, bytes: u32, @ptr levels: [Level], nz: u32) -> u32 = "browser_scene";
+    fn reset_calls(slot: u32, from: u32, clear: u32) = "browser_reset_calls";
+    fn compute(part: u32) = "browser_compute";
+    fn pick(slot: u32, at: u32, groups: u32) = "browser_pick";
+    fn count(slot: u32, times: u32) = "browser_count";
+    fn depth(part: u32) = "browser_depth";
+    fn reduce(at: u32, x: u32, y: u32) = "browser_reduce";
+    fn paint(part: u32, first: u32, last: u32) = "browser_paint";
+    fn model(mesh: u32, at: u32, pose: u32, picture: u32, shade: u32, edge: u32) = "browser_model";
+    fn bind_crowd(slot: u32, at: u32, picture: u32, shade: u32, pipe: u32) = "browser_bind_crowd";
+    fn detail(mesh: u32, k: u32) = "browser_detail";
+    fn end_pass() = "browser_end_pass";
+    fn end_scene(calls: u32, triangles: f64) = "browser_end_scene";
     fn card(@ptr mut to: [u8], most: u32) -> u32 = "browser_card";
     /// Milliseconds, calls, triangles, spots, whether that time is rough and whether it is split up, then each of `PASSES`. Returns the sample count.
     fn report(detailed: u32, @ptr mut to: [f32]) -> u32 = "browser_report";
@@ -37,34 +52,11 @@ fn step(what: gfx.Kind, from: u64, to: u64, slot: u64 = 0) needs { Canvas } {
 }
 fn on_card() -> bool needs { Canvas } { Canvas.gpu() != 0 }
 
-/// The parts of a frame, by the numbers in `scene.js`.
+/// The parts of a frame, by the numbers in `scene.blood`.
 const PASSES: [str; 9] = ["Picking", "Models", "Crowds", "Model outlines", "Crowd outlines", "Depth", "Picking what was hidden", "Smoothing", "Show"]
 
 /// A picture's number for the page. 0 is plain white.
 fn number(slot: Option<u64>) -> u32 { if slot is .Some(i) { i.to_u32() + 1 } else { 0 } }
-
-fn send(s: gfx.Scene) needs { Canvas } {
-    let look: Vec<f32> = []
-    for n in s.view_proj { look.push(n) }
-    for list in [s.sun, s.background] { for n in list { look.push(n) } }
-    let sight = s.sight()
-    for p in sight.planes { for n in p { look.push(n) } }
-    for n in sight.eye { look.push(n) }
-    let insts = [d.inst for d in s.draws]
-    let draws: Vec<u32> = []
-    for d in s.draws { for n in [d.mesh.to_u32(), number(d.picture), number(d.shade_picture), if d.outlined { 1 } else { 0 }, d.block().to_u32()] { draws.push(n) } }
-    let crowds: Vec<u32> = []
-    for c in s.crowds {
-        insts.push(c.inst)
-        let is_plain = c.picture.is_none() && c.shade_picture.is_none() && c.inst.color[3] >= 0.5
-        let flags = (if c.outlined { 1u32 } else { 0 }) | (if c.closed { 2 } else { 0 }) | (if is_plain { 4 } else { 0 })
-        for n in [c.crowd.to_u32(), number(c.picture), number(c.shade_picture), flags, c.details.len().to_u32()] { crowds.push(n) }
-        for i in 0..gfx.MOST_DETAILS { crowds.push(if i < c.details.len() { c.details[i].mesh.to_u32() } else { 0 }) }
-        for i in 0..gfx.MOST_DETAILS { crowds.push(if i < c.details.len() { c.details[i].least.to_bits() } else { 0 }) }
-    }
-    let joints = s.joints()
-    Canvas.scene(gfx.SCENE.to_u32(), s.w, s.h, look, insts, insts.len().to_u32(), draws, draws.len().to_u32(), crowds, crowds.len().to_u32(), joints, joints.len().to_u32(), s.samples())
-}
 
 fn report(detailed: bool) -> gfx.Report needs { Canvas } {
     if !on_card() { return gfx.Report { backend: .Canvas2D } }
@@ -83,28 +75,37 @@ pub layer Renderer: gfx.Driver needs { Canvas } {
     fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
         let memory = target is .Memory || target is .Fastest
         if (!memory && !(target is .Canvas)) || Canvas.open(if memory { 1 } else { 0 }) == 0 { fail gfx.Lost {} }
-        1
+        std.hot.box_new(Stage {})
     }
-    fn close(_state: u64) { Canvas.close() }
+    fn close(state: u64) { let _ = std.hot.box_into_inner<Stage>(state); Canvas.close() }
     fn picture(_state: u64, slot: u64, b: paint.Bitmap) fails { gfx.Lost } { upload(slot, b)? }
     // Without WebGPU, Scene.raster reads the latest meshes, pictures and crowds from Resources.
-    fn mesh(_state: u64, slot: u64, m: gfx.Mesh) {
+    fn mesh(state: u64, slot: u64, m: gfx.Mesh) {
         if !on_card() { return }
-        let (ball, half) = (m.ball(), m.half(true))
-        let bounds = [ball.at[0], ball.at[1], ball.at[2], ball.r, half[0], half[1], half[2], half[3]]
-        Canvas.mesh(slot.to_u32(), m.points, m.points.len().to_u32(), m.indices, m.indices.len().to_u32(), bounds)
+        let g = std.hot.box_take<Stage>(state)
+        g.shapes[slot] = Shape { ball: m.ball(), half: m.half(true), indices: if m.points.is_empty() { 0 } else { m.indices.len().to_u32() } }
+        std.hot.box_put(state, move g)
+        Canvas.mesh(slot.to_u32(), m.points, m.points.len().to_u32(), m.indices, m.indices.len().to_u32())
     }
     fn crowd(_state: u64, slot: u64, spots: [gfx.Spot]) { if on_card() { Canvas.crowd(slot.to_u32(), spots, spots.len().to_u32()) } }
     fn respot(_state: u64, slot: u64, from: u64, spots: [gfx.Spot]) { if on_card() { Canvas.respot(slot.to_u32(), from.to_u32(), spots, spots.len().to_u32()) } }
     fn atlas(_state: u64, mask: [u8]) { Canvas.atlas(mask) }
-    fn begin(_state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } {
+    fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } {
         let (x, y, scale) = f.viewport()
         let status = Canvas.begin(w, h, x, y, scale, f.clear_pixel())
         if status > 1 { fail gfx.Lost {} }
+        if status == 1 && f.scene_view().is_some() && on_card() {
+            let g = std.hot.box_take<Stage>(state)
+            g.direct = if Canvas.smooths() != 0 { straight(f, w, h) } else { .None }
+            std.hot.box_put(state, move g)
+        }
         status == 1
     }
-    fn scene(_state: u64, s: gfx.Scene, own: gfx.Resources) fails { gfx.Lost } {
-        if on_card() { send(s) } else { upload(gfx.SCENE, s.raster(own.meshes(), own.pictures(), own.crowds()))? }
+    fn scene(state: u64, s: gfx.Scene, own: gfx.Resources) fails { gfx.Lost } {
+        if !on_card() { upload(gfx.SCENE, s.raster(own.meshes(), own.pictures(), own.crowds()))?; return }
+        let g = std.hot.box_take<Stage>(state)
+        g.draw(s, own.crowds())
+        std.hot.box_put(state, move g)
     }
     fn flat(_state: u64, f: gfx.Frame) {
         Canvas.flat(f.quads(), f.quads().len().to_u32(), f.tris(), f.tris().len().to_u32(),

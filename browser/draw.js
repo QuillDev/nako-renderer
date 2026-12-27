@@ -1,8 +1,9 @@
 import { ATLAS, COLORS, createText, half } from './text.js'
 import { groups, STRIDE } from './frame.js'
 import { createClock } from './clock.js'
-import { createScenes, PART } from './scene.js'
+import { createScenes } from './scene.js'
 const GLYPH = STRIDE.glyph
+const SHOW = 8 // Last in browser.PASSES.
 const linear = c => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 
 // Expand unshaped runs in place in the draw order, keeping color glyphs separate.
@@ -41,20 +42,6 @@ function shape(text, f) {
       return
     }
   }
-}
-
-/** Where the scene goes on a canvas `wide` by `high`, when showing it pixel for pixel is all the frame does. */
-function straight(f, { slot, w, h, background }, clear, scaleX, scaleY, wide, high) {
-  const [[kind, first, many, id] = []] = f.steps
-  if (f.steps.length !== 1 || kind !== 'image' || many !== 1 || id !== slot) return null
-  const m = f.image.mem, at = first * STRIDE.image, floats = o => [0, 4, 8, 12].map(i => m.getFloat32(at + o + i, true))
-  const [x, y, width, height] = floats(0).map((v, i) => Math.round(v * (i % 2 ? scaleY : scaleX)))
-  const isWhole = width === w && height === h && floats(32).join() === '0,0,1,1' && [48, 50, 52, 54].every(o => m.getUint16(at + o, true) === 0x3c00)
-  const isCut = m.getUint32(at + 60, true) & 32 || floats(16).some(v => v)
-  if (!isWhole || isCut || x < 0 || y < 0 || x + w > wide || y + h > high || background[3] !== 1) return null
-  // One clear fills the scene and what is around it.
-  if ((w !== wide || h !== high) && background.some((v, i) => Math.abs(v - clear[i]) > 1e-4)) return null
-  return { x, y, wide, high }
 }
 
 // Frames blend in linear light, but the page blends encoded colors. Encode each color before its alpha is applied.
@@ -149,7 +136,7 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
     })
   }
   function drawFlat(encoder, shown, clearValue, f) {
-    const pass = encoder.beginRenderPass({ ...clock?.pass(PART.show), colorAttachments: [{ view: shown, loadOp: 'clear', storeOp: 'store', clearValue }] })
+    const pass = encoder.beginRenderPass({ ...clock?.pass(SHOW), colorAttachments: [{ view: shown, loadOp: 'clear', storeOp: 'store', clearValue }] })
     pass.setBindGroup(0, group)
     for (const [kind, first, many, id] of f.steps) {
       if (kind === 'image') {
@@ -173,10 +160,18 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
     if (!memory) queueMicrotask(() => { if (!memory) source = null })
     return source
   }
+  // The scene and flat commands share one encoder and one output texture.
+  let pending
+  function begin() {
+    clock?.begin()
+    const canvas = output()
+    const shown = page ? page.target(canvas) : canvas.createView({ format: view })
+    return { encoder: device.createCommandEncoder(), canvas, shown, clock }
+  }
   function reset() {
     discard()
     memory?.destroy()
-    memory = null
+    memory = pending = null
     scenes?.reset()
     for (const image of images.values()) image.texture.destroy()
     images.clear()
@@ -213,6 +208,13 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
       if (!bytes) return 1
       for (let y = 0; y < height; y++) out.set(bytes.subarray(y * stride, y * stride + row), y * row)
       return format === 'bgra8unorm' ? row * height : -row * height
+    },
+    smooths: smooths && !page,
+    scene(info) {
+      pending = begin()
+      pending.direct = info.direct
+      scenes.prepare(pending, info)
+      return Number(clock.detailed)
     },
     /** Call this as a frame begins. What is asked for later counts from the next one. */
     start() { clock?.start() },
@@ -255,14 +257,10 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
           { binding: 8, resource: { buffer: buffers.tri } }, { binding: 9, resource: colors.createView() })
         group = device.createBindGroup({ layout: frameLayout, entries })
       }
-      const encoder = device.createCommandEncoder()
-      clock?.begin()
+      const { encoder, canvas, shown, direct } = pending ?? begin()
+      pending = null
       const clearValue = [linear(clear >>> 16 & 255), linear(clear >>> 8 & 255), linear(clear & 255), (clear >>> 24) / 255]
-      const canvas = output(), shown = page ? page.target(canvas) : canvas.createView({ format: view })
-      const scene = scenes?.about()
-      const place = scene && smooths && !page ? straight(f, scene, clearValue, canvas.width / w, canvas.height / h, canvas.width, canvas.height) : null
-      if (scene) scenes.draw(encoder, clock, place && { ...place, view: shown })
-      if (!place) drawFlat(encoder, shown, clearValue, f)
+      if (!direct) drawFlat(encoder, shown, clearValue, f)
       page?.show(encoder, canvas)
       clock?.end(encoder)
       device.queue.submit([encoder.finish()])
