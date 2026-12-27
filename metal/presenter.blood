@@ -173,7 +173,7 @@ pub linear struct Presenter {
     priv draw: Draw = Draw {}
     priv next: u64 = 0
     priv open: Recording = Recording {}
-    priv last: gfx.Report = gfx.Report { samples: 4, backend: .Metal }
+    priv last: gfx.Report = gfx.Report { backend: .Metal }
 }
 
 /// The frame between `begin` and `finish`. `pool` keeps its temporary objects alive.
@@ -207,7 +207,7 @@ pub fn Presenter.open(layer: u64) -> Presenter needs { Metal } fails { Unavailab
     Metal.set_format(target, BGRA_SRGB)
     Metal.framebuffer_only(target, 0)
     Metal.transactional(target, 0)
-    Presenter { layer: Metal.retain(target), device, queue, limit: Metal.limit(device), last: gfx.Report { samples: 4, backend: .Metal, card: card(device) } }
+    Presenter { layer: Metal.retain(target), device, queue, limit: Metal.limit(device), last: gfx.Report { backend: .Metal, card: card(device) } }
 }
 
 fn card(device: Object) -> str needs { Metal } {

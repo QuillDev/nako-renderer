@@ -24,7 +24,7 @@ for kind in ('mesh', 'cull', 'depth'):
 # The converter leaves Metal's slots open. `metal/mesh.blood` binds these.
 SLOTS = {'mesh': {'scene': 'buffer(0)', 'item': 'buffer(1)', 'pose': 'buffer(2)', 'spots': 'buffer(4)', '_buffer_sizes': 'buffer(5)', 'color_map': 'texture(0)', 'color_samp': 'sampler(0)', 'shade_map': 'texture(1)', 'shade_samp': 'sampler(1)'},
     'cull': {'look': 'buffer(0)', 'spots': 'buffer(1)', 'shown': 'buffer(2)', 'calls': 'buffer(3)', '_buffer_sizes': 'buffer(4)', 'seen': 'buffer(5)', 'deep': 'buffer(6)'},
-    'depth': {'level': 'buffer(0)', 'deep': 'buffer(1)', '_buffer_sizes': 'buffer(2)', 'drawn': 'texture(0)'}}
+    'depth': {'level': 'buffer(0)', 'deep': 'buffer(1)', '_buffer_sizes': 'buffer(2)', 'drawn': 'texture(0)', 'single': 'texture(0)'}}
 out = f'{note}namespace metal\n'
 for kind, slots in SLOTS.items():
     metal = convert(f'{kind}.metal', '--keep-coordinate-space', '--metal-version', '2.0', source=root / f'gfx/{kind}.wgsl').read_text()

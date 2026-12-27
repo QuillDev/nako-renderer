@@ -55,8 +55,8 @@ fn picker(device: Object, source: str, name: str) -> Option<Object> needs { Meta
     Metal.compute_pipeline(device, run, 0)
 }
 fn Stage.prepare_pickers(mut s: Stage, device: Object) -> bool needs { Metal } {
-    let names: [(str, str); 3] = [(CULL_SOURCE, "cull"), (DEPTH_SOURCE, "depth_first"), (DEPTH_SOURCE, "depth_next")]
-    for i in 0..3u64 {
+    let names: [(str, str); 4] = [(CULL_SOURCE, "cull"), (DEPTH_SOURCE, "depth_first"), (DEPTH_SOURCE, "depth_next"), (DEPTH_SOURCE, "depth_single")]
+    for i in 0..names.len() {
         if s.pickers[i].is_none() { s.pickers[i] = picker(device, names[i].0, names[i].1) }
         if s.pickers[i].is_none() { return false }
     }
@@ -122,7 +122,7 @@ fn Stage.pick(mut s: Stage, device: Object, commands: Object, scene: gfx.Scene, 
 
 /// Works out the farthest depth in ever bigger blocks of what is drawn so far.
 fn Stage.sum_depth(s: Stage, commands: Object) -> bool needs { Metal } {
-    let (.Some(first), .Some(next)) = (s.pickers[1], s.pickers[2]) else { return false }
+    let (.Some(first), .Some(next)) = (s.pickers[if s.samples == 1 { 3u64 } else { 1u64 }], s.pickers[2]) else { return false }
     let (.Some(deep), .Some(drawn)) = (s.deep, s.depth) else { return false }
     let encoder = Metal.compute(commands) ?? return false
     let (wide, high, source, start) = (s.w, s.h, 0u32, 0u32)

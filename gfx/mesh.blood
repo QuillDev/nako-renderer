@@ -39,6 +39,9 @@ pub struct MeshDraw { mesh: u64, inst: MeshInst, picture: Option<u64> = .None, s
 /// Without `smooth`, a renderer that can leaves the edges rough. `Report.samples` says what it did.
 pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [], crowds: Vec<CrowdDraw> = [], smooth: bool = true }
 
+/// Requested samples per pixel. A renderer without edge smoothing always draws one.
+pub fn Scene.samples(s: Scene) -> u32 { if s.smooth { 4 } else { 1 } }
+
 /// Draw a scene before this frame's commands. Show it with `image` and `SCENE`.
 pub fn Frame.scene(mut f: Frame, move s: Scene) -> bool {
     if s.w == 0 || s.h == 0 || s.w > 16_384 || s.h > 16_384 || s.draws.len() > MOST_DRAWS || s.poses.len() > MOST_POSES || s.crowds.len() > CROWDS { return false }

@@ -5,7 +5,7 @@ const COUNTS = 256 * 2 * CALLS
 
 export function createClock(device) {
   const has = device.features.has('timestamp-query'), U = GPUBufferUsage
-  const last = { ms: -1, detailed: false, rough: !has, calls: 0, triangles: 0, spots: 0, parts: Array(PARTS).fill(-1) }
+  const last = { samples: 1, ms: -1, detailed: false, rough: !has, calls: 0, triangles: 0, spots: 0, parts: Array(PARTS).fill(-1) }
   const free = []
   let set, asked = 0, wanted = 0, made = 0, frame = null, came = 0
   function take() {
@@ -45,6 +45,7 @@ export function createClock(device) {
     ask(detailed) { asked = detailed ? 2 : 1; return last },
     start() { wanted = asked; asked = 0 },
     begin() {
+      last.samples = 1
       const own = wanted ? take() : null
       frame = own && { own, detailed: has && wanted > 1, parts: [], times: [], calls: 0, triangles: 0 }
     },
@@ -56,7 +57,10 @@ export function createClock(device) {
       return { timestampWrites: { querySet: set, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } }
     },
     count(encoder, picked, times) { if (frame) encoder.copyBufferToBuffer(picked, 0, frame.own.read, MOST * 16 + (frame.times.push(times) - 1) * CALLS, CALLS) },
-    scene(calls, triangles) { if (frame) Object.assign(frame, { calls, triangles }) },
+    scene(calls, triangles, samples) {
+      last.samples = samples
+      if (frame) Object.assign(frame, { calls, triangles })
+    },
     end(encoder) {
       const n = frame?.parts.length
       if (!n) return

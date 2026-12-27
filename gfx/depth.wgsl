@@ -10,6 +10,8 @@ struct Level {
 @group(0) @binding(0) var<uniform> level: Level;
 @group(0) @binding(1) var<storage, read_write> deep: array<f32>;
 @group(0) @binding(2) var drawn: texture_depth_multisampled_2d;
+// Each first pass reads just one of these two kinds of depth at binding 2.
+@group(0) @binding(2) var single: texture_depth_2d;
 
 fn put(at: vec2<u32>, v: f32) { deep[level.start + at.y * ((level.wide + 1u) / 2u) + at.x] = v; }
 fn outside(at: vec2<u32>) -> bool { return any(at * 2u >= vec2<u32>(level.wide, level.high)); }
@@ -29,6 +31,15 @@ fn outside(at: vec2<u32>) -> bool { return any(at * 2u >= vec2<u32>(level.wide, 
     for (var k = 0u; k < 4u; k++) {
         let p = min(id.xy * 2u + vec2<u32>(k & 1u, k >> 1u), vec2<u32>(level.wide, level.high) - 1u);
         far = max(far, deep[level.source + p.y * level.wide + p.x]);
+    }
+    put(id.xy, far);
+}
+@compute @workgroup_size(8, 8) fn depth_single(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (outside(id.xy)) { return; }
+    var far = 0.0;
+    for (var k = 0u; k < 4u; k++) {
+        let p = min(id.xy * 2u + vec2<u32>(k & 1u, k >> 1u), vec2<u32>(level.wide, level.high) - 1u);
+        far = max(far, textureLoad(single, vec2<i32>(p), 0));
     }
     put(id.xy, far);
 }
