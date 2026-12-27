@@ -28,6 +28,9 @@ SLOTS = {'mesh': {'scene': 'buffer(0)', 'item': 'buffer(1)', 'pose': 'buffer(2)'
 out = f'{note}namespace metal\n'
 for kind, slots in SLOTS.items():
     metal = convert(f'{kind}.metal', '--keep-coordinate-space', '--metal-version', '2.0', source=root / f'gfx/{kind}.wgsl').read_text()
+    # Loop guards and signed casts in the compute shaders use unqualified uint2 and as_type.
+    if kind in ('cull', 'depth'):
+        metal = metal.replace('using metal::uint;', 'using namespace metal;')
     for name, slot in slots.items():
         metal = re.sub(rf'\b{name} \[\[user\(fake0\)\]\]', f'{name} [[{slot}]]', metal)
     assert 'fake0' not in metal

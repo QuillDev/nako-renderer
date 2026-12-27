@@ -13,3 +13,23 @@ test "a packed odd-width frame fits the device without padding or an extra row" 
     assert transfer(16_385, 1, 16_385, std.u64.MAX) is .None
     assert transfer(1, 16_385, 16_385, std.u64.MAX) is .None
 }
+
+test "both picks count visible spots once and include outlines in the triangles" {
+    // Two crowds, the first outlined, plus three triangles outside the crowds.
+    let work = Work { triangles: 3, copies: [2, 1, 2, 1] }
+    let draws = std.bytes.Bytes.new()
+    draws.push_bytes(Vec.filled<u8>(320, 0))
+    // Index and instance counts from the first pick. Two details, one hidden and one missing mesh.
+    draws.put_u32_le(0, 6); draws.put_u32_le(4, 2)
+    draws.put_u32_le(20, 3); draws.put_u32_le(24, 3)
+    draws.put_u32_le(40, 9)
+    draws.put_u32_le(64, 7)
+    draws.put_u32_le(80, 12); draws.put_u32_le(84, 5)
+    // Three more spots were revealed after drawing the first pick.
+    draws.put_u32_le(160, 6); draws.put_u32_le(164, 1)
+    draws.put_u32_le(240, 12); draws.put_u32_le(244, 2)
+    let report = gfx.Report {}
+    work.tally(mut report, draws.view_of())
+    assert report.spots == .Some(13)
+    assert report.triangles == .Some(49)
+}

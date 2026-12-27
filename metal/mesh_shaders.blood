@@ -456,7 +456,7 @@ const CULL_SOURCE: str = """
 #include <metal_stdlib>
 #include <simd/simd.h>
 
-using metal::uint;
+using namespace metal;
 
 struct _mslBufferSizes {
     uint size1;
@@ -780,7 +780,7 @@ const DEPTH_SOURCE: str = """
 #include <metal_stdlib>
 #include <simd/simd.h>
 
-using metal::uint;
+using namespace metal;
 
 struct _mslBufferSizes {
     uint size1;
