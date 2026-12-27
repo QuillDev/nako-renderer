@@ -25,7 +25,7 @@ pub fn Device.attach_android(mut d: Device, window: u64) needs { std.Unsafe, Dri
 fn Gpu.bind_android(mut g: Gpu, window: u64) needs { std.Unsafe, Driver } fails { Trouble } {
     g.z.used = 0
     let out = g.z.zeros(8)
-    let target = gfx.Target.Android { window }
+    let target = gfx.Target.Android { window, transparent: g.transparent }
     let surface = create_surface(target, mut g.z, g.find, g.instance, out)?
     errdefer { let _ = call(g.f.drop_surface, g.instance, surface, 0) }
     let support = need(Driver.find(g.find, g.instance, c"vkGetPhysicalDeviceSurfaceSupportKHR"))?

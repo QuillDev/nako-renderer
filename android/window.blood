@@ -3,7 +3,7 @@ namespace android
 /// Draw synchronously into a borrowed ANativeWindow*. Never retain the window
 /// beyond its destroy callback. Coordinates and dimensions are physical pixels.
 pub fn present(window: u64, mut surface: paint.Surface, background: u32, draw: |mut paint.Surface, u32, u32| -> () from { draw }) -> bool needs { std.Unsafe, Ndk } {
-    present_frame(window, mut surface) { mut p, w, h =>
+    present_frame(window, mut surface, []) { mut p, w, h =>
         if !p.begin(w, h, (w, h), 1.0, background) { return false }
         draw(mut p, w, h)
         true
@@ -11,17 +11,18 @@ pub fn present(window: u64, mut surface: paint.Surface, background: u32, draw: |
 }
 
 /// For a recorded frame that starts its own surface. Render at the locked buffer's size.
-pub fn present_frame(window: u64, mut surface: paint.Surface, draw: |mut paint.Surface, u32, u32| -> bool from { draw }) -> bool needs { std.Unsafe, Ndk } {
+/// A window over other views passes `stored_colors()`. An opaque one passes nothing.
+pub fn present_frame(window: u64, mut surface: paint.Surface, stored: [u8], draw: |mut paint.Surface, u32, u32| -> bool from { draw }) -> bool needs { std.Unsafe, Ndk } {
     if window == 0 { return false }
     // NativeActivity can start in RGB565. Keep the native dimensions but request RGBA8888.
     if Ndk.format(window) != 1 && Ndk.geometry(window, 0, 0, 1) != 0 { return false }
     let out = Buffer {}
     if Ndk.lock(window, mut out, 0) != 0 { return false }
-    let shown = render(out, mut surface, draw)
+    let shown = render(out, mut surface, stored, draw)
     Ndk.post(window) == 0 && shown
 }
 
-priv fn render(out: Buffer, mut surface: paint.Surface, draw: |mut paint.Surface, u32, u32| -> bool from { draw }) -> bool needs { std.Unsafe } {
+priv fn render(out: Buffer, mut surface: paint.Surface, stored: [u8], draw: |mut paint.Surface, u32, u32| -> bool from { draw }) -> bool needs { std.Unsafe } {
     if out.data == 0 || out.format != 1 || out.width <= 0 || out.height <= 0 || out.stride < out.width { return false }
     let w = out.width.to_u32()
     let h = out.height.to_u32()
@@ -32,9 +33,30 @@ priv fn render(out: Buffer, mut surface: paint.Surface, draw: |mut paint.Surface
     for y in 0..h.to_u64() {
         let row = y * out.stride.to_u64()
         let start = y * w.to_u64()
-        for x in 0..w.to_u64() { dst.write_at(row + x, rgba(pixels[start + x])) }
+        for x in 0..w.to_u64() { dst.write_at(row + x, rgba(blended(stored, pixels[start + x]))) }
     }
     true
+}
+
+/// The surface multiplies light by alpha, then encodes it. Android mixes encoded colours, so it wants the two the other way round.
+/// One byte for each alpha and encoded byte.
+pub fn stored_colors() -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(65_536)
+    for a in 0..256u64 {
+        let k = a.to_f32() / 255.0
+        for c in 0..256u64 {
+            let l = if a == 0 { 0.0f32 } else { std.num.min(paint.from_srgb(c.to_f32() / 255.0) / k, 1.0) }
+            let s = if l <= 0.0031308 { l * 12.92 } else { 1.055 * std.f32.pow(l, 1.0 / 2.4) - 0.055 }
+            out.push(std.f32.round(s * k * 255.0).to_u8())
+        }
+    }
+    out
+}
+fn blended(stored: [u8], c: u32) -> u32 {
+    let a = c >> 24
+    if stored.len() == 0 || a == 255 { return c }
+    let row = a.to_u64() * 256
+    (a << 24) | (stored[row + ((c >> 16) & 255).to_u64()].to_u32() << 16) | (stored[row + ((c >> 8) & 255).to_u64()].to_u32() << 8) | stored[row + (c & 255).to_u64()].to_u32()
 }
 
 /// The surface stores AARRGGBB. Android wants red in the low byte on arm64.

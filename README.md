@@ -56,6 +56,10 @@ fn run() needs { gfx.Driver } {
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
 | Leaving out the backs of `closed` crowds | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Draws them |
 
+| Android renderer | Vulkan | CPU |
+|---|---|---|
+| `transparent`: see-through fills over another surface | Tested in the emulator, software driver | Tested in the emulator |
+
 | Browser renderer | WebGPU | Canvas 2D |
 |---|---|---|
 | UI frames, text, clipping and overlays | Tested in Chromium, software driver | Tested in Chromium and Firefox, including denied WebGPU in Chromium |
