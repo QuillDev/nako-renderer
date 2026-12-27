@@ -94,7 +94,7 @@ pub fn Window.report(win: Window, detailed: bool = false) -> gfx.Report needs { 
     }
 }
 /// Waits until the graphics card has finished every frame. For measuring only.
-pub fn Window.wait(win: Window) needs { gfx.Driver } {
+pub fn Window.wait(win: Window) -> gfx.Completion needs { gfx.Driver } {
     match win.native {
         .Windows(w) => w.wait()
         .Mac { window, .. } => window.wait()

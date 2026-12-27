@@ -73,6 +73,7 @@ export function createCanvas(canvas, pictures, transparent = false) {
   function reset() { images.clear(); mask = tile = null }
   return {
     text, reset, close: reset,
+    ready: () => !ctx.isContextLost?.(),
     busy: () => false,
     atlas(bytes) { mask = createMask(bytes) },
     image(id, bytes, w, h) {

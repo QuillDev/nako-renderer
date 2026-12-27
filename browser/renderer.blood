@@ -5,6 +5,9 @@ pub extern service Canvas {
     fn gpu() -> u32 = "browser_gpu";
     fn open() -> u32 = "browser_open";
     fn close() = "browser_close";
+    fn ready() -> u32 = "browser_ready";
+    fn submitted() -> u64 = "browser_submitted";
+    fn completed() -> u64 = "browser_completed";
     fn picture(slot: u32, @ptr px: [u8], w: u32, h: u32) -> u32 = "browser_picture";
     fn atlas(@ptr mask: [u8]) = "browser_atlas";
     /// `bounds` is the mesh's `Ball`, then its `half`. No points free the slot.
@@ -33,7 +36,7 @@ fn step(what: gfx.Kind, from: u64, to: u64, slot: u64 = 0) needs { Canvas } {
 fn on_card() -> bool needs { Canvas } { Canvas.gpu() != 0 }
 
 /// The parts of a frame, by the numbers in `scene.js`.
-const PASSES: [str; 9] = ["Picking", "Models", "Cubes", "Model outlines", "Cube outlines", "Depth", "Picking what was hidden", "Smoothing", "Show"]
+const PASSES: [str; 9] = ["Picking", "Models", "Crowds", "Model outlines", "Crowd outlines", "Depth", "Picking what was hidden", "Smoothing", "Show"]
 
 /// A picture's number for the page. 0 is plain white.
 fn number(slot: Option<u64>) -> u32 { if slot is .Some(i) { i.to_u32() + 1 } else { 0 } }
@@ -117,6 +120,8 @@ pub layer Renderer: gfx.Driver needs { Canvas } {
     }
     fn finish(_state: u64) -> bool { Canvas.finish() != 0 }
     fn report(_state: u64, detailed: bool) -> gfx.Report { browser.report(detailed) }
-    // The browser only reports GPU completion asynchronously.
-    fn wait(_state: u64) {}
+    fn wait(_state: u64) -> gfx.Completion {
+        if Canvas.ready() == 0 { return .Lost }
+        if Canvas.completed() < Canvas.submitted() { .Pending } else { .Complete }
+    }
 }

@@ -232,8 +232,10 @@ fn Upload.finish(mut slot: Upload) -> bool needs { Metal } {
     ok
 }
 
-fn Presenter.wait(mut p: Presenter) needs { Metal } {
-    for i in 0..2u64 { let _ = p.uploads[i].finish() }
+fn Presenter.wait(mut p: Presenter) -> gfx.Completion needs { Metal } {
+    let result: gfx.Completion = .Complete
+    for slot in mut p.uploads { if !slot.finish() { result = .Lost } }
+    result
 }
 
 pub fn Presenter.close(move p: Presenter) needs { Metal } {

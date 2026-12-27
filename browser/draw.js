@@ -128,7 +128,7 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
   const uniforms = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const buffers = {}, images = new Map()
   const pictureGroup = texture => device.createBindGroup({ layout: imageLayout, entries: [{ binding: 0, resource: texture.createView() }, { binding: 1, resource: smooth }] })
-  let group = null, nextImage = 1, count = 0, waiting = 0
+  let group = null, nextImage = 1, submitted = 0, completed = 0, failed = false
   function upload(name, bytes) {
     if (!buffers[name] || buffers[name].size < bytes.byteLength) {
       buffers[name]?.destroy()
@@ -173,7 +173,10 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
     start() { clock?.start() },
     card: [card.description, card.device, `${card.vendor} ${card.architecture}`].find(s => s?.trim()) ?? '',
     report: detailed => clock.ask(detailed),
-    busy: () => waiting > 1,
+    ready: () => !failed,
+    submitted: () => submitted,
+    completed: () => completed,
+    busy: () => submitted - completed > 1,
     atlas(mask) { device.queue.writeTexture({ texture: atlas }, mask, { bytesPerRow: ATLAS }, [ATLAS, ATLAS]) },
     close() { context.unconfigure(); device.destroy() },
     image(id, bytes, w, h) {
@@ -198,7 +201,7 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
       }
       for (const name of ['quad', 'glyph', 'clip', 'stroke', 'image', 'tri']) upload(name, f[name].bytes)
       const about = new DataView(new ArrayBuffer(16))
-      about.setFloat32(0, w, true); about.setFloat32(4, h, true); about.setFloat32(8, scale, true); about.setUint32(12, count++, true)
+      about.setFloat32(0, w, true); about.setFloat32(4, h, true); about.setFloat32(8, scale, true); about.setUint32(12, submitted, true)
       device.queue.writeBuffer(uniforms, 0, about)
       if (!group) {
         const entries = [uniforms, buffers.quad, buffers.glyph, buffers.clip, buffers.stroke, buffers.image]
@@ -219,9 +222,12 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
       clock?.end(encoder)
       device.queue.submit([encoder.finish()])
       clock?.sent()
-      waiting++
-      const sent = performance.now(), end = () => { waiting--; clock?.back(sent); done?.() }
-      device.queue.onSubmittedWorkDone().then(end, end)
+      const frame = ++submitted, sent = performance.now()
+      device.queue.onSubmittedWorkDone().then(() => {
+        completed = frame
+        clock?.back(sent)
+        done?.()
+      }, () => { failed = true; done?.() })
       return true
     },
   }

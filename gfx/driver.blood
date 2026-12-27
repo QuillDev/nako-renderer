@@ -49,7 +49,7 @@ pub service Driver {
     fn images(state: u64, f: Frame, r: Resources, slot: u64, from: u64, to: u64) fails { Lost };
     fn finish(state: u64) -> bool fails { Lost };
     fn report(state: u64, detailed: bool) -> Report;
-    fn wait(state: u64);
+    fn wait(state: u64) -> Completion;
 }
 
 /// An open renderer. Use it with the layer that opened it.
