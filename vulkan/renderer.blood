@@ -46,3 +46,6 @@ pub layer Renderer: gfx.Driver needs { Driver, std.Unsafe } {
     fn wait(state: u64) { let _: Option<()> = try attempt<(), Trouble>(state) { d => d.gpu.rest()? } }
     fn finish(state: u64) -> bool fails { gfx.Lost } { attempt<bool, Trouble>(state) { d => d.gpu.finish()? } ?? fail gfx.Lost {} }
 }
+
+/// Copies out the last picture drawn to memory on a renderer this layer opened, blue first. Returns the bytes written.
+pub fn picture(r: gfx.Renderer, mut out: [u8]) -> u64 needs { Driver, std.Unsafe } fails { gfx.Lost } { attempt<u64, Trouble>(r.state()) { d => d.pixels(mut out)? } ?? fail gfx.Lost {} }

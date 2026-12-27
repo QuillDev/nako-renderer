@@ -54,7 +54,7 @@ pub fn Presenter.pixels(p: Presenter) -> [u32] { p.software.pixels() }
 /// Keep the same target for the lifetime of the presenter. Time is monotonic nanoseconds.
 /// On Cpu blit pixels() to that window. None means retry after processing events.
 pub fn Presenter.present(mut p: Presenter, target: gfx.Target, frame: gfx.Frame, width: u32, height: u32, now_ns: u64) -> Option<gfx.Backend> needs { gfx.Driver } {
-    if target is .Memory || target is .Android { .. } { return .None }
+    if target is .Memory || target is .Fastest || target is .Android { .. } { return .None }
     if width == 0 || height == 0 || width > 16_384 || height > 16_384 { return .None }
     if p.device.is_some() || p.retry.can_open(now_ns) {
         if gfx.show(mut p.device, target, frame, mut p.resources, width, height) is .Some(ok) {

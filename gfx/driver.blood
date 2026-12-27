@@ -18,6 +18,8 @@ pub enum Target {
     /// The canvas the page gave the renderer.
     Canvas
     Memory
+    /// Memory, on the fastest card there is. For measuring.
+    Fastest
 }
 
 /// Everything a renderer must do. `state` is what `open` returned.

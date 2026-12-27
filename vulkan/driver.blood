@@ -39,7 +39,7 @@ fn extension(t: gfx.Target) -> u64 {
         .Xcb { .. } => c"VK_KHR_xcb_surface".as_ptr()
         .Wayland { .. } => c"VK_KHR_wayland_surface".as_ptr()
         .Android { .. } => c"VK_KHR_android_surface".as_ptr()
-        .Memory | .Layer { .. } | .Canvas => 0
+        .Memory | .Fastest | .Layer { .. } | .Canvas => 0
     }
 }
 fn create_surface(t: gfx.Target, mut z: Zone, find: u64, instance: u64, out: u64) -> u64 needs { Driver, std.Unsafe } fails { Trouble } {
@@ -70,7 +70,7 @@ fn create_surface(t: gfx.Target, mut z: Zone, find: u64, instance: u64, out: u64
             z.u32(0); z.u64(need(window)?)
             (info, Driver.find(find, instance, c"vkCreateAndroidSurfaceKHR"))
         }
-        .Memory => return 0
+        .Memory | .Fastest => return 0
         .Layer { .. } | .Canvas => fail .Vulkan
     }
     good(call(need(make)?, instance, info, 0, out))?
