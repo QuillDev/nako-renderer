@@ -12,7 +12,8 @@ pub enum Target {
     Xlib { display: u64, window: u64 }
     Xcb { connection: u64, window: u32 }
     Wayland { display: u64, surface: u64 }
-    Android { window: u64 }
+    /// `transparent` lets the views behind the surface show. The surface needs a translucent format.
+    Android { window: u64, transparent: bool }
     /// A `CAMetalLayer`.
     Layer { layer: u64 }
     /// The canvas the page gave the renderer.

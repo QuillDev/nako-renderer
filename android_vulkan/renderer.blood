@@ -8,9 +8,15 @@ pub linear struct Renderer {
     priv resources: gfx.Resources
     priv policy: recovery.Policy = recovery.Policy.new()
     priv cpu_only: bool = false
+    priv transparent: bool = false
+    /// Set for a transparent window only.
+    priv stored: Vec<u8> = []
 }
 
-pub fn Renderer.new() -> Renderer { Renderer { cpu: paint.Surface.new(), resources: gfx.Resources.new() } }
+/// `transparent` lets the views behind the window show where a frame leaves them uncovered. Give the surface a translucent format.
+pub fn Renderer.new(transparent: bool = false) -> Renderer {
+    Renderer { cpu: paint.Surface.new(), resources: gfx.Resources.new(), transparent, stored: if transparent { android.stored_colors() } else { [] } }
+}
 
 pub fn Renderer.detach(mut r: Renderer) needs { std.Unsafe, gfx.Driver, vulkan.Driver } {
     if r.window == 0 { return }
@@ -82,11 +88,11 @@ priv fn Renderer.post(mut r: Renderer, window: u64, frame: gfx.Frame, w: u32, h:
         gfx.Renderer.close(move d)
         r.policy.lost(std.perf.now_ns())
     }
-    if replay(window, mut r.cpu, r.resources, frame) { .Some(.Cpu) } else { .None }
+    if replay(window, mut r.cpu, r.resources, frame, r.stored) { .Some(.Cpu) } else { .None }
 }
 
-priv fn replay(window: u64, mut cpu: paint.Surface, resources: gfx.Resources, frame: gfx.Frame) -> bool needs { std.Unsafe, android.Ndk } {
-    android.present_frame(window, mut cpu) { mut p, w, h => resources.draw(frame, mut p, w, h) }
+priv fn replay(window: u64, mut cpu: paint.Surface, resources: gfx.Resources, frame: gfx.Frame, stored: [u8]) -> bool needs { std.Unsafe, android.Ndk } {
+    android.present_frame(window, mut cpu, stored) { mut p, w, h => resources.draw(frame, mut p, w, h) }
 }
 
 /// After the first CPU lock Android keeps the producer connected even after
@@ -104,7 +110,7 @@ priv fn Renderer.acquire(mut r: Renderer, window: u64) -> Option<gfx.Renderer> n
         gfx.Renderer.close(move d)
     }
     if !r.policy.can_open(std.perf.now_ns()) { return .None }
-    let device: Option<gfx.Renderer> = try gfx.Renderer.open(.Android { window })
+    let device: Option<gfx.Renderer> = try gfx.Renderer.open(.Android { window, transparent: r.transparent })
     if move device is .Some(d) { return .Some(move d) }
     r.policy.lost(std.perf.now_ns())
     .None
