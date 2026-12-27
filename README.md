@@ -51,6 +51,7 @@ fn run() needs { gfx.Driver } {
 | `gfx.Trace`: time by part on the CPU | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Written |
 | `Report.is_rough`: GPU time without a GPU timer | Not needed | Not needed | Not needed | Not needed | Tested in Chrome with the timer hidden, software driver | Not supported |
 | `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Nothing to wait for |
+| `Target.Fastest` and reading the picture back with `vulkan.picture` | Tested, software driver | Tested under Wine, software driver | Written | Not supported | Not supported | Not supported |
 | Scenes without `smooth` | Stays smooth | Stays smooth | Stays smooth | Stays smooth | Tested in Chrome, software driver | Always rough |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
 | Leaving out the backs of `closed` crowds | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Draws them |
