@@ -7,7 +7,7 @@ export function createClock(device) {
   const has = device.features.has('timestamp-query'), U = GPUBufferUsage
   const last = { ms: -1, detailed: false, rough: !has, calls: 0, triangles: 0, spots: 0, parts: Array(PARTS).fill(-1) }
   const free = []
-  let set, asked = 0, made = 0, frame = null, came = 0
+  let set, asked = 0, wanted = 0, made = 0, frame = null, came = 0
   function take() {
     if (free.length) return free.pop()
     // The card answers a few frames later. When it is slower than that, some frames go unmeasured.
@@ -43,10 +43,10 @@ export function createClock(device) {
   return {
     get detailed() { return !!frame?.detailed },
     ask(detailed) { asked = detailed ? 2 : 1; return last },
+    start() { wanted = asked; asked = 0 },
     begin() {
-      const own = asked ? take() : null
-      frame = own && { own, detailed: has && asked > 1, parts: [], times: [], calls: 0, triangles: 0 }
-      asked = 0
+      const own = wanted ? take() : null
+      frame = own && { own, detailed: has && wanted > 1, parts: [], times: [], calls: 0, triangles: 0 }
     },
     /** What to add to a pass's description to time it. */
     pass(part) {

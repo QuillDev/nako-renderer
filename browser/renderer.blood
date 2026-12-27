@@ -12,7 +12,7 @@ pub extern service Canvas {
     fn crowd(slot: u32, @ptr spots: [gfx.Spot], n: u32) = "browser_crowd";
     fn respot(slot: u32, from: u32, @ptr spots: [gfx.Spot], n: u32) = "browser_respot";
     /// `look` holds the view, the sun, the background and the `Sight`. `send` says what is in a row of `draws` and `crowds`.
-    fn scene(slot: u32, w: u32, h: u32, hides: u32, @ptr look: [f32], @ptr insts: [gfx.MeshInst], ni: u32, @ptr draws: [u32], nd: u32, @ptr crowds: [u32], nc: u32, @ptr joints: [f32], nj: u32) = "browser_scene";
+    fn scene(slot: u32, w: u32, h: u32, @ptr look: [f32], @ptr insts: [gfx.MeshInst], ni: u32, @ptr draws: [u32], nd: u32, @ptr crowds: [u32], nc: u32, @ptr joints: [f32], nj: u32) = "browser_scene";
     fn card(@ptr mut to: [u8], most: u32) -> u32 = "browser_card";
     /// Milliseconds, calls, triangles, spots, whether that time is rough and whether it is split up, then each of `PASSES`.
     fn report(detailed: u32, @ptr mut to: [f32]) = "browser_report";
@@ -38,7 +38,7 @@ const PASSES: [str; 9] = ["Picking", "Models", "Cubes", "Model outlines", "Cube 
 /// A picture's number for the page. 0 is plain white.
 fn number(slot: Option<u64>) -> u32 { if slot is .Some(i) { i.to_u32() + 1 } else { 0 } }
 
-fn send(s: gfx.Scene, sizes: [Vec<gfx.Spot>]) needs { Canvas } {
+fn send(s: gfx.Scene) needs { Canvas } {
     let look: Vec<f32> = []
     for n in s.view_proj { look.push(n) }
     for list in [s.sun, s.background] { for n in list { look.push(n) } }
@@ -49,10 +49,8 @@ fn send(s: gfx.Scene, sizes: [Vec<gfx.Spot>]) needs { Canvas } {
     let draws: Vec<u32> = []
     for d in s.draws { for n in [d.mesh.to_u32(), number(d.picture), number(d.shade_picture), if d.outlined { 1 } else { 0 }, d.block().to_u32()] { draws.push(n) } }
     let crowds: Vec<u32> = []
-    let hides = false
     for c in s.crowds {
         insts.push(c.inst)
-        if sizes[c.crowd].len() >= gfx.WORTH_HIDING { hides = true }
         let is_plain = c.picture.is_none() && c.shade_picture.is_none() && c.inst.color[3] >= 0.5
         let flags = (if c.outlined { 1u32 } else { 0 }) | (if c.closed { 2 } else { 0 }) | (if is_plain { 4 } else { 0 })
         for n in [c.crowd.to_u32(), number(c.picture), number(c.shade_picture), flags, c.details.len().to_u32()] { crowds.push(n) }
@@ -60,7 +58,7 @@ fn send(s: gfx.Scene, sizes: [Vec<gfx.Spot>]) needs { Canvas } {
         for i in 0..gfx.MOST_DETAILS { crowds.push(if i < c.details.len() { c.details[i].least.to_bits() } else { 0 }) }
     }
     let joints = s.joints()
-    Canvas.scene(gfx.SCENE.to_u32(), s.w, s.h, if hides { 1 } else { 0 }, look, insts, insts.len().to_u32(), draws, draws.len().to_u32(), crowds, crowds.len().to_u32(), joints, joints.len().to_u32())
+    Canvas.scene(gfx.SCENE.to_u32(), s.w, s.h, look, insts, insts.len().to_u32(), draws, draws.len().to_u32(), crowds, crowds.len().to_u32(), joints, joints.len().to_u32())
 }
 
 fn report(detailed: bool) -> gfx.Report needs { Canvas } {
@@ -71,7 +69,7 @@ fn report(detailed: bool) -> gfx.Report needs { Canvas } {
     Canvas.report(if detailed { 1 } else { 0 }, mut r)
     let passes: Vec<gfx.Pass> = []
     if detailed && r[5] != 0.0 { for i in 0..PASSES.len() { if r[6 + i] >= 0.0 { passes.push(gfx.Pass { name: PASSES[i].clone(), ms: r[6 + i] }) } } }
-    gfx.Report { backend: .WebGpu, card: std.text.from_utf8_lossy(name.view_of()[0..n]), gpu_ms: if r[0] < 0.0 { .None } else { .Some(r[0]) }, calls: .Some(r[1].to_u64()), triangles: .Some(r[2].to_u64()), spots: .Some(r[3].to_u64()), passes: move passes, is_rough: r[4] != 0.0, samples: 4 }
+    gfx.Report { backend: .WebGpu, card: std.text.from_utf8_lossy(name.view_of()[0..n]), gpu_ms: if r[0] < 0.0 { .None } else { .Some(r[0]) }, calls: .Some(r[1].to_u64()), triangles: .Some(r[2].to_u64()), spots: .Some(r[3].to_u64()), passes: move passes, is_slowed: r[5] != 0.0, is_rough: r[4] != 0.0, samples: 4 }
 }
 fn backend() -> gfx.Backend needs { Canvas } { if on_card() { .WebGpu } else { .Canvas2D } }
 
@@ -100,7 +98,7 @@ pub layer Renderer: gfx.Driver needs { Canvas } {
         status == 1
     }
     fn scene(_state: u64, s: gfx.Scene, own: gfx.Resources) fails { gfx.Lost } {
-        if on_card() { send(s, own.crowds()) } else { upload(gfx.SCENE, s.raster(own.meshes(), own.pictures(), own.crowds()))? }
+        if on_card() { send(s) } else { upload(gfx.SCENE, s.raster(own.meshes(), own.pictures(), own.crowds()))? }
     }
     fn flat(_state: u64, f: gfx.Frame) {
         Canvas.flat(f.quads(), f.quads().len().to_u32(), f.tris(), f.tris().len().to_u32(),

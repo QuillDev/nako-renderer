@@ -60,8 +60,10 @@ fn run() needs { gfx.Driver } {
 | UI frames, text, clipping and overlays | Tested in Chromium, software driver | Tested in Chromium and Firefox, including denied WebGPU in Chromium |
 | `gfx.show`, ordered quads, picture slot zero, glyph mask and scene background | Tested in Chromium, software driver | Tested in Chromium |
 | 3D meshes, joints, outlines and crowds | Tested in Chrome, software driver | Written, CPU rasterization |
-| Skipping what is hidden in a crowd | Tested in Chrome, software driver | Not supported |
-| `Report.passes`: GPU time by part | Tested in Chrome, software driver | Not supported |
+| Drawing a scene in one pass | Tested in Chrome, software driver, and on a Mali-G715 phone | Not supported |
+| Drawing a scene straight on the canvas, where the browser smooths it right | Tested in Chrome, software driver, for placement only | Not supported |
+| Skipping what is hidden in a crowd, from 240,000 things in a scene | Tested in Chrome, software driver, with a lower limit | Not supported |
+| `Report.passes`: GPU time by part, and `Report.is_slowed` | Tested in Chrome, software driver, and on a Mali-G715 phone | Not supported |
 | Opening a lost card again | Tested in Chrome, software driver | Not needed |
 
 </details>
