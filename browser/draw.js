@@ -1,5 +1,7 @@
 import { ATLAS, COLORS, createText, half } from './text.js'
 import { groups, STRIDE } from './frame.js'
+import { createClock } from './clock.js'
+import { createScenes, PART } from './scene.js'
 const GLYPH = STRIDE.glyph
 const linear = c => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 
@@ -41,7 +43,7 @@ function shape(text, f) {
   }
 }
 
-export function createWebGPU({ device, context, code }, pictures) {
+export function createWebGPU({ device, context, code, scenes: shaders, card }, pictures) {
   device.onuncapturederror = e => console.error(e.error.message)
   const format = navigator.gpu.getPreferredCanvasFormat(), view = `${format}-srgb`
   context.configure({ device, format, viewFormats: [view], alphaMode: 'opaque' })
@@ -72,6 +74,7 @@ export function createWebGPU({ device, context, code }, pictures) {
   const nearest = device.createSampler(), smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
   const uniforms = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const buffers = {}, images = new Map()
+  const pictureGroup = texture => device.createBindGroup({ layout: imageLayout, entries: [{ binding: 0, resource: texture.createView() }, { binding: 1, resource: smooth }] })
   let group = null, nextImage = 1, count = 0, waiting = 0
   function upload(name, bytes) {
     if (!buffers[name] || buffers[name].size < bytes.byteLength) {
@@ -81,12 +84,26 @@ export function createWebGPU({ device, context, code }, pictures) {
     }
     if (bytes.byteLength) device.queue.writeBuffer(buffers[name], 0, bytes)
   }
+  const clock = shaders ? createClock(device) : null
+  let scenes = null
+  if (shaders) {
+    const texture = device.createTexture({ size: [1, 1], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
+    device.queue.writeTexture({ texture }, new Uint8Array(4).fill(255), {}, [1, 1])
+    const white = pictureGroup(texture)
+    scenes = createScenes(device, view, shaders, {
+      layout: imageLayout, picture: id => images.get(id)?.group ?? white,
+      keep(id, texture) { images.set(id, { texture, group: pictureGroup(texture) }) },
+    })
+  }
   function reset() {
+    scenes?.reset()
     for (const image of images.values()) image.texture.destroy()
     images.clear()
   }
   return {
-    text, reset,
+    text, reset, scenes,
+    card: [card.description, card.device, `${card.vendor} ${card.architecture}`].find(s => s?.trim()) ?? '',
+    report: detailed => clock.ask(detailed),
     busy: () => waiting > 1,
     atlas(mask) { device.queue.writeTexture({ texture: atlas }, mask, { bytesPerRow: ATLAS }, [ATLAS, ATLAS]) },
     close() { context.unconfigure(); device.destroy() },
@@ -96,7 +113,7 @@ export function createWebGPU({ device, context, code }, pictures) {
       device.queue.writeTexture({ texture }, bytes, { bytesPerRow: w * 4 }, [w, h])
       id ||= nextImage++
       images.get(id)?.texture.destroy()
-      images.set(id, { texture, group: device.createBindGroup({ layout: imageLayout, entries: [{ binding: 0, resource: texture.createView() }, { binding: 1, resource: smooth }] }) })
+      images.set(id, { texture, group: pictureGroup(texture) })
       return id
     },
     release(id) { images.get(id)?.texture.destroy(); images.delete(id) },
@@ -122,8 +139,10 @@ export function createWebGPU({ device, context, code }, pictures) {
         group = device.createBindGroup({ layout: frameLayout, entries })
       }
       const encoder = device.createCommandEncoder()
+      clock?.begin()
+      if (scenes?.waits()) scenes.draw(encoder, clock)
       const clearValue = [linear(clear >>> 16 & 255), linear(clear >>> 8 & 255), linear(clear & 255), (clear >>> 24) / 255]
-      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: context.getCurrentTexture().createView({ format: view }), loadOp: 'clear', storeOp: 'store', clearValue }] })
+      const pass = encoder.beginRenderPass({ ...clock?.pass(PART.show), colorAttachments: [{ view: context.getCurrentTexture().createView({ format: view }), loadOp: 'clear', storeOp: 'store', clearValue }] })
       pass.setBindGroup(0, group)
       for (const [kind, first, many, id] of f.steps) {
         if (kind === 'image') {
@@ -135,9 +154,11 @@ export function createWebGPU({ device, context, code }, pictures) {
         pass.draw(kind === 'tri' ? 3 : 6, many, 0, first)
       }
       pass.end()
+      clock?.end(encoder)
       device.queue.submit([encoder.finish()])
+      clock?.sent()
       waiting++
-      const end = () => { waiting--; done?.() }
+      const sent = performance.now(), end = () => { waiting--; clock?.back(sent); done?.() }
       device.queue.onSubmittedWorkDone().then(end, end)
       return true
     },
