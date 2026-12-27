@@ -844,9 +844,7 @@ fn Gpu.pixels(mut g: Gpu, mut out: [u8]) -> u64 needs { std.Unsafe, Driver } fai
     if g.target.image == 0 || out.len() < g.readback.size { return 0 }
     g.rest()?
     let _ = Driver.copy_out(mut out, g.readback.at, g.readback.size)
-    if g.format == RGBA {
-        for i in 0..g.readback.size / 4 { let r = out[i * 4]; out[i * 4] = out[i * 4 + 2]; out[i * 4 + 2] = r }
-    }
+    if g.format == RGBA { gfx.swap_rb(mut out, g.readback.size) }
     g.readback.size
 }
 /// The frame still being drawn, or 0. `token` 0 asks about the newest.

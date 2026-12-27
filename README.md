@@ -32,6 +32,8 @@ fn run() needs { gfx.Driver } {
 
 For measurements, `renderer.wait()` returns `Complete` when every submitted frame has finished, or `Lost` if the renderer needs replacing. On WebGPU it can return `Pending`: yield to the browser before checking again. Being ready to accept another frame does not mean the previous one finished.
 
+Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but prefers a high-performance card on Vulkan and Metal. Browser drivers keep the adapter the page opened. After a successful present, `renderer.readback(mut out)` returns `Ready(n)` for `n` bytes of tightly packed BGRA, top row first, or `Unavailable` for a short buffer or no readable frame. On `Pending`, yield to the browser and retry before presenting again. Frame completion and readback completion are separate. For `Target.Canvas`, start the read before returning to the browser. Native windows are not memory targets.
+
 ### What has been tested
 
 <details>
@@ -53,8 +55,8 @@ For measurements, `renderer.wait()` returns `Complete` when every submitted fram
 | `gfx.Trace`: time by part on the CPU | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Written |
 | `Report.is_rough`: GPU time without a GPU timer | Not needed | Not needed | Not needed | Not needed | Tested in Chrome with the timer hidden, software driver | Not supported |
 | `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, including context loss | Tested on Linux, immediate |
-| `Target.Fastest` and reading the picture back with `vulkan.picture` | Tested, software driver | Tested under Wine, software driver | Written | Not supported | Not supported | Not supported |
 | Scenes without `smooth` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Always rough |
+| `Renderer.readback` on `Memory` and `Fastest` | Tested, software driver | Tested before under Wine, software driver | Written | Written | Tested in Chrome, software driver, also on `Canvas` | Tested on Linux |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
 | Leaving out the backs of `closed` crowds | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Draws them |
 
@@ -75,6 +77,7 @@ For measurements, `renderer.wait()` returns `Complete` when every submitted fram
 | Skipping what is hidden in a crowd, from 240,000 things in a scene | Tested in Chrome, software driver, with a lower limit | Not supported |
 | `Report.passes`: GPU time by part, and `Report.is_slowed` | Tested in Chrome, software driver, and on a Mali-G715 phone | Not supported |
 | `Renderer.wait` | Tested in Chrome, software driver: pending, complete and device loss | Tested in Chrome, immediate |
+| `Renderer.readback` on `Memory`, `Fastest` and `Canvas` | Tested in Chrome, software driver: pending then ready | Tested in Chrome, immediate |
 | Opening a lost card again | Tested in Chrome, software driver | Not needed |
 
 </details>

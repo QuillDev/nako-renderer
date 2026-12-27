@@ -18,10 +18,16 @@ pub enum Target {
     Layer { layer: u64 }
     /// The canvas the page gave the renderer.
     Canvas
+    /// Draw offscreen for readback.
     Memory
-    /// Memory, on the fastest card there is. For measuring.
+    /// Like Memory, preferring a high-performance card where the driver can choose one.
     Fastest
 }
+
+/// Ready gives the number of bytes written. Unavailable means no readable frame or too little space.
+/// For Pending, yield to the event loop and call readback again before drawing another frame.
+@derive(Copy, Eq)
+pub enum Readback { Ready(u64), Pending, Unavailable }
 
 /// Everything a renderer must do. `state` is what `open` returned.
 /// A frame is `begin`, `scene` if it has one, `flat`, its 2D commands in order, then `finish`.
@@ -48,6 +54,7 @@ pub service Driver {
     fn glyphs(state: u64, f: Frame, r: Resources, from: u64, to: u64) fails { Lost };
     fn images(state: u64, f: Frame, r: Resources, slot: u64, from: u64, to: u64) fails { Lost };
     fn finish(state: u64) -> bool fails { Lost };
+    fn readback(state: u64, mut out: [u8]) -> Readback fails { Lost };
     fn report(state: u64, detailed: bool) -> Report;
     fn wait(state: u64) -> Completion;
 }
@@ -57,6 +64,16 @@ pub linear struct Renderer { priv state: u64, priv fresh: bool = true }
 
 pub fn Renderer.open(target: Target) -> Renderer needs { Driver } fails { Lost } { Renderer { state: Driver.open(target)? } }
 pub fn Renderer.close(move r: Renderer) needs { Driver } { let Renderer { state, .. } = r; Driver.close(state) }
+/// Copy the last memory frame in top-down BGRA order, four bytes per pixel, no padding.
+/// Canvas frames must be requested immediately after present, before returning to the browser.
+/// No driver keeps a reference to out. Presenting a new frame supersedes any pending read.
+pub fn Renderer.readback(r: Renderer, mut out: [u8]) -> Readback needs { Driver } fails { Lost } { Driver.readback(r.state, mut out)? }
+
+/// Exchange red and blue in the first `n` bytes of a four-byte picture.
+pub fn swap_rb(mut out: [u8], n: u64) {
+    for i in 0..n / 4 { let r = out[i * 4]; out[i * 4] = out[i * 4 + 2]; out[i * 4 + 2] = r }
+}
+
 /// For what only one platform has, such as a replaced Android window.
 pub fn Renderer.state(r: Renderer) -> u64 { r.state }
 

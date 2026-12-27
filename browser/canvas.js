@@ -44,7 +44,8 @@ function createMask(bytes) {
 }
 
 export function createCanvas(canvas, pictures, transparent = false) {
-  const ctx = canvas.getContext('2d', { alpha: transparent })
+  const screen = canvas.getContext('2d', { alpha: transparent })
+  let ctx = screen, memory, drawn = false
   if (!ctx) throw Error('This window needs a 2D canvas or WebGPU.')
   const text = createText(pictures, ctx), images = new Map()
   let nextImage = 1, mask, tile
@@ -70,11 +71,29 @@ export function createCanvas(canvas, pictures, transparent = false) {
     ctx.globalAlpha = half(v, p + 54)
     ctx.drawImage(source, u * source.width, t * source.height, (right - u) * source.width, (bottom - t) * source.height, ...floats(v, p, 4))
   }
-  function reset() { images.clear(); mask = tile = null }
+  function reset() { images.clear(); mask = tile = memory = null; ctx = screen; drawn = false }
   return {
     text, reset, close: reset,
     ready: () => !ctx.isContextLost?.(),
     busy: () => false,
+    target(offscreen, w, h) {
+      if (offscreen) {
+        memory ??= document.createElement('canvas').getContext('2d')
+        if (!memory) return false
+        if (memory.canvas.width !== w) memory.canvas.width = w
+        if (memory.canvas.height !== h) memory.canvas.height = h
+      }
+      ctx = offscreen ? memory : screen
+      return !ctx.isContextLost?.()
+    },
+    readback(out) {
+      const { width, height } = ctx.canvas
+      if (!drawn || width * height * 4 > out.length) return 0
+      if (ctx.isContextLost?.()) return 2
+      const pixels = ctx.getImageData(0, 0, width, height).data
+      out.set(pixels)
+      return -pixels.length
+    },
     atlas(bytes) { mask = createMask(bytes) },
     image(id, bytes, w, h) {
       if (!w || !h || w * h * 4 > bytes.length) return 0
@@ -89,8 +108,8 @@ export function createCanvas(canvas, pictures, transparent = false) {
     submit(f, w, h, scale, clear, done) {
       const clips = f.clips ?? new Float32Array(f.clip.bytes.buffer, f.clip.bytes.byteOffset, f.clip.bytes.length / 4)
       if (f.run) text.scale(scale)
-      ctx.setTransform(f.run ? scale : canvas.width / w, 0, 0, f.run ? scale : canvas.height / h, 0, 0)
-      if (transparent) ctx.clearRect(0, 0, w, h)
+      ctx.setTransform(f.run ? scale : ctx.canvas.width / w, 0, 0, f.run ? scale : ctx.canvas.height / h, 0, 0)
+      if (transparent || memory) ctx.clearRect(0, 0, w, h)
       ctx.fillStyle = `rgb(${clear >>> 16 & 255} ${clear >>> 8 & 255} ${clear & 255} / ${(clear >>> 24) / 255})`
       ctx.fillRect(0, 0, w, h)
       const quad = createQuadPainter(ctx, clips, f.quad.mem, scale)
@@ -121,6 +140,7 @@ export function createCanvas(canvas, pictures, transparent = false) {
           ctx.restore()
         }
       }
+      drawn = true
       done?.()
       return true
     },
