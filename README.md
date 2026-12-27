@@ -50,14 +50,14 @@ Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but pre
 | Meshes bent by joints | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Smoothed 3D edges | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Not supported |
 | Crowds: many things with one mesh | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
-| `Renderer.report`: card, GPU time and what was drawn | Tested, software driver | Written | Written | Written, without the size of crowds | Tested in Chrome, software driver | Names the CPU only |
-| `Report.passes`: GPU time by part | Tested, software driver | Written | Written | Not supported | Tested in Chrome, software driver | Not supported |
+| `Renderer.report`: card, GPU time and what was drawn | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Names the CPU only |
+| `Report.passes`: GPU time by part | Tested, software driver | Written | Written | Written, with `is_slowed` when passes split | Tested in Chrome, software driver | Not supported |
 | `gfx.Trace`: time by part on the CPU | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Written |
 | `Report.is_rough`: GPU time without a GPU timer | Not needed | Not needed | Not needed | Not needed | Tested in Chrome with the timer hidden, software driver | Not supported |
 | `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, including context loss | Tested on Linux, immediate |
 | Scenes without `smooth` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Always rough |
 | `Renderer.readback` on `Memory` and `Fastest` | Tested, software driver | Tested before under Wine, software driver | Written | Written | Tested in Chrome, software driver, also on `Canvas` | Tested on Linux |
-| Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
+| Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written, with view-only culling if depth is unavailable | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
 | Leaving out the backs of `closed` crowds | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Draws them |
 
 | Android renderer | Vulkan | CPU |

@@ -1,0 +1,101 @@
+/// Results travel with a frame until the card finishes it, even when its crowds have since changed.
+namespace metal
+
+struct Work {
+    samples: u32 = 1
+    detailed: bool = false
+    parts: Vec<(str, Object)> = []
+    calls: u64 = 0
+    triangles: u64 = 0
+    counts: Option<Object> = .None
+    copies: Vec<u64> = []
+    missing: bool = false
+}
+
+/// Save each indirect draw before the next pick overwrites it. Only the arguments come back, not the spots.
+fn Work.count(mut work: Work, device: Object, commands: Object, scene: gfx.Scene, crowds: [Crowd]) needs { Metal } {
+    let size = gfx.MOST_DETAILS * CALL
+    if work.counts.is_none() { work.counts = Metal.buffer(device, 2 * gfx.CROWDS * size, 0) }
+    let target = work.counts ?? { work.missing = true; return }
+    let copy = Metal.encoder(commands) ?? { work.missing = true; return }
+    for d in scene.crowds {
+        let .Some(picked) = crowds[d.crowd].picked else { continue }
+        Metal.copy_buffer(copy, picked, 0, target, work.copies.len() * size, size)
+        work.copies.push(if d.outlined { 2 } else { 1 })
+    }
+    Metal.end(copy)
+}
+
+fn Work.tally(work: Work, mut report: gfx.Report, data: [u8]) {
+    let (spots, triangles) = (0u64, work.triangles)
+    for i in 0..work.copies.len() { for k in 0..gfx.MOST_DETAILS {
+        let at = (i * gfx.MOST_DETAILS + k) * CALL
+        let indices = std.bytes.load_u32_le(data, at).to_u64()
+        if indices == 0 { continue }
+        let n = std.bytes.load_u32_le(data, at + 4).to_u64()
+        spots += n
+        triangles += indices / 3 * n * work.copies[i]
+    } }
+    report.spots = .Some(spots)
+    report.triangles = .Some(triangles)
+}
+
+/// Only profiling splits the work. Command buffer times don't need optional hardware counters.
+fn Work.part(mut work: Work, queue: Object, usual: Object, name: str) -> Option<Object> needs { Metal } {
+    if !work.detailed { return .Some(usual) }
+    let commands = Metal.commands(queue) ?? return .None
+    work.parts.push((name.clone(), commands))
+    .Some(commands)
+}
+
+/// Until submission the autorelease pool owns all the parts, so a failed frame submits nothing.
+fn Work.submit(work: Work) needs { Metal } {
+    for (_, commands) in work.parts { Metal.commit(Metal.retain(commands)) }
+}
+
+fn Work.finish(mut work: Work, commands: Object, mut report: gfx.Report) -> bool needs { Metal } {
+    Metal.wait(commands)
+    let ok = Metal.status(commands) == COMPLETED
+    report.samples = work.samples
+    report.passes.clear()
+    report.is_slowed = !work.parts.is_empty()
+    let total = 0.0f32
+    let timed = true
+    for (name, part) in work.parts {
+        Metal.wait(part)
+        if Metal.status(part) != COMPLETED { ok = false }
+        if duration(part) is .Some(ms) {
+            total += ms
+            report.passes.push(gfx.Pass { name: name.clone(), ms })
+        } else { timed = false }
+        Metal.release(part)
+    }
+    work.parts.clear()
+    if duration(commands) is .Some(ms) {
+        total += ms
+        if work.detailed { report.passes.push(gfx.Pass { name: "Show", ms }) }
+    } else { timed = false }
+    if !ok || !timed { report.passes.clear() }
+    report.gpu_ms = if ok && timed { .Some(total) } else { .None }
+    report.calls = if ok { .Some(work.calls) } else { .None }
+    report.spots = .None
+    report.triangles = .None
+    if ok && !work.missing {
+        let n = work.copies.len() * gfx.MOST_DETAILS * CALL
+        if n == 0 { work.tally(mut report, []) }
+        else if work.counts is .Some(buffer) {
+            let at = Metal.contents(buffer)
+            if at != 0 {
+                let data: Vec<u8> = Vec.filled(n, 0)
+                let _ = Metal.read(mut data, at, n)
+                work.tally(mut report, data)
+            }
+        }
+    }
+    ok
+}
+
+fn duration(commands: Object) -> Option<f32> needs { Metal } {
+    let (start, end) = (Metal.started(commands), Metal.ended(commands))
+    if start > 0.0 && end >= start { .Some(((end - start) * 1000.0).to_f32()) } else { .None }
+}

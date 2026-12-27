@@ -159,12 +159,11 @@ const COMPLETED: u64 = 4
 @derive(Copy)
 pub struct Unavailable {}
 
-@derive(Copy)
 struct Upload {
     buffer: Option<Object> = .None
     bytes: u64 = 0
     pending: Option<Object> = .None
-    gpu_ms: Option<f32> = .None
+    work: Work = Work {}
 }
 
 /// One queue and either a dedicated CAMetalLayer or a private texture.
@@ -175,10 +174,11 @@ pub linear struct Presenter {
     priv queue: Object
     priv limit: u64
     priv width: u32 = 0, priv height: u32 = 0
-    priv uploads: [Upload; 2] = [Upload {}; 2]
+    priv uploads: [Upload; 2] = [Upload {}, Upload {}]
     priv draw: Draw = Draw {}
     priv next: u64 = 0
     priv open: Recording = Recording {}
+    priv detailed: bool = false
     priv last: gfx.Report = gfx.Report { backend: .Metal }
 }
 
@@ -250,28 +250,32 @@ fn card(device: Object) -> str needs { Metal } {
 }
 
 /// Wait only before overwriting a buffer the GPU may still be reading.
-fn Upload.finish(mut slot: Upload) -> bool needs { Metal } {
+fn Upload.finish(mut slot: Upload, mut report: gfx.Report) -> bool needs { Metal } {
     let .Some(commands) = slot.pending else { return true }
     slot.pending = .None
-    Metal.wait(commands)
-    let ok = Metal.status(commands) == COMPLETED
-    // Seconds.
-    slot.gpu_ms = if ok { .Some(((Metal.ended(commands) - Metal.started(commands)) * 1000.0).to_f32()) } else { .None }
+    let ok = slot.work.finish(commands, mut report)
     Metal.release(commands)
     ok
 }
 
+fn Upload.begin(mut slot: Upload, mut report: gfx.Report, detailed: bool) -> bool needs { Metal } {
+    if !slot.finish(mut report) { return false }
+    slot.work = Work { counts: slot.work.counts, detailed }
+    true
+}
+
 fn Presenter.wait(mut p: Presenter) -> gfx.Completion needs { Metal } {
     let result: gfx.Completion = .Complete
-    for slot in mut p.uploads { if !slot.finish() { result = .Lost } }
+    for i in [p.next, 1 - p.next] { if !p.uploads[i].finish(mut p.last) { result = .Lost } }
     result
 }
 
 pub fn Presenter.close(move p: Presenter) needs { Metal } {
     p.stop()
+    let _ = p.wait()
     let Presenter { layer, memory, device, queue, uploads, draw, .. } = p
-    for slot in mut uploads {
-        let _ = slot.finish()
+    for slot in uploads {
+        drop(slot.work.counts)
         if slot.buffer is .Some(buffer) { Metal.release(buffer) }
     }
     draw.release()
@@ -295,7 +299,6 @@ fn transfer(width: u32, height: u32, pixels: u64, limit: u64) -> Option<Transfer
 }
 
 priv fn Upload.stage(mut slot: Upload, device: Object, pixels: [u32], bytes: u64) -> Option<Object> needs { Metal } {
-    if !slot.finish() { return .None }
     if bytes != slot.bytes {
         let buffer = Metal.buffer(device, bytes, WRITE_COMBINED) ?? return .None
         if slot.buffer is .Some(old) { Metal.release(old) }
@@ -316,6 +319,7 @@ pub fn Presenter.present(mut p: Presenter, pixels: [u32], width: u32, height: u3
     let pool = Metal.pool()
     defer Metal.drain(pool)
     let i = p.next
+    if !p.uploads[i].begin(mut p.last, false) { return false }
     let buffer = p.uploads[i].stage(p.device, pixels, frame.bytes) ?? return false
     let .Some((drawable, texture)) = p.acquire(width, height) else { return false }
     let commands = Metal.commands(p.queue) ?? return false
@@ -342,6 +346,7 @@ fn Presenter.acquire(mut p: Presenter, width: u32, height: u32) -> Option<(Objec
 
 fn Presenter.submit(mut p: Presenter, commands: Object, drawable: Option<Object>) needs { Metal } {
     if drawable is .Some(d) { Metal.present(commands, d) }
+    p.uploads[p.next].work.submit()
     Metal.commit(commands)
     p.uploads[p.next].pending = .Some(Metal.retain(commands))
     p.next = 1 - p.next
@@ -352,7 +357,7 @@ fn Presenter.readback(mut p: Presenter, mut out: [u8]) -> gfx.Readback needs { M
     let texture = p.memory ?? return .Unavailable
     let frame = transfer(p.width, p.height, p.width.to_u64() * p.height.to_u64(), p.limit) ?? return .Unavailable
     if out.len() < frame.bytes { return .Unavailable }
-    if !p.uploads[1 - p.next].finish() { fail gfx.Lost {} }
+    if p.wait() == .Lost { fail gfx.Lost {} }
     let pool = Metal.pool()
     defer Metal.drain(pool)
     let buffer = Metal.buffer(p.device, frame.bytes, 0) ?? fail gfx.Lost {}

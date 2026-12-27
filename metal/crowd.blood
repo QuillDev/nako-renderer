@@ -47,32 +47,58 @@ fn Stage.load_spots(mut s: Stage, device: Object, slot: u64, from: u64, spots: [
     true
 }
 
-fn picker(device: Object, source: str, name: str) -> Option<Object> needs { Metal } {
-    let library = compile(device, source) ?? return .None
-    defer Metal.release(library)
+fn picker(device: Object, library: Object, name: str) -> Option<Object> needs { Metal } {
     let run = Metal.function(library, text(name)) ?? return .None
     defer Metal.release(run)
     Metal.compute_pipeline(device, run, 0)
 }
-fn Stage.prepare_pickers(mut s: Stage, device: Object) -> bool needs { Metal } {
-    let names: [(str, str); 4] = [(CULL_SOURCE, "cull"), (DEPTH_SOURCE, "depth_first"), (DEPTH_SOURCE, "depth_next"), (DEPTH_SOURCE, "depth_single")]
-    for i in 0..names.len() {
-        if s.pickers[i].is_none() { s.pickers[i] = picker(device, names[i].0, names[i].1) }
-        if s.pickers[i].is_none() { return false }
+
+/// Try the optional depth kernels once per device, not once per frame.
+priv fn Stage.prepare_depth(mut s: Stage, device: Object) -> bool needs { Metal } {
+    if !s.tried_depth {
+        s.tried_depth = true
+        let library = compile(device, DEPTH_SOURCE) ?? return false
+        defer Metal.release(library)
+        s.pickers[1] = picker(device, library, "depth_first")
+        s.pickers[2] = picker(device, library, "depth_next")
+        s.pickers[3] = picker(device, library, "depth_single")
+    }
+    if s.pickers[s.first_depth()].is_none() || s.pickers[2].is_none() { return false }
+    let (wide, high, all) = (s.w.to_u64(), s.h.to_u64(), 0u64)
+    while wide > 1 || high > 1 || all == 0 { wide = (wide + 1) / 2; high = (high + 1) / 2; all += wide * high }
+    let bytes = all * 4
+    if s.deep_bytes >= bytes { return true }
+    if bytes > Metal.limit(device) { return false }
+    let buffer = Metal.buffer(device, bytes, 32) ?? return false
+    drop(s.deep)
+    s.deep = .Some(buffer)
+    s.deep_bytes = bytes
+    true
+}
+
+/// Keep picking by view and detail if a depth pipeline or its buffer is unavailable.
+fn Stage.prepare_pickers(mut s: Stage, device: Object, scene: gfx.Scene) -> bool needs { Metal } {
+    if s.pickers[0].is_none() {
+        let library = compile(device, CULL_SOURCE) ?? return false
+        defer Metal.release(library)
+        s.pickers[0] = picker(device, library, "cull")
+        if s.pickers[0].is_none() { return false }
+    }
+    if !s.crowds.is_empty() && scene.crowds.any({ d => s.crowds[d.crowd].count >= gfx.WORTH_HIDING }) {
+        s.hides = s.prepare_depth(device)
+    }
+    // The one-pass kernel still requires a binding but never reads it.
+    if s.deep.is_none() {
+        s.deep = .Some(Metal.buffer(device, 4, 32) ?? return false)
+        s.deep_bytes = 4
     }
     true
 }
 
-/// Whether this scene has a crowd big enough to look for what hides it.
-fn Stage.hides(s: Stage, scene: gfx.Scene) -> bool {
-    if s.crowds.is_empty() { return false }
-    for d in scene.crowds { if s.crowds[d.crowd].count >= gfx.WORTH_HIDING { return true } }
-    false
-}
+priv fn Stage.first_depth(s: Stage) -> u64 { if s.samples == 1 { 3 } else { 1 } }
 
 /// Picks who shows, after sending what changed. `turn` is what `late` means in `cull.wgsl`.
 fn Stage.pick(mut s: Stage, device: Object, commands: Object, scene: gfx.Scene, turn: u32) -> bool needs { Metal } {
-    if scene.crowds.is_empty() || s.crowds.is_empty() || s.shapes.is_empty() { return true }
     let run = s.pickers[0] ?? return false
     let deep = s.deep ?? return false
     let copy = Metal.encoder(commands) ?? return false
@@ -122,7 +148,7 @@ fn Stage.pick(mut s: Stage, device: Object, commands: Object, scene: gfx.Scene, 
 
 /// Works out the farthest depth in ever bigger blocks of what is drawn so far.
 fn Stage.sum_depth(s: Stage, commands: Object) -> bool needs { Metal } {
-    let (.Some(first), .Some(next)) = (s.pickers[if s.samples == 1 { 3u64 } else { 1u64 }], s.pickers[2]) else { return false }
+    let (.Some(first), .Some(next)) = (s.pickers[s.first_depth()], s.pickers[2]) else { return false }
     let (.Some(deep), .Some(drawn)) = (s.deep, s.depth) else { return false }
     let encoder = Metal.compute(commands) ?? return false
     let (wide, high, source, start) = (s.w, s.h, 0u32, 0u32)
@@ -144,9 +170,10 @@ fn Stage.sum_depth(s: Stage, commands: Object) -> bool needs { Metal } {
     true
 }
 
-fn Stage.draw_crowds(s: Stage, encoder: Object, scene: gfx.Scene, kind: u64, textures: [Option<Object>], white: Object) needs { Metal } {
-    if scene.crowds.is_empty() || s.crowds.is_empty() || s.shapes.is_empty() { return }
-    let .Some(pipeline) = s.pipelines[2 + kind] else { return }
+fn Stage.draw_crowds(s: Stage, encoder: Object, scene: gfx.Scene, kind: u64, textures: [Option<Object>], white: Object) -> u64 needs { Metal } {
+    if scene.crowds.is_empty() || s.crowds.is_empty() || s.shapes.is_empty() { return 0 }
+    let .Some(pipeline) = s.pipelines[2 + kind] else { return 0 }
+    let calls = 0u64
     Metal.select_pipeline(encoder, pipeline)
     for d in scene.crowds {
         let (.Some(spots), .Some(picked)) = (s.crowds[d.crowd].spots, s.crowds[d.crowd].picked) else { continue }
@@ -164,7 +191,9 @@ fn Stage.draw_crowds(s: Stage, encoder: Object, scene: gfx.Scene, kind: u64, tex
             let .Some(shape) = s.shapes[d.details[k].mesh] else { continue }
             Metal.verts(encoder, shape.points, 0, POINTS_SLOT)
             Metal.verts(encoder, picked, AT_SHOWN + k * count * 4, PICKED_SLOT)
+            calls += 1
             Metal.draw_picked(encoder, 3, 1, shape.indices, 0, picked, k * CALL)
         }
     }
+    calls
 }
