@@ -1,26 +1,8 @@
-/// Native drawing and input, plus a Windows adapter for Blood’s ui.
+/// Portable drawing commands, graphics backends and an offscreen benchmark.
 Workspace {
-    members: ["pkg/ui/tokens", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui", "pkg/ui/render_plan", "pkg/ui/authority", "pkg/abi", "paint", "x11", "android", "touch", "host", "counter", "gallery", "check",
-        "recovery",
-        "gfx",
-        "paths",
-        "bench",
-        "vulkan",
-        "webgl",
-        "browser",
-        "presenter",
-        "desktop",
-        "input",
-        "x11_input",
-        "x11_vulkan",
-        "android_input",
-        "android_vulkan",
-        "win32",
-        "win32_vulkan",
-        "x11_text",
-        "metal",
-        "metal_frame",
-        "appkit",
+    members: [
+        "gfx", "paint", "paths", "presenter", "recovery", "bench",
+        "vulkan", "metal", "metal_frame", "browser", "webgl",
     ]
     toolchain: "0.0.24"
 }

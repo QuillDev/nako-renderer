@@ -16,6 +16,8 @@ One portable 2D and 3D drawing API for [Blood](https://github.com/anomalyco/bloo
 | `webgl` | WebGL 2 in browsers |
 | `gfx`, `paint` | CPU software renderer (no driver required) |
 
+The renderer draws to surfaces supplied by the caller. Window creation, input and the application lifecycle live in [Nako Native](https://github.com/QuillDev/nako-native/tree/main/window). In an existing Native workspace, change host package paths from `renderer/` to `window/`; drawing package paths stay the same.
+
 ## Quick example
 
 Pick a backend at your app's entry point; your drawing code stays backend-agnostic:
@@ -72,11 +74,6 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | `Renderer.readback` on `Memory` and `Fastest` | Tested, software driver | Tested under Wine, software driver | Written | Written | Tested in Chrome, software driver, also on `Canvas` | Tested on Linux |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written, with view-only culling if depth is unavailable | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
 | Leaving out the backs of `closed` crowds | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Draws them |
-
-| Android renderer | Vulkan | CPU |
-|---|---|---|
-| `transparent`: see-through fills over another surface | Tested in the emulator, software driver | Tested in the emulator |
-| Redrawing only what changed | Not supported | Tested in the emulator, opaque window only |
 
 | Browser renderer | WebGPU | Canvas 2D |
 |---|---|---|
