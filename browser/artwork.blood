@@ -1,0 +1,112 @@
+namespace browser
+
+/// UI text lane, in the same order as the incoming frame (before band sorting).
+@repr(C, nopad) @derive(abi.C, Copy)
+pub struct Run {
+    rect: [f32; 4], clip: [f32; 4], offset: u32, length: u32, size: u16, face: u8, flags: u8
+    rgba: [u8; 4], shift: [f32; 2], loose: f32, fade: f32
+}
+
+@derive(Copy)
+pub struct Lettering { weight: u32 = 400, cap: f32 = 0.7, snap_left: bool = true }
+
+/// Text measurement, decoded images and path rasterization belong to the browser.
+@derive(abi.C)
+pub extern service Art {
+    fn begin(i: u32, x: f32, y: f32) = "browser_art_begin"
+    fn measure(text: [u8], face: u32, size: f32, weight: u32) -> f32 = "browser_art_measure"
+    fn label(x: f32, y: f32, anchor: u32) = "browser_art_label"
+    fn path(data: [u8], sx: f32, sy: f32, width: f32, on: f32, off: f32) = "browser_art_path"
+    fn source(key: [u8], width: f32) -> u32 = "browser_art_source"
+    fn height() -> u32 = "browser_art_height"
+    fn patch(@ptr src: [f32], @ptr dst: [f32], weight: u32, smooth: u32) = "browser_art_patch"
+    fn mix(w: f32, h: f32, cols: u32, rows: u32) = "browser_art_mix"
+}
+
+fn layer(key: str, w: f32, h: f32, pixels: f32, sizing: gfx.Sizing, weight: u8, smooth: u32) -> bool needs { Art } {
+    let width = Art.source(std.bytes.of_str(key), pixels)
+    if width == 0 { return false }
+    for p in gfx.patches(width.to_f32(), Art.height().to_f32(), w, h, sizing) {
+        Art.patch(p.src, p.dst, weight.to_u32(), smooth)
+    }
+    true
+}
+
+fn picture(data: str, w: f32, h: f32, scale: f32) needs { Art } {
+    let parts = data.split("|")
+    if parts.len() < 2 { return }
+    let pixels = w * scale
+    if parts[0].starts_with("mix:") {
+        let cols = std.f32.max(1.0, std.f32.round(pixels))
+        let rows = std.f32.max(1.0, std.f32.round(h * scale))
+        if cols > 16384.0 || rows > 16384.0 { return }
+        let layers: Vec<(str, u8)> = []
+        let left = 255u8
+        for i in 0..parts.len() - 1 {
+            let s = parts[i]
+            if !s.starts_with("mix:") { return }
+            let pair = s[4..s.len()].split_once(":") ?? return
+            let weight = std.num.parse_u8(pair.before) ?? return
+            if weight > left { return }
+            left -= weight
+            if weight > 0 { layers.push((pair.after.clone(), weight)) }
+        }
+        Art.mix(w, h, cols.to_u32(), rows.to_u32())
+        for item in layers {
+            let _ = layer(item.0, cols, rows, pixels, .Fit, item.1, 0)
+        }
+        return
+    }
+    for i in 0..parts.len() - 1 {
+        let s = parts[i]
+        if s.is_empty() { continue }
+        let ok = if s.starts_with("slice:") {
+            let pair = s[6..s.len()].split_once(":") ?? return
+            let d = std.num.parse_f32(pair.before) ?? return
+            layer(pair.after, w, h, pixels, .Slice(d), 255, 0)
+        } else if s.starts_with("fit:") { layer(s[4..s.len()], w, h, pixels, .Fit, 255, 0) }
+        else if s.starts_with("cover:") { layer(s[6..s.len()], w, h, pixels, .Cover, 255, 0) }
+        else if s.starts_with("pixel:") { layer(s[6..s.len()], w, h, pixels, .Stretch, 255, 0) }
+        else { layer(s, w, h, pixels, .Stretch, 255, 1) }
+        if ok { return }
+    }
+}
+
+fn path(data: str) needs { Art } {
+    let parts = data.split("|")
+    if parts.len() != 3 { return }
+    let width = std.num.parse_f32(parts[0]) ?? return
+    let dash = parts[1].split(" ")
+    let on = if dash.len() == 2 { std.num.parse_f32(dash[0]) ?? return } else { 0.0f32 }
+    let off = if dash.len() == 2 { std.num.parse_f32(dash[1]) ?? return } else { 0.0f32 }
+    if width > 0.0 && on >= 0.0 && off >= 0.0 && std.f32.is_finite(width + on + off) {
+        Art.path(std.bytes.of_str(parts[2]), 1.0, 1.0, width, on, off)
+    }
+}
+
+/// Opt-in single-line UI runs. Provide cap height as a fraction of each face's em.
+pub fn artwork(runs: [Run], text: [u8], scale: f32, styles: [Lettering]) needs { Art } {
+    for i in 0..runs.len() {
+        let r = runs[i]
+        let (from, n) = (r.offset.to_u64(), r.length.to_u64())
+        if r.rgba[3] == 0 || n == 0 || from + n > text.len() { continue }
+        let (x, y) = (r.rect[0] + r.shift[0], r.rect[1] + r.shift[1])
+        let (w, h) = (r.rect[2], r.rect[3])
+        let s = std.text.from_utf8_slice(text[from..from + n]) ?? continue
+        Art.begin(i.to_u32(), x, y)
+        if r.face == 15 && s.starts_with("\u{e000}") {
+            if w > 0.0 && h > 0.0 { picture(s[3..n], w, h, scale) }
+        } else if s.starts_with("\u{e001}") { path(s[3..n]) }
+        else if s.starts_with("\u{e002}") { Art.path(text[from + 3..from + n], w / 24.0, h / 24.0, 2.0, 0.0, 0.0) }
+        else {
+            let face = r.face.to_u64()
+            let style = if face < styles.len() { styles[face] } else { Lettering {} }
+            let size = r.size.to_f32() / 16.0
+            let align = r.flags & 3
+            let width = Art.measure(text[from..from + n], r.face.to_u32(), size, style.weight)
+            let (left, baseline) = gfx.pixel_origin([x, y, w, h], width, size * style.cap, align, scale)
+            if style.snap_left { Art.label(left, baseline, 0) }
+            else { Art.label(x + w * align.to_f32() * 0.5, baseline, align.to_u32()) }
+        }
+    }
+}

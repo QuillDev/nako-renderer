@@ -44,6 +44,48 @@ function shape(text, f) {
   }
 }
 
+// UI artwork can be much larger than the glyph atlas. Rasterize each band at
+// device resolution and insert it at its original position in the image lane.
+function bands(f, device, pictureGroup, nearest, pool, w, h, scale) {
+  const runs = f.steps.filter(([kind]) => kind === 'run')
+  const bytes = new Uint8Array(f.image.bytes.length + runs.length * STRIDE.image)
+  bytes.set(f.image.bytes)
+  let at = f.image.bytes.length
+  const width = Math.round(w * scale), height = Math.round(h * scale)
+  while (pool.length > runs.length) pool.pop().texture.destroy()
+  if (runs.length && (pool[0]?.texture.width !== width || pool[0].texture.height !== height)) {
+    while (pool.length) pool.pop().texture.destroy()
+  }
+  let index = 0
+  for (const step of runs) {
+    const [, start, count] = step
+    let surface = pool[index]
+    if (!surface) {
+      const texture = device.createTexture({ size: [width, height], format: 'rgba8unorm-srgb',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT })
+      const ctx = pool[0]?.ctx ?? new OffscreenCanvas(width, height).getContext('2d')
+      surface = pool[index] = { ctx, texture, group: pictureGroup(texture, nearest) }
+    }
+    index++
+    const { ctx, texture } = surface
+    ctx.resetTransform()
+    ctx.clearRect(0, 0, width, height)
+    ctx.scale(scale, scale)
+    for (let i = start; i < start + count; i++) {
+      ctx.save(); f.paint(ctx, f, i); ctx.restore()
+    }
+    device.queue.copyExternalImageToTexture({ source: ctx.canvas }, { texture }, [width, height])
+    const rect = new Float32Array(bytes.buffer, at, 12)
+    rect.set([0, 0, w, h]); rect.set([0, 0, 1, 1], 8)
+    new Uint16Array(bytes.buffer, at + 48, 4).fill(half(1))
+    step.splice(0, 3, 'image', at / STRIDE.image, 1, null, surface.group)
+    at += STRIDE.image
+  }
+  f.image = { bytes }
+  f.glyph = { bytes: new Uint8Array() }
+  f.clip = { bytes: new Float32Array(f.clips) }
+}
+
 // Frames blend in linear light, but the page blends encoded colors. Encode each color before its alpha is applied.
 const PAGE = `
 @group(0) @binding(0) var frame: texture_2d<f32>;
@@ -113,8 +155,8 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
   const colors = device.createTexture({ size: [COLORS, COLORS], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
   const nearest = device.createSampler(), smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
   const uniforms = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
-  const buffers = {}, images = new Map()
-  const pictureGroup = texture => device.createBindGroup({ layout: imageLayout, entries: [{ binding: 0, resource: texture.createView() }, { binding: 1, resource: smooth }] })
+  const buffers = {}, images = new Map(), layers = []
+  const pictureGroup = (texture, sampler = smooth) => device.createBindGroup({ layout: imageLayout, entries: [{ binding: 0, resource: texture.createView() }, { binding: 1, resource: sampler }] })
   let group = null, nextImage = 1, submitted = 0, completed = 0, failed = false
   function upload(name, bytes) {
     if (!buffers[name] || buffers[name].size < bytes.byteLength) {
@@ -138,11 +180,11 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
   function drawFlat(encoder, shown, clearValue, f) {
     const pass = encoder.beginRenderPass({ ...clock?.pass(SHOW), colorAttachments: [{ view: shown, loadOp: 'clear', storeOp: 'store', clearValue }] })
     pass.setBindGroup(0, group)
-    for (const [kind, first, many, id] of f.steps) {
+    for (const [kind, first, many, id, band] of f.steps) {
       if (kind === 'image') {
-        const image = images.get(id)
-        if (!image) continue
-        pass.setBindGroup(1, image.group)
+        const picture = band ?? images.get(id)?.group
+        if (!picture) continue
+        pass.setBindGroup(1, picture)
       }
       pass.setPipeline(pipes[kind])
       pass.draw(kind === 'tri' ? 3 : 6, many, 0, first)
@@ -175,6 +217,7 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
     scenes?.reset()
     for (const image of images.values()) image.texture.destroy()
     images.clear()
+    while (layers.length) layers.pop().texture.destroy()
   }
   return {
     text, reset, scenes,
@@ -238,7 +281,8 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
     release(id) { images.get(id)?.texture.destroy(); images.delete(id) },
 
     submit(f, w, h, scale, clear, done) {
-      if (f.run) {
+      if (f.paint) bands(f, device, pictureGroup, nearest, layers, w, h, scale)
+      else if (f.run) {
         text.scale(scale)
         shape(text, f)
       }

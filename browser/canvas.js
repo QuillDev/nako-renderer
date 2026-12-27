@@ -120,7 +120,8 @@ export function createCanvas(canvas, pictures, transparent = false) {
           if (lane === 'quad') { quad(p, v.getUint32(p + 36, true)); continue }
           ctx.save()
           if (kind === 'run') {
-            text.run(v, p, f.text, clips, f.clipCount)
+            if (f.paint) f.paint(ctx, f, i)
+            else text.run(v, p, f.text, clips, f.clipCount)
           } else {
             let ix
             if (kind === 'image') {

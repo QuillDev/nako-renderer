@@ -1,0 +1,92 @@
+/// SVG paths lower to ordinary frame strokes. No parser or extra dependencies in gfx.
+namespace paths
+
+@derive(Copy)
+pub struct Pen {
+    ink: simd<f16, 4>
+    width: f32 = 2.0
+    origin: [f32; 2] = [0.0, 0.0]
+    scale: [f32; 2] = [1.0, 1.0]
+    dash: [f32; 2] = [0.0, 0.0]
+}
+
+@derive(Copy)
+struct Point { x: f32, y: f32 }
+fn mid(a: Point, b: Point) -> Point { Point { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 } }
+fn Pen.point(p: Pen, x: f64, y: f64) -> Point { Point { x: p.origin[0] + p.scale[0] * x.to_f32(), y: p.origin[1] + p.scale[1] * y.to_f32() } }
+struct Line { pen: Pen, pieces: Vec<paint.Stroke> = [], phase: f32 = 0.0 }
+
+/// Keep dash phase across corners, resetting at each moveto.
+fn Line.add(mut l: Line, a: Point, b: Point) -> bool {
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    let length = std.f32.sqrt(dx * dx + dy * dy)
+    if !std.f32.is_finite(length) { return false }
+    let dash = l.pen.dash
+    let period = dash[0] + dash[1]
+    let dashed = dash[0] > 0.0 && dash[1] > 0.0
+    let at = 0.0f32
+    while at < length {
+        let show = !dashed || l.phase < dash[0]
+        let end = if dashed { std.f32.min(length, at + ((if show { dash[0] } else { period }) - l.phase)) } else { length }
+        if end <= at || l.pieces.len() == gfx.MOST_STROKES { return false }
+        if show {
+            let x = a.x + dx * (at / length)
+            let y = a.y + dy * (at / length)
+            let u = a.x + dx * (end / length)
+            let v = a.y + dy * (end / length)
+            l.pieces.push(paint.Stroke {
+                ctrl: std.simd.f32x4.from_array([x, y, (x + u) * 0.5, (y + v) * 0.5])
+                end_w: std.simd.f32x4.from_array([u, v, l.pen.width * 0.5, end - at])
+                arc: std.simd.f32x4.from_array([0.0, 1.0, 0.0, 0.0]).to_f16()
+                ink: l.pen.ink, caps: if dashed { 0 } else { 1 }
+            })
+        }
+        if dashed {
+            if end < length { l.phase = if show { dash[0] } else { 0.0 } }
+            else { l.phase += end - at; if l.phase >= period { l.phase = 0.0 } }
+        }
+        at = end
+    }
+    true
+}
+
+fn bend(a: Point, b: Point, c: Point) -> f32 {
+    std.f32.max(std.f32.abs(a.x - 2.0 * b.x + c.x), std.f32.abs(a.y - 2.0 * b.y + c.y))
+}
+fn Line.curve(mut l: Line, a: Point, b: Point, c: Point, d: Point, depth: u32) -> bool {
+    if depth == 10 || (bend(a, b, c) < 0.15 && bend(b, c, d) < 0.15) { return l.add(a, d) }
+    let (ab, bc, cd) = (mid(a, b), mid(b, c), mid(c, d))
+    let (left, right) = (mid(ab, bc), mid(bc, cd))
+    let split = mid(left, right)
+    l.curve(a, ab, left, split, depth + 1) && l.curve(split, right, cd, d, depth + 1)
+}
+fn third(a: Point, b: Point) -> Point { Point { x: (a.x + b.x * 2.0) / 3.0, y: (a.y + b.y * 2.0) / 3.0 } }
+
+pub fn stroke(mut frame: gfx.Frame, path: str, pen: Pen, clip: paint.Clip) -> bool {
+    if !(pen.width > 0.0) || pen.dash[0] < 0.0 || pen.dash[1] < 0.0 || !std.f32.is_finite(pen.width + pen.dash[0] + pen.dash[1]) { return false }
+    let buf = svg.path_buf_new(16)
+    svg.parse_path_d(std.bytes.of_str(path), svg.Span { start: 0, end: path.len() }, mut buf)
+    let line = Line { pen }
+    let start = pen.point(0.0, 0.0)
+    let at = start
+    for cmd in buf.cmds {
+        match cmd {
+            .Move { x, y } => { start = pen.point(x, y); at = start; line.phase = 0.0 }
+            .Close => { if !line.add(at, start) { return false }; at = start }
+            .Line { x, y } => { let end = pen.point(x, y); if !line.add(at, end) { return false }; at = end }
+            .Quad { cx, cy, x, y } => {
+                let (c, end) = (pen.point(cx, cy), pen.point(x, y))
+                if !line.curve(at, third(at, c), third(end, c), end, 0) { return false }
+                at = end
+            }
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => {
+                let end = pen.point(x, y)
+                if !line.curve(at, pen.point(c1x, c1y), pen.point(c2x, c2y), end, 0) { return false }
+                at = end
+            }
+        }
+    }
+    if frame.strokes().len() + line.pieces.len() > gfx.MOST_STROKES { return false }
+    for piece in line.pieces { if !frame.stroke(piece, clip) { return false } }
+    true
+}
