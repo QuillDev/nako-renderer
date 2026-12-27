@@ -63,15 +63,15 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | Cel shading and outlines | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Meshes bent by joints | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Smoothed 3D edges | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Not supported |
-| Crowds: many things with one mesh | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
-| `Renderer.report`: card, GPU time and what was drawn | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Names the CPU only |
+| Crowds: many things with one mesh | Tested, software driver | Written | Written | Tested on Apple M5 Pro | Tested in Chrome, software driver | Tested on Linux |
+| `Renderer.report`: card, GPU time and what was drawn | Tested, software driver | Written | Written | Tested on Apple M5 Pro | Tested in Chrome, software driver | Names the CPU only |
 | `Report.passes`: GPU time by part | Tested, software driver | Written | Written | Written, with `is_slowed` when passes split | Tested in Chrome, software driver | Not supported |
 | `gfx.Trace`: time by part on the CPU | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Written |
 | `Report.is_rough`: GPU time without a GPU timer | Not needed | Not needed | Not needed | Not needed | Tested in Chrome with the timer hidden, software driver | Not supported |
 | `Driver.available` and `Renderer.pending` | Tested, software driver | Tested under Wine, software driver | Written | Written | Tested in Chrome, software driver | Tested on Linux and under Wine, immediate |
-| `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, including context loss | Tested on Linux, immediate |
+| `Renderer.wait` | Tested, software driver | Written | Written | Tested on Apple M5 Pro | Tested in Chrome, software driver, including context loss | Tested on Linux, immediate |
 | Scenes without `smooth` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Always rough |
-| `Renderer.readback` on `Memory` and `Fastest` | Tested, software driver | Tested under Wine, software driver | Written | Written | Tested in Chrome, software driver, also on `Canvas` | Tested on Linux |
+| `Renderer.readback` on `Memory` and `Fastest` | Tested, software driver | Tested under Wine, software driver | Written | Tested on Apple M5 Pro | Tested in Chrome, software driver, also on `Canvas` | Tested on Linux |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written, with view-only culling if depth is unavailable | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
 | Leaving out the backs of `closed` crowds | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Draws them |
 

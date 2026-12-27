@@ -3,7 +3,7 @@ Package {
     name: "bench"
     version: "0.1.0"
     entry: "bench.main"
-    caps: [.Stdio, .Env]
-    deps: [ Dep { name: "gfx" }, Dep { name: "paint" }, Dep { name: "vulkan", allow_ffi: true } ]
-    ffi: Ffi {}
+    caps: [.Stdio, .Env, .Fs]
+    deps: [ Dep { name: "gfx" }, Dep { name: "paint" }, Dep { name: "vulkan", allow_ffi: true }, Dep { name: "metal", allow_ffi: true }, Dep { name: "image", source: .Blood } ]
+    ffi: Ffi { macos: Link { frameworks: ["Foundation", "Metal", "QuartzCore"], libs: ["objc"] } }
 }
