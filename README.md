@@ -58,6 +58,7 @@ fn run() needs { gfx.Driver } {
 | Android renderer | Vulkan | CPU |
 |---|---|---|
 | `transparent`: see-through fills over another surface | Tested in the emulator, software driver | Tested in the emulator |
+| Redrawing only what changed | Not supported | Tested in the emulator, opaque window only |
 
 | Browser renderer | WebGPU | Canvas 2D |
 |---|---|---|

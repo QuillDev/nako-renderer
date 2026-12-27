@@ -10,6 +10,9 @@ const SLOTS: u64 = PICTURES + OUTSIDE
 pub struct Resources {
     priv pictures: Vec<paint.Bitmap>
     priv updates: Vec<u64> = []
+    /// Counts uploads, so a changed picture or letter is drawn again.
+    priv versions: Vec<u64>
+    priv mask_version: u64 = 0
     priv mask: Vec<u8> = []
     priv changed: bool = false
     priv meshes: Vec<Mesh>
@@ -21,9 +24,10 @@ pub struct Resources {
 @derive(Copy)
 pub struct CrowdUpdate { crowd: u64, from: u64 = 0, to: u64 = 0, whole: bool = false }
 pub fn Resources.new() -> Resources {
-    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, meshes: Vec.from_fn<Mesh>(MESHES) { _ => Mesh {} }, crowds: Vec.from_fn<Vec<Spot>>(CROWDS) { _ => [] } }
+    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, versions: Vec.filled(SLOTS, 0), meshes: Vec.from_fn<Mesh>(MESHES) { _ => Mesh {} }, crowds: Vec.from_fn<Vec<Spot>>(CROWDS) { _ => [] } }
 }
 fn Resources.mark(mut r: Resources, slot: u64) {
+    r.versions[slot] += 1
     for i in r.updates { if i == slot { return } }
     r.updates.push(slot)
 }
@@ -69,6 +73,7 @@ pub fn Resources.respot(mut r: Resources, slot: u64, from: u64, spots: [Spot]) -
 pub fn Resources.atlas(mut r: Resources, move mask: Vec<u8>) -> bool {
     if mask.len() != ATLAS * ATLAS { return false }
     r.mask = move mask
+    r.mask_version += 1
     r.changed = true
     true
 }
