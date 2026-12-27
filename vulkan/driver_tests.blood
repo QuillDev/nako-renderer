@@ -1,13 +1,19 @@
 namespace vulkan
 
 test "rotating an Android surface keeps the new upright extent and inherited alpha" {
-    let portrait = swap_settings(true, 600, 840, 840, 600, 511, 8, 8) ?? (0, 0, 0, 0)
+    let portrait = swap_settings(true, false, 600, 840, 840, 600, 511, 8, 8) ?? (0, 0, 0, 0)
     assert portrait == (600, 840, 1, 8)
-    let landscape = swap_settings(true, 840, 600, 600, 840, 511, 2, 8) ?? (0, 0, 0, 0)
+    let landscape = swap_settings(true, false, 840, 600, 600, 840, 511, 2, 8) ?? (0, 0, 0, 0)
     assert landscape == (840, 600, 1, 8)
-    assert (try swap_settings(true, 840, 600, 600, 840, 2, 2, 8)).is_err()
-    let desktop = swap_settings(false, 840, 600, 640, 480, 1, 1, 9) ?? (0, 0, 0, 0)
+    assert (try swap_settings(true, false, 840, 600, 600, 840, 2, 2, 8)).is_err()
+    let desktop = swap_settings(false, false, 840, 600, 640, 480, 1, 1, 9) ?? (0, 0, 0, 0)
     assert desktop == (640, 480, 1, 1)
+}
+
+test "a transparent surface never settles for opaque" {
+    assert (swap_settings(true, true, 600, 840, 600, 840, 1, 1, 11) ?? (0, 0, 0, 0)) == (600, 840, 1, 2)
+    assert (swap_settings(true, true, 600, 840, 600, 840, 1, 1, 9) ?? (0, 0, 0, 0)) == (600, 840, 1, 8)
+    assert (try swap_settings(true, true, 600, 840, 600, 840, 1, 1, 1)).is_err()
 }
 
 test "use an offered sRGB format or leave drawing to the CPU" {
