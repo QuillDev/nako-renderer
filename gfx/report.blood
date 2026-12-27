@@ -16,6 +16,8 @@ pub struct Report {
     spots: Option<u64> = .None
     /// The parts of `gpu_ms` in order, where the renderer can tell them apart.
     passes: Vec<Pass> = []
+    /// Whether telling the parts apart made the frame slower than it is otherwise.
+    is_slowed: bool = false
     /// Whether `gpu_ms` was worked out from when frames came back, to within about 4 ms.
     is_rough: bool = false
     /// What the renderer itself did for the scene, when `detailed` was asked for before it.

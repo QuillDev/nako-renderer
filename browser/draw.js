@@ -43,7 +43,21 @@ function shape(text, f) {
   }
 }
 
-export function createWebGPU({ device, context, code, scenes: shaders, card }, pictures) {
+/** Where the scene goes on a canvas `wide` by `high`, when showing it pixel for pixel is all the frame does. */
+function straight(f, { slot, w, h, background }, clear, scaleX, scaleY, wide, high) {
+  const [[kind, first, many, id] = []] = f.steps
+  if (f.steps.length !== 1 || kind !== 'image' || many !== 1 || id !== slot) return null
+  const m = f.image.mem, at = first * STRIDE.image, floats = o => [0, 4, 8, 12].map(i => m.getFloat32(at + o + i, true))
+  const [x, y, width, height] = floats(0).map((v, i) => Math.round(v * (i % 2 ? scaleY : scaleX)))
+  const isWhole = width === w && height === h && floats(32).join() === '0,0,1,1' && [48, 50, 52, 54].every(o => m.getUint16(at + o, true) === 0x3c00)
+  const isCut = m.getUint32(at + 60, true) & 32 || floats(16).some(v => v)
+  if (!isWhole || isCut || x < 0 || y < 0 || x + w > wide || y + h > high || background[3] !== 1) return null
+  // One clear fills the scene and what is around it.
+  if ((w !== wide || h !== high) && background.some((v, i) => Math.abs(v - clear[i]) > 1e-4)) return null
+  return { x, y, wide, high }
+}
+
+export function createWebGPU({ device, context, code, scenes: shaders, smooths, card }, pictures) {
   device.onuncapturederror = e => console.error(e.error.message)
   const format = navigator.gpu.getPreferredCanvasFormat(), view = `${format}-srgb`
   context.configure({ device, format, viewFormats: [view], alphaMode: 'opaque' })
@@ -90,10 +104,24 @@ export function createWebGPU({ device, context, code, scenes: shaders, card }, p
     const texture = device.createTexture({ size: [1, 1], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
     device.queue.writeTexture({ texture }, new Uint8Array(4).fill(255), {}, [1, 1])
     const white = pictureGroup(texture)
-    scenes = createScenes(device, view, shaders, {
+    scenes = createScenes(device, view, format, shaders, {
       layout: imageLayout, picture: id => images.get(id)?.group ?? white,
       keep(id, texture) { images.set(id, { texture, group: pictureGroup(texture) }) },
     })
+  }
+  function drawFlat(encoder, shown, clearValue, f) {
+    const pass = encoder.beginRenderPass({ ...clock?.pass(PART.show), colorAttachments: [{ view: shown, loadOp: 'clear', storeOp: 'store', clearValue }] })
+    pass.setBindGroup(0, group)
+    for (const [kind, first, many, id] of f.steps) {
+      if (kind === 'image') {
+        const image = images.get(id)
+        if (!image) continue
+        pass.setBindGroup(1, image.group)
+      }
+      pass.setPipeline(pipes[kind])
+      pass.draw(kind === 'tri' ? 3 : 6, many, 0, first)
+    }
+    pass.end()
   }
   function reset() {
     scenes?.reset()
@@ -102,6 +130,8 @@ export function createWebGPU({ device, context, code, scenes: shaders, card }, p
   }
   return {
     text, reset, scenes,
+    /** Call this as a frame begins. What is asked for later counts from the next one. */
+    start() { clock?.start() },
     card: [card.description, card.device, `${card.vendor} ${card.architecture}`].find(s => s?.trim()) ?? '',
     report: detailed => clock.ask(detailed),
     busy: () => waiting > 1,
@@ -140,20 +170,12 @@ export function createWebGPU({ device, context, code, scenes: shaders, card }, p
       }
       const encoder = device.createCommandEncoder()
       clock?.begin()
-      if (scenes?.waits()) scenes.draw(encoder, clock)
       const clearValue = [linear(clear >>> 16 & 255), linear(clear >>> 8 & 255), linear(clear & 255), (clear >>> 24) / 255]
-      const pass = encoder.beginRenderPass({ ...clock?.pass(PART.show), colorAttachments: [{ view: context.getCurrentTexture().createView({ format: view }), loadOp: 'clear', storeOp: 'store', clearValue }] })
-      pass.setBindGroup(0, group)
-      for (const [kind, first, many, id] of f.steps) {
-        if (kind === 'image') {
-          const image = images.get(id)
-          if (!image) continue
-          pass.setBindGroup(1, image.group)
-        }
-        pass.setPipeline(pipes[kind])
-        pass.draw(kind === 'tri' ? 3 : 6, many, 0, first)
-      }
-      pass.end()
+      const canvas = context.getCurrentTexture(), shown = canvas.createView({ format: view })
+      const scene = scenes?.about()
+      const place = scene && smooths ? straight(f, scene, clearValue, canvas.width / w, canvas.height / h, canvas.width, canvas.height) : null
+      if (scene) scenes.draw(encoder, clock, place && { ...place, view: shown })
+      if (!place) drawFlat(encoder, shown, clearValue, f)
       clock?.end(encoder)
       device.queue.submit([encoder.finish()])
       clock?.sent()

@@ -457,7 +457,8 @@ fn Canvas.finish(mut r: Canvas) -> bool needs { Gl } fails { gfx.Lost } {
 }
 
 fn Canvas.report(mut r: Canvas, detailed: bool) -> gfx.Report needs { Gl } {
-    r.wants_detail = detailed
+    // `Driver.Traced` asks for the steps in every frame, whatever the app asks afterwards.
+    r.wants_detail = r.wants_detail || detailed
     let ms = Gl.gpu_ms(if detailed { 1 } else { 0 })
     let passes: Vec<gfx.Pass> = []
     if detailed { for i in 0..PASSES.len() { let part = Gl.pass_ms(i.to_u32()); if part >= 0.0 { passes.push(gfx.Pass { name: PASSES[i].clone(), ms: part }) } } }
