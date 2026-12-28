@@ -5,6 +5,7 @@ pub linear struct Renderer {
     priv output: Option<gfx.Renderer> = .None
     priv surface: paint.Surface
     priv resources: gfx.Resources
+    priv changes: gfx.Changes = gfx.Changes.new()
     priv cpu: bool = false
 }
 
@@ -38,20 +39,24 @@ pub fn Renderer.upload(mut r: Renderer, slot: u64, move picture: paint.Bitmap) -
     r.resources.upload(slot, move picture)
 }
 
+pub fn Renderer.patch(mut r: Renderer, slot: u64, rgba: [u8], w: u64, h: u64, bounds: [u64; 4]) -> bool {
+    r.resources.patch(slot, rgba, w, h, bounds)
+}
+
 pub fn Renderer.forget(mut r: Renderer, slot: u64) -> bool { r.resources.forget(slot) }
 pub fn Renderer.atlas(mut r: Renderer, move mask: Vec<u8>) -> bool { r.resources.atlas(move mask) }
 
 /// Draw in physical pixels. None means no frame was submitted.
 pub fn Renderer.present(mut r: Renderer, frame: gfx.Frame, width: u32, height: u32) -> Option<gfx.Backend> needs { gfx.Driver, metal.Metal } {
-    submit(mut r.output, frame, mut r.resources, mut r.surface, width, height, !r.cpu)
+    submit(mut r.output, frame, mut r.resources, mut r.changes, mut r.surface, width, height, !r.cpu)
 }
 
 priv fn submit(mut output: Option<gfx.Renderer>, frame: gfx.Frame, mut resources: gfx.Resources,
-    mut surface: paint.Surface, width: u32, height: u32, gpu: bool) -> Option<gfx.Backend> needs { gfx.Driver, metal.Metal } {
+    mut changes: gfx.Changes, mut surface: paint.Surface, width: u32, height: u32, gpu: bool) -> Option<gfx.Backend> needs { gfx.Driver, metal.Metal } {
     match move output {
         .None => { output = .None; .None }
         .Some(p) => {
-            let shown = metal.present(mut p, frame, mut resources, mut surface, width, height, gpu)
+            let shown = metal.present_retained(mut p, frame, mut resources, mut changes, mut surface, width, height, gpu)
             output = .Some(move p)
             shown
         }

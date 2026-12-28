@@ -12,6 +12,7 @@ pub struct Resources {
     priv updates: Vec<u64> = []
     /// Counts uploads, so a changed picture or letter is drawn again.
     priv versions: Vec<u64>
+    priv edits: Vec<Edit>
     priv mask_version: u64 = 0
     priv mask: Vec<u8> = []
     priv first_row: u64 = ATLAS
@@ -25,13 +26,31 @@ pub struct Resources {
 @derive(Copy)
 pub struct CrowdUpdate { crowd: u64, from: u64 = 0, to: u64 = 0, whole: bool = false }
 pub fn Resources.new() -> Resources {
-    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, versions: Vec.filled(SLOTS, 0), meshes: Vec.from_fn<Mesh>(MESHES) { _ => Mesh {} }, crowds: Vec.from_fn<Vec<Spot>>(CROWDS) { _ => [] } }
+    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, versions: Vec.filled(SLOTS, 0), edits: Vec.filled(SLOTS, Edit {}), meshes: Vec.from_fn<Mesh>(MESHES) { _ => Mesh {} }, crowds: Vec.from_fn<Vec<Spot>>(CROWDS) { _ => [] } }
 }
 fn Resources.mark(mut r: Resources, slot: u64) {
     r.versions[slot] += 1
     for i in r.updates { if i == slot { return } }
     r.updates.push(slot)
 }
+@derive(Copy)
+priv struct Edit { serial: u64 = 0, bounds: [u64; 4] = [0; 4] }
+
+/// The source is the complete canvas. Copy only the half-open rectangle, retaining
+/// a complete picture for fresh devices and drivers that upload whole textures.
+pub fn Resources.patch(mut r: Resources, slot: u64, rgba: [u8], w: u64, h: u64, bounds: [u64; 4]) -> bool {
+    if slot >= SLOTS || w != r.pictures[slot].w || h != r.pictures[slot].h || rgba.len() != w * h * 4 { return false }
+    let (x, y, right, bottom) = (bounds[0], bounds[1], bounds[2], bounds[3])
+    if x >= right || y >= bottom || right > w || bottom > h { return false }
+    for row in y..bottom {
+        let at = (row * w + x) * 4
+        r.pictures[slot].px.copy_from_slice(at, rgba, at, (right - x) * 4)
+    }
+    r.edits[slot] = Edit { serial: r.edits[slot].serial + 1, bounds }
+    if !r.updates.contains(slot) { r.updates.push(slot) }
+    true
+}
+
 /// Replace a picture, returning its previous contents so a rejected upload can be undone.
 pub fn Resources.replace_picture(mut r: Resources, slot: u64, move b: paint.Bitmap) -> Option<paint.Bitmap> {
     if slot >= SLOTS || b.w == 0 || b.h == 0 || b.w > 16_384 || b.h > 16_384 || b.px.len() != b.w * b.h * 4 { return .None }

@@ -6,6 +6,7 @@ pub linear struct Presenter {
     priv software: paint.Surface
     priv retry: recovery.Policy
     priv resources: gfx.Resources
+    priv changes: gfx.Changes = gfx.Changes.new()
     priv cpu: bool = false
 }
 
@@ -33,6 +34,10 @@ pub fn Presenter.upload(mut p: Presenter, slot: u64, move picture: paint.Bitmap)
     p.resources.upload(slot, move picture)
 }
 
+pub fn Presenter.patch(mut p: Presenter, slot: u64, rgba: [u8], w: u64, h: u64, bounds: [u64; 4]) -> bool {
+    p.resources.patch(slot, rgba, w, h, bounds)
+}
+
 pub fn Presenter.forget(mut p: Presenter, slot: u64) -> bool { p.resources.forget(slot) }
 
 /// Keep a mesh for scenes across device loss. An empty one frees the slot.
@@ -50,6 +55,9 @@ pub fn Presenter.wait(p: Presenter) -> gfx.Completion needs { gfx.Driver } { if 
 /// Borrow the CPU result until the next frame. Empty after the renderer drew.
 pub fn Presenter.pixels(p: Presenter) -> [u32] { p.software.pixels() }
 
+/// Regions of the CPU result to copy into a retained output buffer.
+pub fn Presenter.damage(p: Presenter) -> [[u64; 4]] { p.changes.damage() }
+
 /// Keep the same target for the lifetime of the presenter. Time is monotonic nanoseconds.
 /// On Cpu blit pixels() to that window. None means retry after processing events.
 pub fn Presenter.present(mut p: Presenter, target: gfx.Target, frame: gfx.Frame, width: u32, height: u32, now_ns: u64) -> Option<gfx.Backend> needs { gfx.Driver } {
@@ -64,5 +72,5 @@ pub fn Presenter.present(mut p: Presenter, target: gfx.Target, frame: gfx.Frame,
         }
         p.retry.lost(now_ns)
     }
-    if p.resources.draw(frame, mut p.software, width, height) { .Some(.Cpu) } else { .None }
+    if p.resources.redraw(frame, mut p.changes, mut p.software, width, height) { .Some(.Cpu) } else { .None }
 }
