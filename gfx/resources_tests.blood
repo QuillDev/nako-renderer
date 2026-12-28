@@ -81,3 +81,36 @@ test "a scene picture without a scene redraws as nothing" {
         assert p.pixels() == [0xff20_3040u32]
     }
 }
+
+test "small edits repaint only the visible tiles and match a full draw at both scales" {
+    let r = Resources.new()
+    let kept = paint.Surface.new()
+    let whole = paint.Surface.new()
+    let changes = Changes.new()
+    let f = Frame.new(512, 256, 1.0)
+    let uv = std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0])
+    for rect in [[0.0f32, 0.0, 256.0, 256.0], [300.5, 10.5, 128.0, 128.0]] {
+        assert f.image(paint.Image { rect: std.simd.f32x4.from_array(rect), uv }, 2, paint.Clip {})
+    }
+    let px = Vec.zeroed_u8(64 * 64 * 4)
+    assert r.upload(2, paint.Bitmap { w: 64, h: 64, px: px.clone() })
+    assert r.redraw(f, mut changes, mut kept, 512, 256)
+    for i in [8u64, 25, 61] {
+        let at = 4 * (64 * i + i)
+        px[at] = 255
+        px[at + 3] = 200
+        assert r.patch(2, px, 64, 64, [i, i, i + 1, i + 1])
+        if i == 25 { continue } // Two edits before the next draw.
+        assert r.draw(f, mut whole, 512, 256)
+        assert r.redraw(f, mut changes, mut kept, 512, 256)
+        assert kept.pixels() == whole.pixels()
+        if i == 8 {
+            let area: u64 = 0
+            for b in changes.damage() { area += (b[2] - b[0]) * (b[3] - b[1]) }
+            assert area > 0 && area < 10_000
+        }
+    }
+    assert !r.patch(2, px, 64, 64, [0, 0, 65, 1])
+    assert r.redraw(f, mut changes, mut kept, 512, 256)
+    assert changes.damage().len() == 0
+}

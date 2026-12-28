@@ -75,6 +75,11 @@ pub fn blit(r: gfx.Renderer, pixels: [u32], w: u32, h: u32) -> bool needs { Meta
 
 /// Draws a frame, on the CPU when Metal can't or `gpu` is off, and shows it either way. Says what drew it.
 pub fn present(mut r: gfx.Renderer, f: gfx.Frame, mut own: gfx.Resources, mut surface: paint.Surface, w: u32, h: u32, gpu: bool) -> Option<gfx.Backend> needs { gfx.Driver, Metal } {
+    let changes = gfx.Changes.new()
+    present_retained(mut r, f, mut own, mut changes, mut surface, w, h, gpu)
+}
+
+pub fn present_retained(mut r: gfx.Renderer, f: gfx.Frame, mut own: gfx.Resources, mut changes: gfx.Changes, mut surface: paint.Surface, w: u32, h: u32, gpu: bool) -> Option<gfx.Backend> needs { gfx.Driver, Metal } {
     if gpu {
         let shown: Option<bool> = try gfx.present(mut r, f, mut own, w, h)
         if shown is .Some(ok) {
@@ -83,5 +88,5 @@ pub fn present(mut r: gfx.Renderer, f: gfx.Frame, mut own: gfx.Resources, mut su
             return .Some(.Metal)
         }
     }
-    if own.draw(f, mut surface, w, h) && blit(r, surface.pixels(), w, h) { .Some(.Cpu) } else { .None }
+    if own.redraw(f, mut changes, mut surface, w, h) && blit(r, surface.pixels(), w, h) { .Some(.Cpu) } else { .None }
 }

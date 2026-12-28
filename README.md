@@ -58,6 +58,7 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | Shapes, strokes and text | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Written | Tested |
 | `Resources.atlas_rows` | Written | Tested under Wine, software driver | Written | Written | Written | Tested under Wine |
 | Pixel art, slices, isolated mixes, snapshots, paths and pixel origins | Written | Written | Written | Written | Written | Tested on Linux |
+| `Resources.patch` and retained damage | Full texture sync | Full texture sync | Full texture sync | Full texture sync | Full texture sync | Tested on Linux |
 | Images | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Tested with the scene picture only | Tested |
 | Meshes, depth and pictures | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Cel shading and outlines | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |

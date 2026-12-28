@@ -6,6 +6,8 @@ const CELL: u64 = 32
 /// One per CPU surface. Each cell of the screen remembers the commands that touched it, in order.
 pub struct Changes {
     priv cells: Vec<u64> = []
+    priv seen: Vec<u64> = []
+    priv dirty: Vec<[u64; 4]> = []
     priv size: (u32, u32)
     priv view: (u32, u32, f32)
 }
@@ -20,16 +22,22 @@ fn mix4h(h: u64, v: simd<f16, 4>) -> u64 { mix4(h, v.to_f32()) }
 struct Grid { cells: Vec<u64>, across: u64, down: u64, kx: f32, ky: f32 }
 /// Adds a command to every cell its box, in points, can reach inside its clip.
 fn Grid.touch(mut g: Grid, h: u64, box: [f32; 4], clip: paint.Clip) {
+    let own = mix4(mix4(h, clip.rect), clip.radii)
+    let cells = g.covered(box, clip)
+    for y in cells[1]..cells[3] { for x in cells[0]..cells[2] { let i = y * g.across + x; g.cells[i] = mix(g.cells[i], own) } }
+}
+
+priv fn Grid.covered(g: Grid, box: [f32; 4], clip: paint.Clip) -> [u64; 4] {
     let b = box
     let c = std.simd.f32x4.to_array(clip.rect)
     if c != [0.0, 0.0, 0.0, 0.0] { b = [std.f32.max(b[0], c[0]), std.f32.max(b[1], c[1]), std.f32.min(b[2], c[0] + c[2]), std.f32.min(b[3], c[1] + c[3])] }
-    let own = mix4(mix4(h, clip.rect), clip.radii)
+    if b[2] < b[0] || b[3] < b[1] { return [0; 4] }
     let side = CELL.to_f32()
     let x0 = std.f32.clamp(std.f32.floor((b[0] * g.kx - 2.0) / side), 0.0, g.across.to_f32()).to_u64()
     let x1 = std.f32.clamp(std.f32.floor((b[2] * g.kx + 2.0) / side) + 1.0, 0.0, g.across.to_f32()).to_u64()
     let y0 = std.f32.clamp(std.f32.floor((b[1] * g.ky - 2.0) / side), 0.0, g.down.to_f32()).to_u64()
     let y1 = std.f32.clamp(std.f32.floor((b[3] * g.ky + 2.0) / side) + 1.0, 0.0, g.down.to_f32()).to_u64()
-    for y in y0..y1 { for x in x0..x1 { let i = y * g.across + x; g.cells[i] = mix(g.cells[i], own) } }
+    [x0, y0, x1, y1]
 }
 
 fn Frame.map(f: Frame, w: u32, h: u32, background: u32, versions: [u64], mask: u64) -> Grid {
@@ -108,19 +116,57 @@ fn boxes(old: [u64], new: [u64], across: u64, down: u64) -> Vec<[u64; 4]> {
     out
 }
 
+/// Pixel bounds repainted by the last redraw, with exclusive right and bottom.
+pub fn Changes.damage(c: Changes) -> [[u64; 4]] { c.dirty.view_of() }
+
+/// Invalidate each placement, including repeated pictures at different scales.
+/// Allow a texel for filtering. Arbitrary UVs and skipped edits use the whole placement.
+priv fn Resources.invalidate_edits(r: Resources, f: Frame, mut c: Changes, g: Grid) {
+    for s in f.steps {
+        if !(s.what is .Image) || s.slot >= r.edits.len() { continue }
+        let edit = r.edits[s.slot]
+        if edit.serial == c.seen[s.slot] { continue }
+        let tex = r.pictures[s.slot]
+        for i in s.from..s.to {
+            let m = f.images[i]
+            let rect = std.simd.f32x4.to_array(m.rect)
+            let box = [rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]]
+            if edit.serial == c.seen[s.slot] + 1 && tex.w > 0 && tex.h > 0 && std.simd.f32x4.to_array(m.uv) == [0.0, 0.0, 1.0, 1.0] {
+                let dx = rect[2] / tex.w.to_f32()
+                let dy = rect[3] / tex.h.to_f32()
+                let b = edit.bounds
+                box = [rect[0] + (b[0].to_f32() - 1.0) * dx, rect[1] + (b[1].to_f32() - 1.0) * dy,
+                    rect[0] + (b[2].to_f32() + 1.0) * dx, rect[1] + (b[3].to_f32() + 1.0) * dy]
+            }
+            let cells = g.covered(box, f.cut_flags(m.flags, m.clip))
+            for y in cells[1]..cells[3] { for x in cells[0]..cells[2] {
+                let at = y * g.across + x
+                c.cells[at] = g.cells[at] ^ 1
+            } }
+        }
+    }
+}
+
 /// Bring the last picture in `p` up to date with this frame. Use one Changes for each surface.
 pub fn Resources.redraw(r: Resources, f: Frame, mut c: Changes, mut p: paint.Surface, w: u32, h: u32) -> bool {
-    if f.scene.is_some() || f.w == 0 || f.h == 0 { c.forget(); return r.draw(f, mut p, w, h) }
+    c.dirty.clear()
+    let full = [0u64, 0, w.to_u64(), h.to_u64()]
+    if f.scene.is_some() || f.w == 0 || f.h == 0 || w > 16_384 || h > 16_384 || w == 0 || h == 0 { c.dirty.push(full); c.forget(); return r.draw(f, mut p, w, h) }
     let g = f.map(w, h, f.argb, r.versions, r.mask_version)
     let same = c.cells.len() == g.cells.len() && c.size == (w, h) && c.view == (f.w, f.h, f.scale) && p.pixels().len() == w.to_u64() * h.to_u64()
     if !same {
+        c.dirty.push(full)
         if !r.draw(f, mut p, w, h) { c.forget(); return false }
     } else {
+        r.invalidate_edits(f, mut c, g)
         for b in boxes(c.cells, g.cells, g.across, g.down) {
+            c.dirty.push([b[0] * CELL, b[1] * CELL, std.num.min(b[2] * CELL, full[2]), std.num.min(b[3] * CELL, full[3])])
             p.again((b[0] * CELL, b[2] * CELL), (b[1] * CELL, b[3] * CELL), f.argb)
             for s in f.steps { f.replay(mut p, s, r.pictures, r.mask, paint.Bitmap {}) }
         }
     }
+    c.seen.clear()
+    for edit in r.edits { c.seen.push(edit.serial) }
     let Grid { cells, .. } = g
     c.cells = move cells
     c.size = (w, h)
