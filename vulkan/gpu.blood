@@ -76,6 +76,8 @@ struct Gpu {
     chain: u64 = 0
     pages: Vec<Page> = []
     arrived: u64 = 0
+    /// What it was opened on.
+    target_window: gfx.Target = .Memory
     /// A transparent window's frame, before its colours are readied for the views behind it.
     sheet: Picture = Picture {}
     sheet_frame: u64 = 0
@@ -139,13 +141,12 @@ fn Gpu.open(target: gfx.Target) -> Gpu needs { std.Unsafe, Driver } fails { Trou
     let cards = z.zeros(128)
     good(call(Driver.find(find, instance, c"vkEnumeratePhysicalDevices"), instance, count, cards))?
     let about = z.zeros(1024)
+    let screen = screen_card(target, mut z)
     let best: Option<(u32, u64, u32, u32)> = .None
     for i in 0..peek32(count).to_u64() {
         let card = peek64(cards + i * 8)
         let _ = call(Driver.find(find, instance, c"vkGetPhysicalDeviceProperties"), card, about)
-        // The card built into the processor first, to leave the big one asleep, unless the fastest was asked for.
-        let (small, big): (u32, u32) = if target is .Fastest { (2, 3) } else { (3, 2) }
-        let score: u32 = match peek32(about + 16) { 1 => small, 2 => big, _ => 1 }
+        let score = card_score(peek32(about + 16), screen != 0 && card_id(find, instance, card, mut z) == screen, target is .Fastest)
         let used = z.used
         let format = if surface == 0 { BGRA } else {
             let offered = surface_formats(mut z, find, instance, card, surface)?
@@ -206,7 +207,7 @@ fn Gpu.open(target: gfx.Target) -> Gpu needs { std.Unsafe, Driver } fails { Trou
     errdefer { let _ = call(Driver.find(find, instance, c"vkDestroyFence"), device, fence, 0) }
 
     let g = Gpu {
-        family, format: format, android: android, transparent: transparent, library: library, find: find, command_pool: pool,
+        family, target_window: target, format: format, android: android, transparent: transparent, library: library, find: find, command_pool: pool,
         z: move z, instance: instance, device: device, card: card, queue: queue, memory: move memory, surface: surface, commands: commands, fence: fence,
         f: Calls {
             wait: need(Driver.find(find, instance, c"vkWaitForFences"))?, reset: need(Driver.find(find, instance, c"vkResetFences"))?
@@ -638,6 +639,12 @@ fn Gpu.fit(mut g: Gpu, pw: u32, ph: u32) -> bool needs { std.Unsafe, Driver } fa
     g.drop_pages()
     let least = peek32(about) + 1
     let most = peek32(about + 4)
+    // Replacing the images of a card that doesn't run the screen can hold up the next frame for seconds. Letting go of them first doesn't.
+    let screen = screen_card(g.target_window, mut g.z)
+    if g.chain != 0 && screen != 0 && screen != card_id(g.find, g.instance, g.card, mut g.z) {
+        let _ = call(g.f.drop_chain, g.device, g.chain, 0)
+        g.chain = 0
+    }
     let old = g.chain
     let info = g.z.start(1_000_001_000)
     g.z.u32(0); g.z.u64(g.surface)

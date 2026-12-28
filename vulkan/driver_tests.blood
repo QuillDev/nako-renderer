@@ -22,3 +22,8 @@ test "use an offered sRGB format or leave drawing to the CPU" {
     assert surface_format([37u64, 0x1_0000_0032]) == .None
 }
 
+test "the card that runs the screen comes first, then the one that saves power" {
+    assert card_score(2, true, false) > card_score(1, false, false)
+    assert card_score(1, false, false) > card_score(2, false, false)
+    assert card_score(2, false, true) > card_score(1, false, true)
+}
