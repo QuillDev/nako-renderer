@@ -121,10 +121,10 @@ fn card_id(find: u64, instance: u64, card: u64, mut z: Zone) -> u64 needs { Driv
     if peek32(ids + 60) == 0 { 0 } else { peek64(ids + 48) }
 }
 
-/// How well a card suits. The one that runs the screen wins, since any other has to hand each frame over.
+/// How well a card suits. Unless performance is requested the one that runs the screen wins, since any other has to hand each frame over.
 /// Next is the one built into the processor, to leave the big one asleep, unless the fastest was asked for.
 fn card_score(kind: u32, runs_screen: bool, fastest: bool) -> u32 {
-    if runs_screen { return 4 }
+    if runs_screen && !fastest { return 4 }
     match kind { 1 => if fastest { 2 } else { 3 }, 2 => if fastest { 3 } else { 2 }, _ => 1 }
 }
 

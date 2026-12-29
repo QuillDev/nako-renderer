@@ -35,10 +35,10 @@ async function connect(canvas, scenes) {
     const adapter = await navigator.gpu?.requestAdapter()
     if (!adapter) return null
     device = await adapter.requestDevice({ requiredFeatures: ['timestamp-query'].filter(f => adapter.features.has(f)) })
-    const [code, mesh, cull, depth] = await Promise.all(['shaders', ...scenes ? ['mesh', 'cull', 'depth'] : []].map(name => load(`${name}.wgsl`)))
+    const [code, mesh, cull, depth, bloom] = await Promise.all(['shaders', ...scenes ? ['mesh', 'cull', 'depth', 'bloom'] : []].map(name => load(`${name}.wgsl`)))
     const straight = scenes && await smooths(device)
     const context = canvas.getContext('webgpu')
-    if (context) return { device, context, code, smooths: straight, scenes: scenes && { mesh, cull, depth }, card: adapter.info }
+    if (context) return { device, context, code, smooths: straight, scenes: scenes && { mesh, cull, depth, bloom }, card: adapter.info }
   } catch { /* WebGPU can be present but denied by browser policy. */ }
   device?.destroy()
   return null

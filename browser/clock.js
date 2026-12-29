@@ -1,5 +1,5 @@
 // What a frame took on the graphics card, part by part. It only measures frames someone asked about.
-const PARTS = 9, MOST = 32, CALL = 20, CALLS = 80
+const PARTS = 13, MOST = 32, CALL = 20, CALLS = 80
 /** The size of the scene's crowds, twice for the two times they are picked. */
 const COUNTS = 256 * 2 * CALLS
 

@@ -156,6 +156,8 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
   const nearest = device.createSampler(), smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
   const uniforms = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const buffers = {}, images = new Map(), layers = []
+  // For things in the scene: it repeats, and slanted and far surfaces stay sharp.
+  const far = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 })
   const pictureGroup = (texture, sampler = smooth) => device.createBindGroup({ layout: imageLayout, entries: [{ binding: 0, resource: texture.createView() }, { binding: 1, resource: sampler }] })
   let group = null, nextImage = 1, submitted = 0, completed = 0, failed = false
   function upload(name, bytes) {
@@ -173,7 +175,7 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
     device.queue.writeTexture({ texture }, new Uint8Array(4).fill(255), {}, [1, 1])
     const white = pictureGroup(texture)
     scenes = createScenes(device, view, format, shaders, {
-      layout: imageLayout, picture: id => images.get(id)?.group ?? white,
+      layout: imageLayout, group: pictureGroup, picture: id => images.get(id)?.group ?? white,
       keep(id, texture) { images.set(id, { texture, group: pictureGroup(texture) }) },
     })
   }
@@ -269,13 +271,14 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
     busy: () => submitted - completed > 1,
     atlas(mask) { device.queue.writeTexture({ texture: atlas }, mask, { bytesPerRow: ATLAS }, [ATLAS, ATLAS]) },
     close() { discard(); memory?.destroy(); context.unconfigure(); device.destroy() },
-    image(id, bytes, w, h) {
+    image(id, bytes, w, h, fine) {
       if (!w || !h || w * h * 4 > bytes.length || Math.max(w, h) > device.limits.maxTextureDimension2D) return 0
-      const texture = device.createTexture({ size: [w, h], format: 'rgba8unorm-srgb', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
+      const texture = device.createTexture({ size: [w, h], format: 'rgba8unorm-srgb', mipLevelCount: fine ? 1 + Math.floor(Math.log2(Math.max(w, h))) : 1, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | (fine ? GPUTextureUsage.RENDER_ATTACHMENT : 0) })
       device.queue.writeTexture({ texture }, bytes, { bytesPerRow: w * 4 }, [w, h])
+      if (fine) scenes.shrink(texture)
       id ||= nextImage++
       images.get(id)?.texture.destroy()
-      images.set(id, { texture, group: pictureGroup(texture) })
+      images.set(id, { texture, group: pictureGroup(texture, fine ? far : smooth) })
       return id
     },
     release(id) { images.get(id)?.texture.destroy(); images.delete(id) },

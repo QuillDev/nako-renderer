@@ -115,6 +115,7 @@ fn Gpu.compute(mut g: Gpu, words: [u32], name: std.ffi.CStr, layout: u64) -> u64
 
 /// Whether this scene has a crowd big enough to look for what hides it.
 fn Gpu.hides(g: Gpu, s: gfx.Scene) -> bool {
+    if g.stage.hiding.asks { return true }
     if g.stage.crowds.is_empty() { return false }
     for d in s.crowds { if g.stage.crowds[d.crowd].count >= gfx.WORTH_HIDING { return true } }
     false
@@ -134,7 +135,7 @@ fn Gpu.fit_crowds(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } fails {
         if g.stage.crowds[d.crowd].set == 0 {
             let set = g.new_set(g.stage.set_layout)?
             g.stage.crowds[d.crowd].set = set
-            for (slot, kind, buffer, at, size) in [(0u32, 6u32, lists, 0u64, 80u64), (1, 8, lists, AT_DRAWS, std.mem.size_of<gfx.MeshInst>()), (2, 8, lists, AT_POSES, gfx.POSE_BYTES), (3, 7, spots, 0, bytes)] {
+            for (slot, kind, buffer, at, size) in [(0u32, 6u32, lists, 0u64, gfx.SCENE_BYTES), (1, 8, lists, AT_DRAWS, std.mem.size_of<gfx.MeshInst>()), (2, 8, lists, AT_POSES, gfx.POSE_BYTES), (3, 7, spots, 0, bytes)] {
                 let what = g.z.list([buffer, at, size])
                 g.point(set, slot, kind, what)
             }
@@ -151,6 +152,11 @@ fn Gpu.fit_crowds(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } fails {
         let what = g.z.list([g.stage.deep.buffer, 0, g.stage.deep.size])
         g.point(g.stage.crowds[d.crowd].pick, 5, 7, what)
     }
+    g.fit_levels()?
+}
+/// What works out the depths reads and writes. A resize replaces them.
+fn Gpu.fit_levels(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
+    g.z.used = 0
     if g.stage.levels == 0 {
         let set = g.new_set(g.stage.level_set)?
         g.stage.levels = set
@@ -215,11 +221,11 @@ fn Gpu.pick_crowds(mut g: Gpu, s: gfx.Scene, turn: u32) needs { std.Unsafe, Driv
         let _ = call(g.stage.c.update, g.commands, g.stage.crowds[d.crowd].picked.buffer, 0, gfx.MOST_DETAILS * CALL, fresh)
         let look = g.stage.lists.at + AT_LOOKS + (i * 2 + (turn % 2).to_u64()) * DRAW_STEP
         let shape = g.stage.shapes[d.details[0].mesh]
-        let half = shape.half
+        let half = shape.bounds.half
         if !d.outlined { half[3] = 0.0 }
         for k in 0..6u64 { put<f32>(look + k * 16, sight.planes[k]) }
         put<f32>(look + 96, sight.eye)
-        put<f32>(look + 112, [shape.ball.at[0], shape.ball.at[1], shape.ball.at[2], shape.ball.r])
+        put<f32>(look + 112, [shape.bounds.ball.at[0], shape.bounds.ball.at[1], shape.bounds.ball.at[2], shape.bounds.ball.r])
         put<f32>(look + 128, least)
         put<f32>(look + 144, s.view_proj)
         put<f32>(look + 208, half)
@@ -238,6 +244,7 @@ fn Gpu.pick_crowds(mut g: Gpu, s: gfx.Scene, turn: u32) needs { std.Unsafe, Driv
     }
     g.z.used = used
     g.settle(0x40, 0x865, 0x800, 0x180e)
+    if g.skip_report { return }
     for d in s.crowds {
         if g.stage.crowds[d.crowd].count == 0 { continue }
         g.z.used = used
@@ -281,7 +288,7 @@ fn Gpu.draw_crowds(mut g: Gpu, s: gfx.Scene, kind: u64) needs { std.Unsafe, Driv
         let n = g.stage.crowds[d.crowd].count
         if n == 0 || kind == 1 && !d.outlined { continue }
         g.z.used = used
-        let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.active.pipelines[if kind == 0 && d.closed { 4 } else { 2 + kind }])
+        let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.rasters[g.stage.kind].pipelines[if kind == 0 && d.closed { 4 } else { 2 + kind }])
         let hand = g.z.list([g.stage.crowds[d.crowd].set, g.picture_or_white(d.picture), g.picture_or_white(d.shade_picture)])
         let offset = g.z.many([((gfx.MOST_DRAWS + i) * DRAW_STEP).to_u32(), 0])
         let _ = call(g.f.use_sets, g.commands, 0, g.stage.layout, 0, 3, hand, 2, offset)
@@ -289,10 +296,11 @@ fn Gpu.draw_crowds(mut g: Gpu, s: gfx.Scene, kind: u64) needs { std.Unsafe, Driv
         for k in 0..d.details.len() {
             let shape = g.stage.shapes[d.details[k].mesh]
             if shape.count == 0 { continue }
-            let buffers = g.z.list([shape.block.buffer, picked])
-            let starts = g.z.list([0, AT_SHOWN + k * n * 4])
+            let shelf = g.stage.shelves[shape.shelf].block.buffer
+            let buffers = g.z.list([shelf, picked])
+            let starts = g.z.list([shape.at, AT_SHOWN + k * n * 4])
             let _ = call(g.stage.f.vertices, g.commands, 0, 2, buffers, starts)
-            let _ = call(g.stage.f.indices, g.commands, shape.block.buffer, shape.indices_at, 1)
+            let _ = call(g.stage.f.indices, g.commands, shelf, shape.indices_at, 1)
             let _ = call(g.stage.c.draw, g.commands, picked, k * CALL, 1, 0)
         }
     }

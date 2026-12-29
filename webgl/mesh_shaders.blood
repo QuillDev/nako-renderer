@@ -7,9 +7,16 @@ const MESH_VS: str = """
 precision highp float;
 precision highp int;
 
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
 struct Scene {
     mat4x4 view_proj;
     vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
 };
 struct Draw {
     mat4x4 model;
@@ -17,6 +24,9 @@ struct Draw {
     vec4 shade;
     vec4 edge;
     vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
 };
 struct Spot {
     vec3 at;
@@ -27,6 +37,10 @@ struct Spot {
 };
 struct Pose {
     mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
 };
 struct Corner {
     vec3 pos;
@@ -42,6 +56,8 @@ struct Point {
     vec3 normal;
     vec2 uv;
     float shift;
+    vec2 light;
+    vec3 world;
 };
 struct Member {
     vec4 at;
@@ -74,6 +90,8 @@ layout(location = 6) in vec4 _p2vs_location6;
 smooth out vec3 _vs2fs_location0;
 smooth out vec2 _vs2fs_location1;
 smooth out float _vs2fs_location2;
+smooth out vec2 _vs2fs_location3;
+smooth out vec3 _vs2fs_location4;
 
 Point place(Corner c_6, float grow) {
     mat4x4 m = _group_0_binding_1_vs.model;
@@ -87,41 +105,159 @@ Point place(Corner c_6, float grow) {
     float rest = (1.0 - (((w.x + w.y) + w.z) + w.w));
     vec3 pos = ((bend * vec4(c_6.pos, 1.0)).xyz + (c_6.pos * rest));
     vec3 normal_1 = ((bend * vec4(c_6.normal, 0.0)).xyz + (c_6.normal * rest));
-    vec3 n = normalize((((m[0].xyz * (normal_1.x / dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (normal_1.y / dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (normal_1.z / dot(m[2].xyz, m[2].xyz)))));
-    vec3 world = ((m * vec4(pos, 1.0)).xyz + (n * grow));
+    vec3 n_2 = normalize((((m[0].xyz * (normal_1.x / dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (normal_1.y / dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (normal_1.z / dot(m[2].xyz, m[2].xyz)))));
+    vec3 world_2 = ((m * vec4(pos, 1.0)).xyz + (n_2 * grow));
     mat4x4 _e105 = _group_0_binding_0_vs.view_proj;
-    return Point((_e105 * vec4(world, 1.0)), n, c_6.uv, c_6.shift);
+    return Point((_e105 * vec4(world_2, 1.0)), n_2, c_6.uv, c_6.shift, c_6.joints.xy, world_2);
 }
 
-vec3 toon(vec3 normal, bool front_3, float shift, vec3 dark, vec3 lit) {
-    vec3 n_1 = (normalize(normal) * (front_3 ? 1.0 : -1.0));
-    float _e13 = _group_0_binding_1_vs.toon.y;
-    float soft = max((1.0 - _e13), 0.001);
-    vec4 _e20 = _group_0_binding_0_vs.sun;
-    float _e26 = _group_0_binding_1_vs.toon.x;
-    float amount = clamp(((((dot(n_1, _e20.xyz) + _e26) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
-    return mix(dark, lit, amount);
+vec3 toon(vec3 normal, bool front_7, float shift, vec3 dark, vec3 lit, float open) {
+    vec3 n_3 = (normalize(normal) * (front_7 ? 1.0 : -1.0));
+    float _e14 = _group_0_binding_1_vs.toon.y;
+    float soft = max((1.0 - _e14), 0.001);
+    vec4 _e21 = _group_0_binding_0_vs.sun;
+    float _e27 = _group_0_binding_1_vs.toon.x;
+    float amount = clamp(((((dot(n_3, _e21.xyz) + _e27) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
+    return mix(dark, lit, (amount * open));
 }
 
-vec3 turned(vec4 q, vec3 p_4) {
-    vec3 t = (2.0 * cross(q.xyz, p_4));
-    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
+vec3 lamplight(vec3 world_1, vec3 n_1, float shift_1) {
+    vec3 sum_1 = vec3(0.0);
+    int i_3 = 0;
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e90 = i_3;
+            i_3 = (_e90 + 1);
+        }
+        loop_init = false;
+        int _e8 = i_3;
+        float _e12 = _group_0_binding_0_vs.sun.w;
+        if ((_e8 < int(_e12))) {
+        } else {
+            break;
+        }
+        {
+            int _e17 = i_3;
+            Lamp lamp = _group_0_binding_0_vs.lamps[_e17];
+            vec3 way = (lamp.at.xyz - world_1);
+            float far = dot(way, way);
+            float facing = ((dot(n_1, way) / sqrt(max(far, 0.0001))) + shift_1);
+            float band = ((0.6 * smoothstep(0.0, 0.22, facing)) + (0.4 * smoothstep(0.4, 0.75, facing)));
+            float thick = _group_0_binding_1_vs.toon.w;
+            vec4 _e49 = _group_0_binding_1_vs.model[3];
+            float out_ = (dot((world_1.xz - _e49.xz), way.xz) / max(length(way.xz), 0.0001));
+            float open_2 = ((thick > 0.0) ? mix(1.0, smoothstep(-(thick), (-(thick) * 0.385), out_), (length(way.xz) / sqrt(max(far, 0.0001)))) : 1.0);
+            vec3 _e76 = sum_1;
+            sum_1 = (_e76 + (lamp.color.xyz * ((band * open_2) / (far + (lamp.at.w * lamp.at.w)))));
+        }
+    }
+    vec3 _e92 = sum_1;
+    float _e94 = sum_1.x;
+    float _e96 = sum_1.y;
+    float _e98 = sum_1.z;
+    return (_e92 / vec3(max(1.0, (max(_e94, max(_e96, _e98)) / 1.1))));
 }
 
-vec3 linear(uint c_7) {
-    vec3 v = (vec4(c_7 & 0xFFu, c_7 >> 8 & 0xFFu, c_7 >> 16 & 0xFFu, c_7 >> 24) / 255.0).xyz;
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+bool dissolves(Point p_11, bool front_9) {
+    bool local_4 = false;
+    bool local_5 = false;
+    float _e5 = _group_0_binding_0_vs.eye.w;
+    if ((_e5 == 0.0)) {
+        return false;
+    }
+    vec4 _e11 = _group_0_binding_0_vs.seen;
+    vec4 _e15 = _group_0_binding_0_vs.eye;
+    vec3 way_1 = (_e11.xyz - _e15.xyz);
+    float far_1 = max(length(way_1), 0.0001);
+    vec4 _e24 = _group_0_binding_0_vs.eye;
+    vec3 to = (p_11.world - _e24.xyz);
+    float along = (dot(to, way_1) / far_1);
+    if ((along > (far_1 - 0.35))) {
+        return false;
+    }
+    if (!(front_9)) {
+        return true;
+    }
+    vec3 n_4 = normalize(p_11.normal);
+    if (!((n_4.y < -0.5))) {
+        if ((n_4.y > 0.5)) {
+            float _e53 = _group_0_binding_0_vs.seen.w;
+            local_5 = (p_11.world.y < (_e53 + 0.03));
+        } else {
+            local_5 = false;
+        }
+        bool _e58 = local_5;
+        local_4 = _e58;
+    } else {
+        local_4 = true;
+    }
+    bool _e60 = local_4;
+    if (_e60) {
+        return false;
+    }
+    float level = max(length(way_1.xz), 0.0001);
+    float faces = max(smoothstep(0.28, 0.38, (abs(dot(n_4.xz, way_1.xz)) / level)), step(0.5, n_4.y));
+    float off = (abs(((to.x * way_1.z) - (to.z * way_1.x))) / level);
+    float _e90 = _group_0_binding_0_vs.eye.w;
+    float gone = ((_e90 * faces) * (1.0 - smoothstep(0.5, 1.1, off)));
+    float _e99 = dots(p_11.at);
+    return (gone > _e99);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
     return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
 }
 
-Member join(Corner c_8, Spot s, float grow_1) {
-    vec3 _e7 = turned(s.turn, (c_8.normal / s.size));
-    vec3 n_2 = normalize(_e7);
-    vec3 _e14 = turned(s.turn, (c_8.pos * s.size));
-    vec3 world_1 = ((s.at + _e14) + (n_2 * grow_1));
+Member join(Corner c_9, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_9.normal / s.size));
+    vec3 n_5 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_9.pos * s.size));
+    vec3 world_3 = ((s.at + _e14) + (n_5 * grow_1));
     mat4x4 _e20 = _group_0_binding_0_vs.view_proj;
     vec3 _e27 = linear(s.color);
     vec3 _e29 = linear(s.shade);
-    return Member((_e20 * vec4(world_1, 1.0)), n_2, c_8.uv, c_8.shift, _e27, _e29);
+    return Member((_e20 * vec4(world_3, 1.0)), n_5, c_9.uv, c_9.shift, _e27, _e29);
 }
 
 void main() {
@@ -131,6 +267,8 @@ void main() {
     _vs2fs_location0 = _e2.normal;
     _vs2fs_location1 = _e2.uv;
     _vs2fs_location2 = _e2.shift;
+    _vs2fs_location3 = _e2.light;
+    _vs2fs_location4 = _e2.world;
     gl_Position.yz = vec2(-gl_Position.y, gl_Position.z * 2.0 - gl_Position.w);
     return;
 }
@@ -143,9 +281,16 @@ const MESH_FS: str = """
 precision highp float;
 precision highp int;
 
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
 struct Scene {
     mat4x4 view_proj;
     vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
 };
 struct Draw {
     mat4x4 model;
@@ -153,6 +298,9 @@ struct Draw {
     vec4 shade;
     vec4 edge;
     vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
 };
 struct Spot {
     vec3 at;
@@ -163,6 +311,10 @@ struct Spot {
 };
 struct Pose {
     mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
 };
 struct Corner {
     vec3 pos;
@@ -178,6 +330,8 @@ struct Point {
     vec3 normal;
     vec2 uv;
     float shift;
+    vec2 light;
+    vec3 world;
 };
 struct Member {
     vec4 at;
@@ -205,53 +359,198 @@ uniform highp sampler2D _group_2_binding_0_fs;
 smooth in vec3 _vs2fs_location0;
 smooth in vec2 _vs2fs_location1;
 smooth in float _vs2fs_location2;
+smooth in vec2 _vs2fs_location3;
+smooth in vec3 _vs2fs_location4;
 layout(location = 0) out vec4 _fs2p_location0;
 
-vec3 toon(vec3 normal, bool front_3, float shift, vec3 dark, vec3 lit) {
-    vec3 n = (normalize(normal) * (front_3 ? 1.0 : -1.0));
-    float _e13 = _group_0_binding_1_fs.toon.y;
-    float soft = max((1.0 - _e13), 0.001);
-    vec4 _e20 = _group_0_binding_0_fs.sun;
-    float _e26 = _group_0_binding_1_fs.toon.x;
-    float amount = clamp(((((dot(n, _e20.xyz) + _e26) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
-    return mix(dark, lit, amount);
+vec3 toon(vec3 normal, bool front_7, float shift, vec3 dark, vec3 lit, float open) {
+    vec3 n_2 = (normalize(normal) * (front_7 ? 1.0 : -1.0));
+    float _e14 = _group_0_binding_1_fs.toon.y;
+    float soft = max((1.0 - _e14), 0.001);
+    vec4 _e21 = _group_0_binding_0_fs.sun;
+    float _e27 = _group_0_binding_1_fs.toon.x;
+    float amount = clamp(((((dot(n_2, _e21.xyz) + _e27) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
+    return mix(dark, lit, (amount * open));
 }
 
-vec3 turned(vec4 q, vec3 p_4) {
-    vec3 t = (2.0 * cross(q.xyz, p_4));
-    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
+vec3 lamplight(vec3 world_1, vec3 n_1, float shift_1) {
+    vec3 sum_1 = vec3(0.0);
+    int i_3 = 0;
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e90 = i_3;
+            i_3 = (_e90 + 1);
+        }
+        loop_init = false;
+        int _e8 = i_3;
+        float _e12 = _group_0_binding_0_fs.sun.w;
+        if ((_e8 < int(_e12))) {
+        } else {
+            break;
+        }
+        {
+            int _e17 = i_3;
+            Lamp lamp = _group_0_binding_0_fs.lamps[_e17];
+            vec3 way = (lamp.at.xyz - world_1);
+            float far = dot(way, way);
+            float facing = ((dot(n_1, way) / sqrt(max(far, 0.0001))) + shift_1);
+            float band = ((0.6 * smoothstep(0.0, 0.22, facing)) + (0.4 * smoothstep(0.4, 0.75, facing)));
+            float thick = _group_0_binding_1_fs.toon.w;
+            vec4 _e49 = _group_0_binding_1_fs.model[3];
+            float out_ = (dot((world_1.xz - _e49.xz), way.xz) / max(length(way.xz), 0.0001));
+            float open_2 = ((thick > 0.0) ? mix(1.0, smoothstep(-(thick), (-(thick) * 0.385), out_), (length(way.xz) / sqrt(max(far, 0.0001)))) : 1.0);
+            vec3 _e76 = sum_1;
+            sum_1 = (_e76 + (lamp.color.xyz * ((band * open_2) / (far + (lamp.at.w * lamp.at.w)))));
+        }
+    }
+    vec3 _e92 = sum_1;
+    float _e94 = sum_1.x;
+    float _e96 = sum_1.y;
+    float _e98 = sum_1.z;
+    return (_e92 / vec3(max(1.0, (max(_e94, max(_e96, _e98)) / 1.1))));
 }
 
-vec3 linear(uint c_7) {
-    vec3 v = (vec4(c_7 & 0xFFu, c_7 >> 8 & 0xFFu, c_7 >> 16 & 0xFFu, c_7 >> 24) / 255.0).xyz;
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+vec4 drawn(Point p_10, bool front_8, float open_1) {
+    bool local_3 = false;
+    Draw d = _group_0_binding_1_fs;
+    vec2 uv = fract(p_10.uv);
+    vec4 _e10 = textureLod(_group_1_binding_0_fs, vec2(uv), 0.0);
+    vec4 lit_1 = (_e10 * d.color);
+    if (!((lit_1.w < 0.5))) {
+        float _e22 = _group_0_binding_1_fs.glow.w;
+        float _e24 = dots(p_10.at);
+        local_3 = (_e22 > _e24);
+    } else {
+        local_3 = true;
+    }
+    bool _e27 = local_3;
+    if (_e27) {
+        discard;
+    }
+    vec4 _e31 = textureLod(_group_2_binding_0_fs, vec2(uv), 0.0);
+    vec3 painted = (_e31.xyz * d.shade.xyz);
+    vec3 grey = vec3(0.2126, 0.7152, 0.0722);
+    vec3 dark_1 = mix(painted, (lit_1.xyz * (dot(painted, grey) / max(dot(lit_1.xyz, grey), 0.0001))), d.toon.z);
+    float _e55 = _group_0_binding_0_fs.view_proj[0][3];
+    float _e60 = _group_0_binding_0_fs.view_proj[1][3];
+    float _e65 = _group_0_binding_0_fs.view_proj[2][3];
+    vec3 look = vec3(_e55, _e60, _e65);
+    vec3 n_3 = (normalize(p_10.normal) * (front_8 ? 1.0 : -1.0));
+    float wide = smoothstep(2.5, 7.0, (1.0 / p_10.at.w));
+    float edge = (smoothstep((0.62 - (0.2 * wide)), (0.88 - (0.16 * wide)), (1.0 - (abs(dot(n_3, look)) / max(length(look), 1e-6)))) * smoothstep((-0.45 * wide), (0.5 - (0.2 * wide)), dot(n_3, d.rim.xyz)));
+    vec3 _e111 = toon(p_10.normal, front_8, p_10.shift, dark_1, lit_1.xyz, open_1);
+    vec3 _e124 = lamplight(p_10.world, n_3, p_10.shift);
+    vec3 c_10 = ((_e111 + (d.glow.xyz * edge)) + (mix(lit_1.xyz, vec3(dot(lit_1.xyz, grey)), 0.3) * _e124));
+    return vec4(mix(c_10, d.air.xyz, (1.0 - exp((-(d.air.w) / p_10.at.w)))), 1.0);
+}
+
+bool dissolves(Point p_11, bool front_9) {
+    bool local_4 = false;
+    bool local_5 = false;
+    float _e5 = _group_0_binding_0_fs.eye.w;
+    if ((_e5 == 0.0)) {
+        return false;
+    }
+    vec4 _e11 = _group_0_binding_0_fs.seen;
+    vec4 _e15 = _group_0_binding_0_fs.eye;
+    vec3 way_1 = (_e11.xyz - _e15.xyz);
+    float far_1 = max(length(way_1), 0.0001);
+    vec4 _e24 = _group_0_binding_0_fs.eye;
+    vec3 to = (p_11.world - _e24.xyz);
+    float along = (dot(to, way_1) / far_1);
+    if ((along > (far_1 - 0.35))) {
+        return false;
+    }
+    if (!(front_9)) {
+        return true;
+    }
+    vec3 n_4 = normalize(p_11.normal);
+    if (!((n_4.y < -0.5))) {
+        if ((n_4.y > 0.5)) {
+            float _e53 = _group_0_binding_0_fs.seen.w;
+            local_5 = (p_11.world.y < (_e53 + 0.03));
+        } else {
+            local_5 = false;
+        }
+        bool _e58 = local_5;
+        local_4 = _e58;
+    } else {
+        local_4 = true;
+    }
+    bool _e60 = local_4;
+    if (_e60) {
+        return false;
+    }
+    float level = max(length(way_1.xz), 0.0001);
+    float faces = max(smoothstep(0.28, 0.38, (abs(dot(n_4.xz, way_1.xz)) / level)), step(0.5, n_4.y));
+    float off = (abs(((to.x * way_1.z) - (to.z * way_1.x))) / level);
+    float _e90 = _group_0_binding_0_fs.eye.w;
+    float gone = ((_e90 * faces) * (1.0 - smoothstep(0.5, 1.1, off)));
+    float _e99 = dots(p_11.at);
+    return (gone > _e99);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
     return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
 }
 
-Member join(Corner c_8, Spot s, float grow_1) {
-    vec3 _e7 = turned(s.turn, (c_8.normal / s.size));
-    vec3 n_1 = normalize(_e7);
-    vec3 _e14 = turned(s.turn, (c_8.pos * s.size));
-    vec3 world = ((s.at + _e14) + (n_1 * grow_1));
+Member join(Corner c_9, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_9.normal / s.size));
+    vec3 n_5 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_9.pos * s.size));
+    vec3 world_2 = ((s.at + _e14) + (n_5 * grow_1));
     mat4x4 _e20 = _group_0_binding_0_fs.view_proj;
     vec3 _e27 = linear(s.color);
     vec3 _e29 = linear(s.shade);
-    return Member((_e20 * vec4(world, 1.0)), n_1, c_8.uv, c_8.shift, _e27, _e29);
+    return Member((_e20 * vec4(world_2, 1.0)), n_5, c_9.uv, c_9.shift, _e27, _e29);
 }
 
 void main() {
-    Point p = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2);
+    Point p_1 = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
     bool front = gl_FrontFacing;
-    Draw d = _group_0_binding_1_fs;
-    vec2 uv = fract(p.uv);
-    vec4 _e9 = textureLod(_group_1_binding_0_fs, vec2(uv), 0.0);
-    vec4 lit_1 = (_e9 * d.color);
-    if ((lit_1.w < 0.5)) {
-        discard;
-    }
-    vec4 _e18 = textureLod(_group_2_binding_0_fs, vec2(uv), 0.0);
-    vec3 dark_1 = (_e18.xyz * d.shade.xyz);
-    vec3 _e26 = toon(p.normal, front, p.shift, dark_1, lit_1.xyz);
-    _fs2p_location0 = vec4(_e26, 1.0);
+    vec4 _e3 = drawn(p_1, front, 1.0);
+    _fs2p_location0 = _e3;
     return;
 }
 
@@ -263,9 +562,16 @@ const EDGE_VS: str = """
 precision highp float;
 precision highp int;
 
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
 struct Scene {
     mat4x4 view_proj;
     vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
 };
 struct Draw {
     mat4x4 model;
@@ -273,6 +579,9 @@ struct Draw {
     vec4 shade;
     vec4 edge;
     vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
 };
 struct Spot {
     vec3 at;
@@ -283,6 +592,10 @@ struct Spot {
 };
 struct Pose {
     mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
 };
 struct Corner {
     vec3 pos;
@@ -298,6 +611,8 @@ struct Point {
     vec3 normal;
     vec2 uv;
     float shift;
+    vec2 light;
+    vec3 world;
 };
 struct Member {
     vec4 at;
@@ -330,6 +645,8 @@ layout(location = 6) in vec4 _p2vs_location6;
 smooth out vec3 _vs2fs_location0;
 smooth out vec2 _vs2fs_location1;
 smooth out float _vs2fs_location2;
+smooth out vec2 _vs2fs_location3;
+smooth out vec3 _vs2fs_location4;
 
 Point place(Corner c_6, float grow) {
     mat4x4 m = _group_0_binding_1_vs.model;
@@ -343,41 +660,159 @@ Point place(Corner c_6, float grow) {
     float rest = (1.0 - (((w.x + w.y) + w.z) + w.w));
     vec3 pos = ((bend * vec4(c_6.pos, 1.0)).xyz + (c_6.pos * rest));
     vec3 normal_1 = ((bend * vec4(c_6.normal, 0.0)).xyz + (c_6.normal * rest));
-    vec3 n = normalize((((m[0].xyz * (normal_1.x / dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (normal_1.y / dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (normal_1.z / dot(m[2].xyz, m[2].xyz)))));
-    vec3 world = ((m * vec4(pos, 1.0)).xyz + (n * grow));
+    vec3 n_2 = normalize((((m[0].xyz * (normal_1.x / dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (normal_1.y / dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (normal_1.z / dot(m[2].xyz, m[2].xyz)))));
+    vec3 world_2 = ((m * vec4(pos, 1.0)).xyz + (n_2 * grow));
     mat4x4 _e105 = _group_0_binding_0_vs.view_proj;
-    return Point((_e105 * vec4(world, 1.0)), n, c_6.uv, c_6.shift);
+    return Point((_e105 * vec4(world_2, 1.0)), n_2, c_6.uv, c_6.shift, c_6.joints.xy, world_2);
 }
 
-vec3 toon(vec3 normal, bool front_3, float shift, vec3 dark, vec3 lit) {
-    vec3 n_1 = (normalize(normal) * (front_3 ? 1.0 : -1.0));
-    float _e13 = _group_0_binding_1_vs.toon.y;
-    float soft = max((1.0 - _e13), 0.001);
-    vec4 _e20 = _group_0_binding_0_vs.sun;
-    float _e26 = _group_0_binding_1_vs.toon.x;
-    float amount = clamp(((((dot(n_1, _e20.xyz) + _e26) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
-    return mix(dark, lit, amount);
+vec3 toon(vec3 normal, bool front_7, float shift, vec3 dark, vec3 lit, float open) {
+    vec3 n_3 = (normalize(normal) * (front_7 ? 1.0 : -1.0));
+    float _e14 = _group_0_binding_1_vs.toon.y;
+    float soft = max((1.0 - _e14), 0.001);
+    vec4 _e21 = _group_0_binding_0_vs.sun;
+    float _e27 = _group_0_binding_1_vs.toon.x;
+    float amount = clamp(((((dot(n_3, _e21.xyz) + _e27) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
+    return mix(dark, lit, (amount * open));
 }
 
-vec3 turned(vec4 q, vec3 p_4) {
-    vec3 t = (2.0 * cross(q.xyz, p_4));
-    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
+vec3 lamplight(vec3 world_1, vec3 n_1, float shift_1) {
+    vec3 sum_1 = vec3(0.0);
+    int i_3 = 0;
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e90 = i_3;
+            i_3 = (_e90 + 1);
+        }
+        loop_init = false;
+        int _e8 = i_3;
+        float _e12 = _group_0_binding_0_vs.sun.w;
+        if ((_e8 < int(_e12))) {
+        } else {
+            break;
+        }
+        {
+            int _e17 = i_3;
+            Lamp lamp = _group_0_binding_0_vs.lamps[_e17];
+            vec3 way = (lamp.at.xyz - world_1);
+            float far = dot(way, way);
+            float facing = ((dot(n_1, way) / sqrt(max(far, 0.0001))) + shift_1);
+            float band = ((0.6 * smoothstep(0.0, 0.22, facing)) + (0.4 * smoothstep(0.4, 0.75, facing)));
+            float thick = _group_0_binding_1_vs.toon.w;
+            vec4 _e49 = _group_0_binding_1_vs.model[3];
+            float out_ = (dot((world_1.xz - _e49.xz), way.xz) / max(length(way.xz), 0.0001));
+            float open_2 = ((thick > 0.0) ? mix(1.0, smoothstep(-(thick), (-(thick) * 0.385), out_), (length(way.xz) / sqrt(max(far, 0.0001)))) : 1.0);
+            vec3 _e76 = sum_1;
+            sum_1 = (_e76 + (lamp.color.xyz * ((band * open_2) / (far + (lamp.at.w * lamp.at.w)))));
+        }
+    }
+    vec3 _e92 = sum_1;
+    float _e94 = sum_1.x;
+    float _e96 = sum_1.y;
+    float _e98 = sum_1.z;
+    return (_e92 / vec3(max(1.0, (max(_e94, max(_e96, _e98)) / 1.1))));
 }
 
-vec3 linear(uint c_7) {
-    vec3 v = (vec4(c_7 & 0xFFu, c_7 >> 8 & 0xFFu, c_7 >> 16 & 0xFFu, c_7 >> 24) / 255.0).xyz;
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+bool dissolves(Point p_11, bool front_9) {
+    bool local_4 = false;
+    bool local_5 = false;
+    float _e5 = _group_0_binding_0_vs.eye.w;
+    if ((_e5 == 0.0)) {
+        return false;
+    }
+    vec4 _e11 = _group_0_binding_0_vs.seen;
+    vec4 _e15 = _group_0_binding_0_vs.eye;
+    vec3 way_1 = (_e11.xyz - _e15.xyz);
+    float far_1 = max(length(way_1), 0.0001);
+    vec4 _e24 = _group_0_binding_0_vs.eye;
+    vec3 to = (p_11.world - _e24.xyz);
+    float along = (dot(to, way_1) / far_1);
+    if ((along > (far_1 - 0.35))) {
+        return false;
+    }
+    if (!(front_9)) {
+        return true;
+    }
+    vec3 n_4 = normalize(p_11.normal);
+    if (!((n_4.y < -0.5))) {
+        if ((n_4.y > 0.5)) {
+            float _e53 = _group_0_binding_0_vs.seen.w;
+            local_5 = (p_11.world.y < (_e53 + 0.03));
+        } else {
+            local_5 = false;
+        }
+        bool _e58 = local_5;
+        local_4 = _e58;
+    } else {
+        local_4 = true;
+    }
+    bool _e60 = local_4;
+    if (_e60) {
+        return false;
+    }
+    float level = max(length(way_1.xz), 0.0001);
+    float faces = max(smoothstep(0.28, 0.38, (abs(dot(n_4.xz, way_1.xz)) / level)), step(0.5, n_4.y));
+    float off = (abs(((to.x * way_1.z) - (to.z * way_1.x))) / level);
+    float _e90 = _group_0_binding_0_vs.eye.w;
+    float gone = ((_e90 * faces) * (1.0 - smoothstep(0.5, 1.1, off)));
+    float _e99 = dots(p_11.at);
+    return (gone > _e99);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
     return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
 }
 
-Member join(Corner c_8, Spot s, float grow_1) {
-    vec3 _e7 = turned(s.turn, (c_8.normal / s.size));
-    vec3 n_2 = normalize(_e7);
-    vec3 _e14 = turned(s.turn, (c_8.pos * s.size));
-    vec3 world_1 = ((s.at + _e14) + (n_2 * grow_1));
+Member join(Corner c_9, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_9.normal / s.size));
+    vec3 n_5 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_9.pos * s.size));
+    vec3 world_3 = ((s.at + _e14) + (n_5 * grow_1));
     mat4x4 _e20 = _group_0_binding_0_vs.view_proj;
     vec3 _e27 = linear(s.color);
     vec3 _e29 = linear(s.shade);
-    return Member((_e20 * vec4(world_1, 1.0)), n_2, c_8.uv, c_8.shift, _e27, _e29);
+    return Member((_e20 * vec4(world_3, 1.0)), n_5, c_9.uv, c_9.shift, _e27, _e29);
 }
 
 void main() {
@@ -387,6 +822,8 @@ void main() {
     _vs2fs_location0 = _e2.normal;
     _vs2fs_location1 = _e2.uv;
     _vs2fs_location2 = _e2.shift;
+    _vs2fs_location3 = _e2.light;
+    _vs2fs_location4 = _e2.world;
     gl_Position.yz = vec2(-gl_Position.y, gl_Position.z * 2.0 - gl_Position.w);
     return;
 }
@@ -399,9 +836,16 @@ const EDGE_FS: str = """
 precision highp float;
 precision highp int;
 
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
 struct Scene {
     mat4x4 view_proj;
     vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
 };
 struct Draw {
     mat4x4 model;
@@ -409,6 +853,9 @@ struct Draw {
     vec4 shade;
     vec4 edge;
     vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
 };
 struct Spot {
     vec3 at;
@@ -419,6 +866,10 @@ struct Spot {
 };
 struct Pose {
     mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
 };
 struct Corner {
     vec3 pos;
@@ -434,6 +885,8 @@ struct Point {
     vec3 normal;
     vec2 uv;
     float shift;
+    vec2 light;
+    vec3 world;
 };
 struct Member {
     vec4 at;
@@ -452,25 +905,63 @@ struct Own {
 };
 layout(std140) uniform Draw_block_0Fragment { Draw _group_0_binding_1_fs; };
 
-smooth in vec3 _vs2fs_location0;
-smooth in vec2 _vs2fs_location1;
-smooth in float _vs2fs_location2;
 layout(location = 0) out vec4 _fs2p_location0;
 
-vec3 turned(vec4 q, vec3 p_4) {
-    vec3 t = (2.0 * cross(q.xyz, p_4));
-    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
 }
 
-vec3 linear(uint c_7) {
-    vec3 v = (vec4(c_7 & 0xFFu, c_7 >> 8 & 0xFFu, c_7 >> 16 & 0xFFu, c_7 >> 24) / 255.0).xyz;
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
     return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
 }
 
 void main() {
-    Point p_1 = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2);
-    vec4 _e3 = _group_0_binding_1_fs.edge;
-    _fs2p_location0 = vec4(_e3.xyz, 1.0);
+    vec4 at = gl_FragCoord;
+    float _e4 = _group_0_binding_1_fs.glow.w;
+    float _e5 = dots(at);
+    if ((_e4 > _e5)) {
+        discard;
+    }
+    vec4 _e9 = _group_0_binding_1_fs.edge;
+    vec4 _e13 = _group_0_binding_1_fs.air;
+    float _e18 = _group_0_binding_1_fs.air.w;
+    _fs2p_location0 = vec4(mix(_e9.xyz, _e13.xyz, (1.0 - exp((-(_e18) / at.w)))), 1.0);
     return;
 }
 
@@ -482,9 +973,16 @@ const CROWD_OWN_VS: str = """
 precision highp float;
 precision highp int;
 
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
 struct Scene {
     mat4x4 view_proj;
     vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
 };
 struct Draw {
     mat4x4 model;
@@ -492,6 +990,9 @@ struct Draw {
     vec4 shade;
     vec4 edge;
     vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
 };
 struct Spot {
     vec3 at;
@@ -502,6 +1003,10 @@ struct Spot {
 };
 struct Pose {
     mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
 };
 struct Corner {
     vec3 pos;
@@ -517,6 +1022,8 @@ struct Point {
     vec3 normal;
     vec2 uv;
     float shift;
+    vec2 light;
+    vec3 world;
 };
 struct Member {
     vec4 at;
@@ -553,25 +1060,105 @@ smooth out float _vs2fs_location2;
 flat out vec3 _vs2fs_location3;
 flat out vec3 _vs2fs_location4;
 
-vec3 turned(vec4 q, vec3 p_4) {
-    vec3 t = (2.0 * cross(q.xyz, p_4));
-    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
 }
 
-vec3 linear(uint c_7) {
-    vec3 v = (vec4(c_7 & 0xFFu, c_7 >> 8 & 0xFFu, c_7 >> 16 & 0xFFu, c_7 >> 24) / 255.0).xyz;
+bool dissolves(Point p_11, bool front_9) {
+    bool local_4 = false;
+    bool local_5 = false;
+    float _e5 = _group_0_binding_0_vs.eye.w;
+    if ((_e5 == 0.0)) {
+        return false;
+    }
+    vec4 _e11 = _group_0_binding_0_vs.seen;
+    vec4 _e15 = _group_0_binding_0_vs.eye;
+    vec3 way = (_e11.xyz - _e15.xyz);
+    float far = max(length(way), 0.0001);
+    vec4 _e24 = _group_0_binding_0_vs.eye;
+    vec3 to = (p_11.world - _e24.xyz);
+    float along = (dot(to, way) / far);
+    if ((along > (far - 0.35))) {
+        return false;
+    }
+    if (!(front_9)) {
+        return true;
+    }
+    vec3 n_2 = normalize(p_11.normal);
+    if (!((n_2.y < -0.5))) {
+        if ((n_2.y > 0.5)) {
+            float _e53 = _group_0_binding_0_vs.seen.w;
+            local_5 = (p_11.world.y < (_e53 + 0.03));
+        } else {
+            local_5 = false;
+        }
+        bool _e58 = local_5;
+        local_4 = _e58;
+    } else {
+        local_4 = true;
+    }
+    bool _e60 = local_4;
+    if (_e60) {
+        return false;
+    }
+    float level = max(length(way.xz), 0.0001);
+    float faces = max(smoothstep(0.28, 0.38, (abs(dot(n_2.xz, way.xz)) / level)), step(0.5, n_2.y));
+    float off = (abs(((to.x * way.z) - (to.z * way.x))) / level);
+    float _e90 = _group_0_binding_0_vs.eye.w;
+    float gone = ((_e90 * faces) * (1.0 - smoothstep(0.5, 1.1, off)));
+    float _e99 = dots(p_11.at);
+    return (gone > _e99);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
     return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
 }
 
-Member join(Corner c_8, Spot s, float grow_1) {
-    vec3 _e7 = turned(s.turn, (c_8.normal / s.size));
-    vec3 n = normalize(_e7);
-    vec3 _e14 = turned(s.turn, (c_8.pos * s.size));
-    vec3 world = ((s.at + _e14) + (n * grow_1));
+Member join(Corner c_9, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_9.normal / s.size));
+    vec3 n_3 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_9.pos * s.size));
+    vec3 world_2 = ((s.at + _e14) + (n_3 * grow_1));
     mat4x4 _e20 = _group_0_binding_0_vs.view_proj;
     vec3 _e27 = linear(s.color);
     vec3 _e29 = linear(s.shade);
-    return Member((_e20 * vec4(world, 1.0)), n, c_8.uv, c_8.shift, _e27, _e29);
+    return Member((_e20 * vec4(world_2, 1.0)), n_3, c_9.uv, c_9.shift, _e27, _e29);
 }
 
 void main() {
@@ -596,9 +1183,16 @@ const CROWD_FS: str = """
 precision highp float;
 precision highp int;
 
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
 struct Scene {
     mat4x4 view_proj;
     vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
 };
 struct Draw {
     mat4x4 model;
@@ -606,6 +1200,9 @@ struct Draw {
     vec4 shade;
     vec4 edge;
     vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
 };
 struct Spot {
     vec3 at;
@@ -616,6 +1213,10 @@ struct Spot {
 };
 struct Pose {
     mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
 };
 struct Corner {
     vec3 pos;
@@ -631,6 +1232,8 @@ struct Point {
     vec3 normal;
     vec2 uv;
     float shift;
+    vec2 light;
+    vec3 world;
 };
 struct Member {
     vec4 at;
@@ -662,51 +1265,203 @@ flat in vec3 _vs2fs_location3;
 flat in vec3 _vs2fs_location4;
 layout(location = 0) out vec4 _fs2p_location0;
 
-vec3 toon(vec3 normal, bool front_3, float shift, vec3 dark, vec3 lit) {
-    vec3 n = (normalize(normal) * (front_3 ? 1.0 : -1.0));
-    float _e13 = _group_0_binding_1_fs.toon.y;
-    float soft = max((1.0 - _e13), 0.001);
-    vec4 _e20 = _group_0_binding_0_fs.sun;
-    float _e26 = _group_0_binding_1_fs.toon.x;
-    float amount = clamp(((((dot(n, _e20.xyz) + _e26) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
-    return mix(dark, lit, amount);
+vec3 toon(vec3 normal, bool front_7, float shift, vec3 dark, vec3 lit, float open) {
+    vec3 n_2 = (normalize(normal) * (front_7 ? 1.0 : -1.0));
+    float _e14 = _group_0_binding_1_fs.toon.y;
+    float soft = max((1.0 - _e14), 0.001);
+    vec4 _e21 = _group_0_binding_0_fs.sun;
+    float _e27 = _group_0_binding_1_fs.toon.x;
+    float amount = clamp(((((dot(n_2, _e21.xyz) + _e27) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
+    return mix(dark, lit, (amount * open));
 }
 
-vec3 turned(vec4 q, vec3 p_4) {
-    vec3 t = (2.0 * cross(q.xyz, p_4));
-    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
+vec3 lamplight(vec3 world_1, vec3 n_1, float shift_1) {
+    vec3 sum_1 = vec3(0.0);
+    int i_3 = 0;
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e90 = i_3;
+            i_3 = (_e90 + 1);
+        }
+        loop_init = false;
+        int _e8 = i_3;
+        float _e12 = _group_0_binding_0_fs.sun.w;
+        if ((_e8 < int(_e12))) {
+        } else {
+            break;
+        }
+        {
+            int _e17 = i_3;
+            Lamp lamp = _group_0_binding_0_fs.lamps[_e17];
+            vec3 way = (lamp.at.xyz - world_1);
+            float far = dot(way, way);
+            float facing = ((dot(n_1, way) / sqrt(max(far, 0.0001))) + shift_1);
+            float band = ((0.6 * smoothstep(0.0, 0.22, facing)) + (0.4 * smoothstep(0.4, 0.75, facing)));
+            float thick = _group_0_binding_1_fs.toon.w;
+            vec4 _e49 = _group_0_binding_1_fs.model[3];
+            float out_ = (dot((world_1.xz - _e49.xz), way.xz) / max(length(way.xz), 0.0001));
+            float open_2 = ((thick > 0.0) ? mix(1.0, smoothstep(-(thick), (-(thick) * 0.385), out_), (length(way.xz) / sqrt(max(far, 0.0001)))) : 1.0);
+            vec3 _e76 = sum_1;
+            sum_1 = (_e76 + (lamp.color.xyz * ((band * open_2) / (far + (lamp.at.w * lamp.at.w)))));
+        }
+    }
+    vec3 _e92 = sum_1;
+    float _e94 = sum_1.x;
+    float _e96 = sum_1.y;
+    float _e98 = sum_1.z;
+    return (_e92 / vec3(max(1.0, (max(_e94, max(_e96, _e98)) / 1.1))));
 }
 
-vec3 linear(uint c_7) {
-    vec3 v = (vec4(c_7 & 0xFFu, c_7 >> 8 & 0xFFu, c_7 >> 16 & 0xFFu, c_7 >> 24) / 255.0).xyz;
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+vec4 drawn(Point p_10, bool front_8, float open_1) {
+    bool local_3 = false;
+    Draw d = _group_0_binding_1_fs;
+    vec2 uv = fract(p_10.uv);
+    vec4 _e10 = textureLod(_group_1_binding_0_fs, vec2(uv), 0.0);
+    vec4 lit_1 = (_e10 * d.color);
+    if (!((lit_1.w < 0.5))) {
+        float _e22 = _group_0_binding_1_fs.glow.w;
+        float _e24 = dots(p_10.at);
+        local_3 = (_e22 > _e24);
+    } else {
+        local_3 = true;
+    }
+    bool _e27 = local_3;
+    if (_e27) {
+        discard;
+    }
+    vec4 _e31 = textureLod(_group_2_binding_0_fs, vec2(uv), 0.0);
+    vec3 painted = (_e31.xyz * d.shade.xyz);
+    vec3 grey = vec3(0.2126, 0.7152, 0.0722);
+    vec3 dark_1 = mix(painted, (lit_1.xyz * (dot(painted, grey) / max(dot(lit_1.xyz, grey), 0.0001))), d.toon.z);
+    float _e55 = _group_0_binding_0_fs.view_proj[0][3];
+    float _e60 = _group_0_binding_0_fs.view_proj[1][3];
+    float _e65 = _group_0_binding_0_fs.view_proj[2][3];
+    vec3 look = vec3(_e55, _e60, _e65);
+    vec3 n_3 = (normalize(p_10.normal) * (front_8 ? 1.0 : -1.0));
+    float wide = smoothstep(2.5, 7.0, (1.0 / p_10.at.w));
+    float edge = (smoothstep((0.62 - (0.2 * wide)), (0.88 - (0.16 * wide)), (1.0 - (abs(dot(n_3, look)) / max(length(look), 1e-6)))) * smoothstep((-0.45 * wide), (0.5 - (0.2 * wide)), dot(n_3, d.rim.xyz)));
+    vec3 _e111 = toon(p_10.normal, front_8, p_10.shift, dark_1, lit_1.xyz, open_1);
+    vec3 _e124 = lamplight(p_10.world, n_3, p_10.shift);
+    vec3 c_10 = ((_e111 + (d.glow.xyz * edge)) + (mix(lit_1.xyz, vec3(dot(lit_1.xyz, grey)), 0.3) * _e124));
+    return vec4(mix(c_10, d.air.xyz, (1.0 - exp((-(d.air.w) / p_10.at.w)))), 1.0);
+}
+
+bool dissolves(Point p_11, bool front_9) {
+    bool local_4 = false;
+    bool local_5 = false;
+    float _e5 = _group_0_binding_0_fs.eye.w;
+    if ((_e5 == 0.0)) {
+        return false;
+    }
+    vec4 _e11 = _group_0_binding_0_fs.seen;
+    vec4 _e15 = _group_0_binding_0_fs.eye;
+    vec3 way_1 = (_e11.xyz - _e15.xyz);
+    float far_1 = max(length(way_1), 0.0001);
+    vec4 _e24 = _group_0_binding_0_fs.eye;
+    vec3 to = (p_11.world - _e24.xyz);
+    float along = (dot(to, way_1) / far_1);
+    if ((along > (far_1 - 0.35))) {
+        return false;
+    }
+    if (!(front_9)) {
+        return true;
+    }
+    vec3 n_4 = normalize(p_11.normal);
+    if (!((n_4.y < -0.5))) {
+        if ((n_4.y > 0.5)) {
+            float _e53 = _group_0_binding_0_fs.seen.w;
+            local_5 = (p_11.world.y < (_e53 + 0.03));
+        } else {
+            local_5 = false;
+        }
+        bool _e58 = local_5;
+        local_4 = _e58;
+    } else {
+        local_4 = true;
+    }
+    bool _e60 = local_4;
+    if (_e60) {
+        return false;
+    }
+    float level = max(length(way_1.xz), 0.0001);
+    float faces = max(smoothstep(0.28, 0.38, (abs(dot(n_4.xz, way_1.xz)) / level)), step(0.5, n_4.y));
+    float off = (abs(((to.x * way_1.z) - (to.z * way_1.x))) / level);
+    float _e90 = _group_0_binding_0_fs.eye.w;
+    float gone = ((_e90 * faces) * (1.0 - smoothstep(0.5, 1.1, off)));
+    float _e99 = dots(p_11.at);
+    return (gone > _e99);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
     return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
 }
 
-Member join(Corner c_8, Spot s, float grow_1) {
-    vec3 _e7 = turned(s.turn, (c_8.normal / s.size));
-    vec3 n_1 = normalize(_e7);
-    vec3 _e14 = turned(s.turn, (c_8.pos * s.size));
-    vec3 world = ((s.at + _e14) + (n_1 * grow_1));
+Member join(Corner c_9, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_9.normal / s.size));
+    vec3 n_5 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_9.pos * s.size));
+    vec3 world_2 = ((s.at + _e14) + (n_5 * grow_1));
     mat4x4 _e20 = _group_0_binding_0_fs.view_proj;
     vec3 _e27 = linear(s.color);
     vec3 _e29 = linear(s.shade);
-    return Member((_e20 * vec4(world, 1.0)), n_1, c_8.uv, c_8.shift, _e27, _e29);
+    return Member((_e20 * vec4(world_2, 1.0)), n_5, c_9.uv, c_9.shift, _e27, _e29);
 }
 
 void main() {
-    Member p_2 = Member(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
-    bool front_1 = gl_FrontFacing;
-    Draw d = _group_0_binding_1_fs;
-    vec2 uv = fract(p_2.uv);
-    vec4 _e9 = textureLod(_group_1_binding_0_fs, vec2(uv), 0.0);
-    vec4 lit_1 = (_e9 * vec4((d.color.xyz * p_2.color), d.color.w));
-    if ((lit_1.w < 0.5)) {
+    Member p_8 = Member(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
+    bool front_5 = gl_FrontFacing;
+    Draw d_1 = _group_0_binding_1_fs;
+    vec2 uv_1 = fract(p_8.uv);
+    vec4 _e9 = textureLod(_group_1_binding_0_fs, vec2(uv_1), 0.0);
+    vec4 lit_2 = (_e9 * vec4((d_1.color.xyz * p_8.color), d_1.color.w));
+    if ((lit_2.w < 0.5)) {
         discard;
     }
-    vec4 _e24 = textureLod(_group_2_binding_0_fs, vec2(uv), 0.0);
-    vec3 dark_1 = ((_e24.xyz * d.shade.xyz) * p_2.shade);
-    vec3 _e34 = toon(p_2.normal, front_1, p_2.shift, dark_1, lit_1.xyz);
-    _fs2p_location0 = vec4(_e34, 1.0);
+    vec4 _e24 = textureLod(_group_2_binding_0_fs, vec2(uv_1), 0.0);
+    vec3 dark_2 = ((_e24.xyz * d_1.shade.xyz) * p_8.shade);
+    vec3 _e35 = toon(p_8.normal, front_5, p_8.shift, dark_2, lit_2.xyz, 1.0);
+    _fs2p_location0 = vec4(_e35, 1.0);
     return;
 }
 
@@ -718,9 +1473,16 @@ const CROWD_OWN_EDGE_VS: str = """
 precision highp float;
 precision highp int;
 
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
 struct Scene {
     mat4x4 view_proj;
     vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
 };
 struct Draw {
     mat4x4 model;
@@ -728,6 +1490,9 @@ struct Draw {
     vec4 shade;
     vec4 edge;
     vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
 };
 struct Spot {
     vec3 at;
@@ -738,6 +1503,10 @@ struct Spot {
 };
 struct Pose {
     mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
 };
 struct Corner {
     vec3 pos;
@@ -753,6 +1522,8 @@ struct Point {
     vec3 normal;
     vec2 uv;
     float shift;
+    vec2 light;
+    vec3 world;
 };
 struct Member {
     vec4 at;
@@ -789,25 +1560,105 @@ smooth out float _vs2fs_location2;
 flat out vec3 _vs2fs_location3;
 flat out vec3 _vs2fs_location4;
 
-vec3 turned(vec4 q, vec3 p_4) {
-    vec3 t = (2.0 * cross(q.xyz, p_4));
-    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
 }
 
-vec3 linear(uint c_7) {
-    vec3 v = (vec4(c_7 & 0xFFu, c_7 >> 8 & 0xFFu, c_7 >> 16 & 0xFFu, c_7 >> 24) / 255.0).xyz;
+bool dissolves(Point p_11, bool front_9) {
+    bool local_4 = false;
+    bool local_5 = false;
+    float _e5 = _group_0_binding_0_vs.eye.w;
+    if ((_e5 == 0.0)) {
+        return false;
+    }
+    vec4 _e11 = _group_0_binding_0_vs.seen;
+    vec4 _e15 = _group_0_binding_0_vs.eye;
+    vec3 way = (_e11.xyz - _e15.xyz);
+    float far = max(length(way), 0.0001);
+    vec4 _e24 = _group_0_binding_0_vs.eye;
+    vec3 to = (p_11.world - _e24.xyz);
+    float along = (dot(to, way) / far);
+    if ((along > (far - 0.35))) {
+        return false;
+    }
+    if (!(front_9)) {
+        return true;
+    }
+    vec3 n_2 = normalize(p_11.normal);
+    if (!((n_2.y < -0.5))) {
+        if ((n_2.y > 0.5)) {
+            float _e53 = _group_0_binding_0_vs.seen.w;
+            local_5 = (p_11.world.y < (_e53 + 0.03));
+        } else {
+            local_5 = false;
+        }
+        bool _e58 = local_5;
+        local_4 = _e58;
+    } else {
+        local_4 = true;
+    }
+    bool _e60 = local_4;
+    if (_e60) {
+        return false;
+    }
+    float level = max(length(way.xz), 0.0001);
+    float faces = max(smoothstep(0.28, 0.38, (abs(dot(n_2.xz, way.xz)) / level)), step(0.5, n_2.y));
+    float off = (abs(((to.x * way.z) - (to.z * way.x))) / level);
+    float _e90 = _group_0_binding_0_vs.eye.w;
+    float gone = ((_e90 * faces) * (1.0 - smoothstep(0.5, 1.1, off)));
+    float _e99 = dots(p_11.at);
+    return (gone > _e99);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
     return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
 }
 
-Member join(Corner c_8, Spot s, float grow_1) {
-    vec3 _e7 = turned(s.turn, (c_8.normal / s.size));
-    vec3 n = normalize(_e7);
-    vec3 _e14 = turned(s.turn, (c_8.pos * s.size));
-    vec3 world = ((s.at + _e14) + (n * grow_1));
+Member join(Corner c_9, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_9.normal / s.size));
+    vec3 n_3 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_9.pos * s.size));
+    vec3 world_2 = ((s.at + _e14) + (n_3 * grow_1));
     mat4x4 _e20 = _group_0_binding_0_vs.view_proj;
     vec3 _e27 = linear(s.color);
     vec3 _e29 = linear(s.shade);
-    return Member((_e20 * vec4(world, 1.0)), n, c_8.uv, c_8.shift, _e27, _e29);
+    return Member((_e20 * vec4(world_2, 1.0)), n_3, c_9.uv, c_9.shift, _e27, _e29);
 }
 
 void main() {
@@ -832,9 +1683,16 @@ const CROWD_PLAIN_FS: str = """
 precision highp float;
 precision highp int;
 
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
 struct Scene {
     mat4x4 view_proj;
     vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
 };
 struct Draw {
     mat4x4 model;
@@ -842,6 +1700,9 @@ struct Draw {
     vec4 shade;
     vec4 edge;
     vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
 };
 struct Spot {
     vec3 at;
@@ -852,6 +1713,10 @@ struct Spot {
 };
 struct Pose {
     mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
 };
 struct Corner {
     vec3 pos;
@@ -867,6 +1732,8 @@ struct Point {
     vec3 normal;
     vec2 uv;
     float shift;
+    vec2 light;
+    vec3 world;
 };
 struct Member {
     vec4 at;
@@ -894,44 +1761,2257 @@ flat in vec3 _vs2fs_location3;
 flat in vec3 _vs2fs_location4;
 layout(location = 0) out vec4 _fs2p_location0;
 
-vec3 toon(vec3 normal, bool front_3, float shift, vec3 dark, vec3 lit) {
-    vec3 n = (normalize(normal) * (front_3 ? 1.0 : -1.0));
-    float _e13 = _group_0_binding_1_fs.toon.y;
-    float soft = max((1.0 - _e13), 0.001);
-    vec4 _e20 = _group_0_binding_0_fs.sun;
-    float _e26 = _group_0_binding_1_fs.toon.x;
-    float amount = clamp(((((dot(n, _e20.xyz) + _e26) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
-    return mix(dark, lit, amount);
+vec3 toon(vec3 normal, bool front_7, float shift, vec3 dark, vec3 lit, float open) {
+    vec3 n_2 = (normalize(normal) * (front_7 ? 1.0 : -1.0));
+    float _e14 = _group_0_binding_1_fs.toon.y;
+    float soft = max((1.0 - _e14), 0.001);
+    vec4 _e21 = _group_0_binding_0_fs.sun;
+    float _e27 = _group_0_binding_1_fs.toon.x;
+    float amount = clamp(((((dot(n_2, _e21.xyz) + _e27) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
+    return mix(dark, lit, (amount * open));
 }
 
-vec3 turned(vec4 q, vec3 p_4) {
-    vec3 t = (2.0 * cross(q.xyz, p_4));
-    return ((p_4 + (t * q.w)) + cross(q.xyz, t));
+vec3 lamplight(vec3 world_1, vec3 n_1, float shift_1) {
+    vec3 sum_1 = vec3(0.0);
+    int i_3 = 0;
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e90 = i_3;
+            i_3 = (_e90 + 1);
+        }
+        loop_init = false;
+        int _e8 = i_3;
+        float _e12 = _group_0_binding_0_fs.sun.w;
+        if ((_e8 < int(_e12))) {
+        } else {
+            break;
+        }
+        {
+            int _e17 = i_3;
+            Lamp lamp = _group_0_binding_0_fs.lamps[_e17];
+            vec3 way = (lamp.at.xyz - world_1);
+            float far = dot(way, way);
+            float facing = ((dot(n_1, way) / sqrt(max(far, 0.0001))) + shift_1);
+            float band = ((0.6 * smoothstep(0.0, 0.22, facing)) + (0.4 * smoothstep(0.4, 0.75, facing)));
+            float thick = _group_0_binding_1_fs.toon.w;
+            vec4 _e49 = _group_0_binding_1_fs.model[3];
+            float out_ = (dot((world_1.xz - _e49.xz), way.xz) / max(length(way.xz), 0.0001));
+            float open_2 = ((thick > 0.0) ? mix(1.0, smoothstep(-(thick), (-(thick) * 0.385), out_), (length(way.xz) / sqrt(max(far, 0.0001)))) : 1.0);
+            vec3 _e76 = sum_1;
+            sum_1 = (_e76 + (lamp.color.xyz * ((band * open_2) / (far + (lamp.at.w * lamp.at.w)))));
+        }
+    }
+    vec3 _e92 = sum_1;
+    float _e94 = sum_1.x;
+    float _e96 = sum_1.y;
+    float _e98 = sum_1.z;
+    return (_e92 / vec3(max(1.0, (max(_e94, max(_e96, _e98)) / 1.1))));
 }
 
-vec3 linear(uint c_7) {
-    vec3 v = (vec4(c_7 & 0xFFu, c_7 >> 8 & 0xFFu, c_7 >> 16 & 0xFFu, c_7 >> 24) / 255.0).xyz;
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+bool dissolves(Point p_11, bool front_9) {
+    bool local_4 = false;
+    bool local_5 = false;
+    float _e5 = _group_0_binding_0_fs.eye.w;
+    if ((_e5 == 0.0)) {
+        return false;
+    }
+    vec4 _e11 = _group_0_binding_0_fs.seen;
+    vec4 _e15 = _group_0_binding_0_fs.eye;
+    vec3 way_1 = (_e11.xyz - _e15.xyz);
+    float far_1 = max(length(way_1), 0.0001);
+    vec4 _e24 = _group_0_binding_0_fs.eye;
+    vec3 to = (p_11.world - _e24.xyz);
+    float along = (dot(to, way_1) / far_1);
+    if ((along > (far_1 - 0.35))) {
+        return false;
+    }
+    if (!(front_9)) {
+        return true;
+    }
+    vec3 n_3 = normalize(p_11.normal);
+    if (!((n_3.y < -0.5))) {
+        if ((n_3.y > 0.5)) {
+            float _e53 = _group_0_binding_0_fs.seen.w;
+            local_5 = (p_11.world.y < (_e53 + 0.03));
+        } else {
+            local_5 = false;
+        }
+        bool _e58 = local_5;
+        local_4 = _e58;
+    } else {
+        local_4 = true;
+    }
+    bool _e60 = local_4;
+    if (_e60) {
+        return false;
+    }
+    float level = max(length(way_1.xz), 0.0001);
+    float faces = max(smoothstep(0.28, 0.38, (abs(dot(n_3.xz, way_1.xz)) / level)), step(0.5, n_3.y));
+    float off = (abs(((to.x * way_1.z) - (to.z * way_1.x))) / level);
+    float _e90 = _group_0_binding_0_fs.eye.w;
+    float gone = ((_e90 * faces) * (1.0 - smoothstep(0.5, 1.1, off)));
+    float _e99 = dots(p_11.at);
+    return (gone > _e99);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
     return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
 }
 
-Member join(Corner c_8, Spot s, float grow_1) {
-    vec3 _e7 = turned(s.turn, (c_8.normal / s.size));
-    vec3 n_1 = normalize(_e7);
-    vec3 _e14 = turned(s.turn, (c_8.pos * s.size));
-    vec3 world = ((s.at + _e14) + (n_1 * grow_1));
+Member join(Corner c_9, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_9.normal / s.size));
+    vec3 n_4 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_9.pos * s.size));
+    vec3 world_2 = ((s.at + _e14) + (n_4 * grow_1));
     mat4x4 _e20 = _group_0_binding_0_fs.view_proj;
     vec3 _e27 = linear(s.color);
     vec3 _e29 = linear(s.shade);
-    return Member((_e20 * vec4(world, 1.0)), n_1, c_8.uv, c_8.shift, _e27, _e29);
+    return Member((_e20 * vec4(world_2, 1.0)), n_4, c_9.uv, c_9.shift, _e27, _e29);
 }
 
 void main() {
-    Member p_3 = Member(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
-    bool front_2 = gl_FrontFacing;
+    Member p_9 = Member(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
+    bool front_6 = gl_FrontFacing;
     vec4 _e6 = _group_0_binding_1_fs.shade;
     vec4 _e12 = _group_0_binding_1_fs.color;
-    vec3 _e16 = toon(p_3.normal, front_2, p_3.shift, (_e6.xyz * p_3.shade), (_e12.xyz * p_3.color));
-    _fs2p_location0 = vec4(_e16, 1.0);
+    vec3 _e17 = toon(p_9.normal, front_6, p_9.shift, (_e6.xyz * p_9.shade), (_e12.xyz * p_9.color), 1.0);
+    _fs2p_location0 = vec4(_e17, 1.0);
+    return;
+}
+
+"""
+
+const SURFACE_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
+struct Scene {
+    mat4x4 view_proj;
+    vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
+};
+struct Draw {
+    mat4x4 model;
+    vec4 color;
+    vec4 shade;
+    vec4 edge;
+    vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
+};
+struct Spot {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+struct Pose {
+    mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
+};
+struct Corner {
+    vec3 pos;
+    vec3 normal;
+    vec2 uv;
+    float edge;
+    float shift;
+    vec4 joints;
+    vec4 weights;
+};
+struct Point {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec2 light;
+    vec3 world;
+};
+struct Member {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec3 color;
+    vec3 shade;
+};
+struct Own {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+layout(std140) uniform Scene_block_0Fragment { Scene _group_0_binding_0_fs; };
+
+layout(std140) uniform Draw_block_1Fragment { Draw _group_0_binding_1_fs; };
+
+uniform highp sampler2D _group_1_binding_0_fs;
+
+uniform highp sampler2D _group_2_binding_0_fs;
+
+uniform highp sampler2D _group_3_binding_0_fs;
+
+smooth in vec3 _vs2fs_location0;
+smooth in vec2 _vs2fs_location1;
+smooth in float _vs2fs_location2;
+smooth in vec2 _vs2fs_location3;
+smooth in vec3 _vs2fs_location4;
+layout(location = 0) out vec4 _fs2p_location0;
+
+vec3 toon(vec3 normal, bool front_7, float shift, vec3 dark, vec3 lit, float open) {
+    vec3 n_2 = (normalize(normal) * (front_7 ? 1.0 : -1.0));
+    float _e14 = _group_0_binding_1_fs.toon.y;
+    float soft = max((1.0 - _e14), 0.001);
+    vec4 _e21 = _group_0_binding_0_fs.sun;
+    float _e27 = _group_0_binding_1_fs.toon.x;
+    float amount = clamp(((((dot(n_2, _e21.xyz) + _e27) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
+    return mix(dark, lit, (amount * open));
+}
+
+vec3 lamplight(vec3 world_1, vec3 n_1, float shift_1) {
+    vec3 sum_1 = vec3(0.0);
+    int i_3 = 0;
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e90 = i_3;
+            i_3 = (_e90 + 1);
+        }
+        loop_init = false;
+        int _e8 = i_3;
+        float _e12 = _group_0_binding_0_fs.sun.w;
+        if ((_e8 < int(_e12))) {
+        } else {
+            break;
+        }
+        {
+            int _e17 = i_3;
+            Lamp lamp = _group_0_binding_0_fs.lamps[_e17];
+            vec3 way = (lamp.at.xyz - world_1);
+            float far = dot(way, way);
+            float facing = ((dot(n_1, way) / sqrt(max(far, 0.0001))) + shift_1);
+            float band = ((0.6 * smoothstep(0.0, 0.22, facing)) + (0.4 * smoothstep(0.4, 0.75, facing)));
+            float thick = _group_0_binding_1_fs.toon.w;
+            vec4 _e49 = _group_0_binding_1_fs.model[3];
+            float out_ = (dot((world_1.xz - _e49.xz), way.xz) / max(length(way.xz), 0.0001));
+            float open_2 = ((thick > 0.0) ? mix(1.0, smoothstep(-(thick), (-(thick) * 0.385), out_), (length(way.xz) / sqrt(max(far, 0.0001)))) : 1.0);
+            vec3 _e76 = sum_1;
+            sum_1 = (_e76 + (lamp.color.xyz * ((band * open_2) / (far + (lamp.at.w * lamp.at.w)))));
+        }
+    }
+    vec3 _e92 = sum_1;
+    float _e94 = sum_1.x;
+    float _e96 = sum_1.y;
+    float _e98 = sum_1.z;
+    return (_e92 / vec3(max(1.0, (max(_e94, max(_e96, _e98)) / 1.1))));
+}
+
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+vec4 drawn(Point p_10, bool front_8, float open_1) {
+    bool local_3 = false;
+    Draw d = _group_0_binding_1_fs;
+    vec2 uv = fract(p_10.uv);
+    vec4 _e10 = textureLod(_group_1_binding_0_fs, vec2(uv), 0.0);
+    vec4 lit_1 = (_e10 * d.color);
+    if (!((lit_1.w < 0.5))) {
+        float _e22 = _group_0_binding_1_fs.glow.w;
+        float _e24 = dots(p_10.at);
+        local_3 = (_e22 > _e24);
+    } else {
+        local_3 = true;
+    }
+    bool _e27 = local_3;
+    if (_e27) {
+        discard;
+    }
+    vec4 _e31 = textureLod(_group_2_binding_0_fs, vec2(uv), 0.0);
+    vec3 painted = (_e31.xyz * d.shade.xyz);
+    vec3 grey = vec3(0.2126, 0.7152, 0.0722);
+    vec3 dark_1 = mix(painted, (lit_1.xyz * (dot(painted, grey) / max(dot(lit_1.xyz, grey), 0.0001))), d.toon.z);
+    float _e55 = _group_0_binding_0_fs.view_proj[0][3];
+    float _e60 = _group_0_binding_0_fs.view_proj[1][3];
+    float _e65 = _group_0_binding_0_fs.view_proj[2][3];
+    vec3 look = vec3(_e55, _e60, _e65);
+    vec3 n_3 = (normalize(p_10.normal) * (front_8 ? 1.0 : -1.0));
+    float wide = smoothstep(2.5, 7.0, (1.0 / p_10.at.w));
+    float edge = (smoothstep((0.62 - (0.2 * wide)), (0.88 - (0.16 * wide)), (1.0 - (abs(dot(n_3, look)) / max(length(look), 1e-6)))) * smoothstep((-0.45 * wide), (0.5 - (0.2 * wide)), dot(n_3, d.rim.xyz)));
+    vec3 _e111 = toon(p_10.normal, front_8, p_10.shift, dark_1, lit_1.xyz, open_1);
+    vec3 _e124 = lamplight(p_10.world, n_3, p_10.shift);
+    vec3 c_10 = ((_e111 + (d.glow.xyz * edge)) + (mix(lit_1.xyz, vec3(dot(lit_1.xyz, grey)), 0.3) * _e124));
+    return vec4(mix(c_10, d.air.xyz, (1.0 - exp((-(d.air.w) / p_10.at.w)))), 1.0);
+}
+
+bool dissolves(Point p_11, bool front_9) {
+    bool local_4 = false;
+    bool local_5 = false;
+    float _e5 = _group_0_binding_0_fs.eye.w;
+    if ((_e5 == 0.0)) {
+        return false;
+    }
+    vec4 _e11 = _group_0_binding_0_fs.seen;
+    vec4 _e15 = _group_0_binding_0_fs.eye;
+    vec3 way_1 = (_e11.xyz - _e15.xyz);
+    float far_1 = max(length(way_1), 0.0001);
+    vec4 _e24 = _group_0_binding_0_fs.eye;
+    vec3 to = (p_11.world - _e24.xyz);
+    float along = (dot(to, way_1) / far_1);
+    if ((along > (far_1 - 0.35))) {
+        return false;
+    }
+    if (!(front_9)) {
+        return true;
+    }
+    vec3 n_4 = normalize(p_11.normal);
+    if (!((n_4.y < -0.5))) {
+        if ((n_4.y > 0.5)) {
+            float _e53 = _group_0_binding_0_fs.seen.w;
+            local_5 = (p_11.world.y < (_e53 + 0.03));
+        } else {
+            local_5 = false;
+        }
+        bool _e58 = local_5;
+        local_4 = _e58;
+    } else {
+        local_4 = true;
+    }
+    bool _e60 = local_4;
+    if (_e60) {
+        return false;
+    }
+    float level = max(length(way_1.xz), 0.0001);
+    float faces = max(smoothstep(0.28, 0.38, (abs(dot(n_4.xz, way_1.xz)) / level)), step(0.5, n_4.y));
+    float off = (abs(((to.x * way_1.z) - (to.z * way_1.x))) / level);
+    float _e90 = _group_0_binding_0_fs.eye.w;
+    float gone = ((_e90 * faces) * (1.0 - smoothstep(0.5, 1.1, off)));
+    float _e99 = dots(p_11.at);
+    return (gone > _e99);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+vec4 surface(Point p_12, bool front_10) {
+    vec3 light = vec3(0.0);
+    vec4 color = texture(_group_1_binding_0_fs, vec2(p_12.uv));
+    vec4 _e9 = texture(_group_2_binding_0_fs, vec2(p_12.uv));
+    vec4 _e13 = _group_0_binding_1_fs.glow;
+    vec3 glow = (_e9.xyz * _e13.xyz);
+    vec3 n_5 = (normalize(p_12.normal) * (front_10 ? 1.0 : -1.0));
+    vec4 _e24 = _group_0_binding_1_fs.shade;
+    vec4 _e28 = _group_0_binding_1_fs.color;
+    vec4 _e32 = _group_0_binding_1_fs.toon;
+    light = mix(_e24.xyz, _e28.xyz, max(dot(n_5, _e32.xyz), 0.0));
+    vec4 _e43 = textureLod(_group_3_binding_0_fs, vec2(p_12.light), 0.0);
+    vec3 baked = _e43.xyz;
+    float _e48 = _group_0_binding_1_fs.toon.w;
+    if ((_e48 > 0.0)) {
+        vec4 _e53 = _group_0_binding_1_fs.color;
+        float _e60 = _group_0_binding_1_fs.toon.w;
+        light = (((_e53.xyz * baked) * baked) * _e60);
+    }
+    float _e65 = _group_0_binding_1_fs.edge.w;
+    float haze = (1.0 - exp((-(_e65) / p_12.at.w)));
+    vec3 _e74 = light;
+    vec3 _e77 = film(((color.xyz * _e74) + glow));
+    vec4 _e80 = _group_0_binding_1_fs.edge;
+    float _e87 = _group_0_binding_1_fs.color.w;
+    return vec4(mix(_e77, _e80.xyz, haze), (color.w * _e87));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
+    return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
+}
+
+Member join(Corner c_9, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_9.normal / s.size));
+    vec3 n_6 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_9.pos * s.size));
+    vec3 world_2 = ((s.at + _e14) + (n_6 * grow_1));
+    mat4x4 _e20 = _group_0_binding_0_fs.view_proj;
+    vec3 _e27 = linear(s.color);
+    vec3 _e29 = linear(s.shade);
+    return Member((_e20 * vec4(world_2, 1.0)), n_6, c_9.uv, c_9.shift, _e27, _e29);
+}
+
+void main() {
+    Point p_4 = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
+    bool front_2 = gl_FrontFacing;
+    bool local = false;
+    vec4 _e2 = surface(p_4, front_2);
+    if (!((_e2.w < 0.5))) {
+        bool _e9 = dissolves(p_4, front_2);
+        local = _e9;
+    } else {
+        local = true;
+    }
+    bool _e11 = local;
+    if (_e11) {
+        discard;
+    }
+    _fs2p_location0 = vec4(_e2.xyz, 1.0);
+    return;
+}
+
+"""
+
+const GLASS_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
+struct Scene {
+    mat4x4 view_proj;
+    vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
+};
+struct Draw {
+    mat4x4 model;
+    vec4 color;
+    vec4 shade;
+    vec4 edge;
+    vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
+};
+struct Spot {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+struct Pose {
+    mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
+};
+struct Corner {
+    vec3 pos;
+    vec3 normal;
+    vec2 uv;
+    float edge;
+    float shift;
+    vec4 joints;
+    vec4 weights;
+};
+struct Point {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec2 light;
+    vec3 world;
+};
+struct Member {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec3 color;
+    vec3 shade;
+};
+struct Own {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+layout(std140) uniform Scene_block_0Fragment { Scene _group_0_binding_0_fs; };
+
+layout(std140) uniform Draw_block_1Fragment { Draw _group_0_binding_1_fs; };
+
+uniform highp sampler2D _group_1_binding_0_fs;
+
+uniform highp sampler2D _group_2_binding_0_fs;
+
+uniform highp sampler2D _group_3_binding_0_fs;
+
+smooth in vec3 _vs2fs_location0;
+smooth in vec2 _vs2fs_location1;
+smooth in float _vs2fs_location2;
+smooth in vec2 _vs2fs_location3;
+smooth in vec3 _vs2fs_location4;
+layout(location = 0) out vec4 _fs2p_location0;
+
+vec3 toon(vec3 normal, bool front_7, float shift, vec3 dark, vec3 lit, float open) {
+    vec3 n_2 = (normalize(normal) * (front_7 ? 1.0 : -1.0));
+    float _e14 = _group_0_binding_1_fs.toon.y;
+    float soft = max((1.0 - _e14), 0.001);
+    vec4 _e21 = _group_0_binding_0_fs.sun;
+    float _e27 = _group_0_binding_1_fs.toon.x;
+    float amount = clamp(((((dot(n_2, _e21.xyz) + _e27) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
+    return mix(dark, lit, (amount * open));
+}
+
+vec3 lamplight(vec3 world_1, vec3 n_1, float shift_1) {
+    vec3 sum_1 = vec3(0.0);
+    int i_3 = 0;
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e90 = i_3;
+            i_3 = (_e90 + 1);
+        }
+        loop_init = false;
+        int _e8 = i_3;
+        float _e12 = _group_0_binding_0_fs.sun.w;
+        if ((_e8 < int(_e12))) {
+        } else {
+            break;
+        }
+        {
+            int _e17 = i_3;
+            Lamp lamp = _group_0_binding_0_fs.lamps[_e17];
+            vec3 way = (lamp.at.xyz - world_1);
+            float far = dot(way, way);
+            float facing = ((dot(n_1, way) / sqrt(max(far, 0.0001))) + shift_1);
+            float band = ((0.6 * smoothstep(0.0, 0.22, facing)) + (0.4 * smoothstep(0.4, 0.75, facing)));
+            float thick = _group_0_binding_1_fs.toon.w;
+            vec4 _e49 = _group_0_binding_1_fs.model[3];
+            float out_ = (dot((world_1.xz - _e49.xz), way.xz) / max(length(way.xz), 0.0001));
+            float open_2 = ((thick > 0.0) ? mix(1.0, smoothstep(-(thick), (-(thick) * 0.385), out_), (length(way.xz) / sqrt(max(far, 0.0001)))) : 1.0);
+            vec3 _e76 = sum_1;
+            sum_1 = (_e76 + (lamp.color.xyz * ((band * open_2) / (far + (lamp.at.w * lamp.at.w)))));
+        }
+    }
+    vec3 _e92 = sum_1;
+    float _e94 = sum_1.x;
+    float _e96 = sum_1.y;
+    float _e98 = sum_1.z;
+    return (_e92 / vec3(max(1.0, (max(_e94, max(_e96, _e98)) / 1.1))));
+}
+
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+vec4 drawn(Point p_10, bool front_8, float open_1) {
+    bool local_3 = false;
+    Draw d = _group_0_binding_1_fs;
+    vec2 uv = fract(p_10.uv);
+    vec4 _e10 = textureLod(_group_1_binding_0_fs, vec2(uv), 0.0);
+    vec4 lit_1 = (_e10 * d.color);
+    if (!((lit_1.w < 0.5))) {
+        float _e22 = _group_0_binding_1_fs.glow.w;
+        float _e24 = dots(p_10.at);
+        local_3 = (_e22 > _e24);
+    } else {
+        local_3 = true;
+    }
+    bool _e27 = local_3;
+    if (_e27) {
+        discard;
+    }
+    vec4 _e31 = textureLod(_group_2_binding_0_fs, vec2(uv), 0.0);
+    vec3 painted = (_e31.xyz * d.shade.xyz);
+    vec3 grey = vec3(0.2126, 0.7152, 0.0722);
+    vec3 dark_1 = mix(painted, (lit_1.xyz * (dot(painted, grey) / max(dot(lit_1.xyz, grey), 0.0001))), d.toon.z);
+    float _e55 = _group_0_binding_0_fs.view_proj[0][3];
+    float _e60 = _group_0_binding_0_fs.view_proj[1][3];
+    float _e65 = _group_0_binding_0_fs.view_proj[2][3];
+    vec3 look = vec3(_e55, _e60, _e65);
+    vec3 n_3 = (normalize(p_10.normal) * (front_8 ? 1.0 : -1.0));
+    float wide = smoothstep(2.5, 7.0, (1.0 / p_10.at.w));
+    float edge = (smoothstep((0.62 - (0.2 * wide)), (0.88 - (0.16 * wide)), (1.0 - (abs(dot(n_3, look)) / max(length(look), 1e-6)))) * smoothstep((-0.45 * wide), (0.5 - (0.2 * wide)), dot(n_3, d.rim.xyz)));
+    vec3 _e111 = toon(p_10.normal, front_8, p_10.shift, dark_1, lit_1.xyz, open_1);
+    vec3 _e124 = lamplight(p_10.world, n_3, p_10.shift);
+    vec3 c_10 = ((_e111 + (d.glow.xyz * edge)) + (mix(lit_1.xyz, vec3(dot(lit_1.xyz, grey)), 0.3) * _e124));
+    return vec4(mix(c_10, d.air.xyz, (1.0 - exp((-(d.air.w) / p_10.at.w)))), 1.0);
+}
+
+bool dissolves(Point p_11, bool front_9) {
+    bool local_4 = false;
+    bool local_5 = false;
+    float _e5 = _group_0_binding_0_fs.eye.w;
+    if ((_e5 == 0.0)) {
+        return false;
+    }
+    vec4 _e11 = _group_0_binding_0_fs.seen;
+    vec4 _e15 = _group_0_binding_0_fs.eye;
+    vec3 way_1 = (_e11.xyz - _e15.xyz);
+    float far_1 = max(length(way_1), 0.0001);
+    vec4 _e24 = _group_0_binding_0_fs.eye;
+    vec3 to = (p_11.world - _e24.xyz);
+    float along = (dot(to, way_1) / far_1);
+    if ((along > (far_1 - 0.35))) {
+        return false;
+    }
+    if (!(front_9)) {
+        return true;
+    }
+    vec3 n_4 = normalize(p_11.normal);
+    if (!((n_4.y < -0.5))) {
+        if ((n_4.y > 0.5)) {
+            float _e53 = _group_0_binding_0_fs.seen.w;
+            local_5 = (p_11.world.y < (_e53 + 0.03));
+        } else {
+            local_5 = false;
+        }
+        bool _e58 = local_5;
+        local_4 = _e58;
+    } else {
+        local_4 = true;
+    }
+    bool _e60 = local_4;
+    if (_e60) {
+        return false;
+    }
+    float level = max(length(way_1.xz), 0.0001);
+    float faces = max(smoothstep(0.28, 0.38, (abs(dot(n_4.xz, way_1.xz)) / level)), step(0.5, n_4.y));
+    float off = (abs(((to.x * way_1.z) - (to.z * way_1.x))) / level);
+    float _e90 = _group_0_binding_0_fs.eye.w;
+    float gone = ((_e90 * faces) * (1.0 - smoothstep(0.5, 1.1, off)));
+    float _e99 = dots(p_11.at);
+    return (gone > _e99);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+vec4 surface(Point p_12, bool front_10) {
+    vec3 light = vec3(0.0);
+    vec4 color = texture(_group_1_binding_0_fs, vec2(p_12.uv));
+    vec4 _e9 = texture(_group_2_binding_0_fs, vec2(p_12.uv));
+    vec4 _e13 = _group_0_binding_1_fs.glow;
+    vec3 glow = (_e9.xyz * _e13.xyz);
+    vec3 n_5 = (normalize(p_12.normal) * (front_10 ? 1.0 : -1.0));
+    vec4 _e24 = _group_0_binding_1_fs.shade;
+    vec4 _e28 = _group_0_binding_1_fs.color;
+    vec4 _e32 = _group_0_binding_1_fs.toon;
+    light = mix(_e24.xyz, _e28.xyz, max(dot(n_5, _e32.xyz), 0.0));
+    vec4 _e43 = textureLod(_group_3_binding_0_fs, vec2(p_12.light), 0.0);
+    vec3 baked = _e43.xyz;
+    float _e48 = _group_0_binding_1_fs.toon.w;
+    if ((_e48 > 0.0)) {
+        vec4 _e53 = _group_0_binding_1_fs.color;
+        float _e60 = _group_0_binding_1_fs.toon.w;
+        light = (((_e53.xyz * baked) * baked) * _e60);
+    }
+    float _e65 = _group_0_binding_1_fs.edge.w;
+    float haze = (1.0 - exp((-(_e65) / p_12.at.w)));
+    vec3 _e74 = light;
+    vec3 _e77 = film(((color.xyz * _e74) + glow));
+    vec4 _e80 = _group_0_binding_1_fs.edge;
+    float _e87 = _group_0_binding_1_fs.color.w;
+    return vec4(mix(_e77, _e80.xyz, haze), (color.w * _e87));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
+    return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
+}
+
+Member join(Corner c_9, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_9.normal / s.size));
+    vec3 n_6 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_9.pos * s.size));
+    vec3 world_2 = ((s.at + _e14) + (n_6 * grow_1));
+    mat4x4 _e20 = _group_0_binding_0_fs.view_proj;
+    vec3 _e27 = linear(s.color);
+    vec3 _e29 = linear(s.shade);
+    return Member((_e20 * vec4(world_2, 1.0)), n_6, c_9.uv, c_9.shift, _e27, _e29);
+}
+
+void main() {
+    Point p_7 = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
+    bool front_4 = gl_FrontFacing;
+    vec4 _e2 = surface(p_7, front_4);
+    bool _e3 = dissolves(p_7, front_4);
+    if (_e3) {
+        discard;
+    }
+    _fs2p_location0 = _e2;
+    return;
+}
+
+"""
+
+const WET_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
+struct Scene {
+    mat4x4 view_proj;
+    vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
+};
+struct Draw {
+    mat4x4 model;
+    vec4 color;
+    vec4 shade;
+    vec4 edge;
+    vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
+};
+struct Spot {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+struct Pose {
+    mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
+};
+struct Corner {
+    vec3 pos;
+    vec3 normal;
+    vec2 uv;
+    float edge;
+    float shift;
+    vec4 joints;
+    vec4 weights;
+};
+struct Point {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec2 light;
+    vec3 world;
+};
+struct Member {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec3 color;
+    vec3 shade;
+};
+struct Own {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+layout(std140) uniform Draw_block_0Fragment { Draw _group_0_binding_1_fs; };
+
+uniform highp sampler2D _group_1_binding_0_fs;
+
+uniform highp sampler2D _group_2_binding_0_fs;
+
+uniform highp sampler2D _group_3_binding_0_fs;
+
+smooth in vec3 _vs2fs_location0;
+smooth in vec2 _vs2fs_location1;
+smooth in float _vs2fs_location2;
+smooth in vec2 _vs2fs_location3;
+smooth in vec3 _vs2fs_location4;
+layout(location = 0) out vec4 _fs2p_location0;
+
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+vec4 surface(Point p_12, bool front_10) {
+    vec3 light = vec3(0.0);
+    vec4 color = texture(_group_1_binding_0_fs, vec2(p_12.uv));
+    vec4 _e9 = texture(_group_2_binding_0_fs, vec2(p_12.uv));
+    vec4 _e13 = _group_0_binding_1_fs.glow;
+    vec3 glow = (_e9.xyz * _e13.xyz);
+    vec3 n_2 = (normalize(p_12.normal) * (front_10 ? 1.0 : -1.0));
+    vec4 _e24 = _group_0_binding_1_fs.shade;
+    vec4 _e28 = _group_0_binding_1_fs.color;
+    vec4 _e32 = _group_0_binding_1_fs.toon;
+    light = mix(_e24.xyz, _e28.xyz, max(dot(n_2, _e32.xyz), 0.0));
+    vec4 _e43 = textureLod(_group_3_binding_0_fs, vec2(p_12.light), 0.0);
+    vec3 baked = _e43.xyz;
+    float _e48 = _group_0_binding_1_fs.toon.w;
+    if ((_e48 > 0.0)) {
+        vec4 _e53 = _group_0_binding_1_fs.color;
+        float _e60 = _group_0_binding_1_fs.toon.w;
+        light = (((_e53.xyz * baked) * baked) * _e60);
+    }
+    float _e65 = _group_0_binding_1_fs.edge.w;
+    float haze = (1.0 - exp((-(_e65) / p_12.at.w)));
+    vec3 _e74 = light;
+    vec3 _e77 = film(((color.xyz * _e74) + glow));
+    vec4 _e80 = _group_0_binding_1_fs.edge;
+    float _e87 = _group_0_binding_1_fs.color.w;
+    return vec4(mix(_e77, _e80.xyz, haze), (color.w * _e87));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
+    return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
+}
+
+void main() {
+    Point p_6 = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
+    vec3 seen = vec3(0.0);
+    int k = 0;
+    vec4 _e4 = texture(_group_1_binding_0_fs, vec2(p_6.uv));
+    vec3 color_1 = _e4.xyz;
+    vec4 _e10 = textureLod(_group_3_binding_0_fs, vec2(p_6.light), 0.0);
+    vec3 baked_1 = _e10.xyz;
+    float far = (1.0 / p_6.at.w);
+    float _e19 = cloud((p_6.uv * 1.7));
+    float _e25 = cloud((p_6.uv * 4.1));
+    float _e32 = cloud((p_6.uv * 11.0));
+    float depth = (((_e19 * 0.6) + (_e25 * 0.27)) + (_e32 * 0.13));
+    float puddle = smoothstep(0.53, 0.58, depth);
+    float _e42 = cloud((p_6.uv * 23.0));
+    float ripple = ((_e42 - 0.5) * 0.004);
+    float _e52 = _group_0_binding_1_fs.glow.x;
+    float _e60 = _group_0_binding_1_fs.glow.y;
+    vec2 at_2 = vec2(((p_6.at.x * _e52) + ripple), (1.0 - (p_6.at.y * _e60)));
+    float smear = mix(0.05, 0.0015, puddle);
+    float _e71 = spot(floor(p_6.at.xy));
+    float shake = (_e71 - 0.5);
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            int _e104 = k;
+            k = (_e104 + 1);
+        }
+        loop_init = false;
+        int _e79 = k;
+        if ((_e79 < 10)) {
+        } else {
+            break;
+        }
+        {
+            vec3 _e82 = seen;
+            int _e85 = k;
+            vec4 _e97 = textureLod(_group_2_binding_0_fs, vec2((at_2 + vec2(0.0, ((((float(_e85) - 4.5) + shake) * smear) * 0.6)))), 0.0);
+            seen = (_e82 + min(_e97.xyz, vec3(2.0)));
+        }
+    }
+    vec3 _e106 = seen;
+    seen = (_e106 / vec3(10.0));
+    float _e113 = _group_0_binding_1_fs.shade.x;
+    float _e117 = _group_0_binding_1_fs.shade.x;
+    float _e121 = _group_0_binding_1_fs.shade.x;
+    float down = (_e113 / sqrt(((_e117 * _e121) + (far * far))));
+    float _e142 = _group_0_binding_1_fs.glow.z;
+    float shine = (((0.02 + (0.98 * pow((1.0 - down), 5.0))) * mix(0.3, 1.0, puddle)) * _e142);
+    vec4 _e146 = _group_0_binding_1_fs.color;
+    float _e154 = _group_0_binding_1_fs.toon.w;
+    vec3 dry = (((((color_1 * _e146.xyz) * baked_1) * baked_1) * _e154) * mix(1.0, 0.4, puddle));
+    vec3 _e160 = seen;
+    vec4 _e164 = _group_0_binding_1_fs.edge;
+    float _e169 = _group_0_binding_1_fs.edge.w;
+    _fs2p_location0 = vec4(mix(mix(dry, _e160, shine), _e164.xyz, (1.0 - exp((-(_e169) * far)))), 1.0);
+    return;
+}
+
+"""
+
+const PATCH_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
+struct Scene {
+    mat4x4 view_proj;
+    vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
+};
+struct Draw {
+    mat4x4 model;
+    vec4 color;
+    vec4 shade;
+    vec4 edge;
+    vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
+};
+struct Spot {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+struct Pose {
+    mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
+};
+struct Corner {
+    vec3 pos;
+    vec3 normal;
+    vec2 uv;
+    float edge;
+    float shift;
+    vec4 joints;
+    vec4 weights;
+};
+struct Point {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec2 light;
+    vec3 world;
+};
+struct Member {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec3 color;
+    vec3 shade;
+};
+struct Own {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+layout(std140) uniform Draw_block_0Fragment { Draw _group_0_binding_1_fs; };
+
+smooth in vec3 _vs2fs_location0;
+smooth in vec2 _vs2fs_location1;
+smooth in float _vs2fs_location2;
+smooth in vec2 _vs2fs_location3;
+smooth in vec3 _vs2fs_location4;
+layout(location = 0) out vec4 _fs2p_location0;
+
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
+    return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
+}
+
+void main() {
+    Point p_3 = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
+    float far = (length((p_3.uv - vec2(0.5))) * 2.0);
+    float k_3 = max((1.0 - (far * far)), 0.0);
+    vec4 _e15 = _group_0_binding_1_fs.color;
+    float _e20 = _group_0_binding_1_fs.color.w;
+    _fs2p_location0 = vec4(_e15.xyz, min((_e20 * ((k_3 * k_3) + (0.3 * pow(k_3, 10.0)))), 1.0));
+    return;
+}
+
+"""
+
+const MESH_SUN_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
+struct Scene {
+    mat4x4 view_proj;
+    vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
+};
+struct Draw {
+    mat4x4 model;
+    vec4 color;
+    vec4 shade;
+    vec4 edge;
+    vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
+};
+struct Spot {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+struct Pose {
+    mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
+};
+struct Corner {
+    vec3 pos;
+    vec3 normal;
+    vec2 uv;
+    float edge;
+    float shift;
+    vec4 joints;
+    vec4 weights;
+};
+struct Point {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec2 light;
+    vec3 world;
+};
+struct Member {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec3 color;
+    vec3 shade;
+};
+struct Own {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+layout(std140) uniform Scene_block_0Fragment { Scene _group_0_binding_0_fs; };
+
+layout(std140) uniform Draw_block_1Fragment { Draw _group_0_binding_1_fs; };
+
+layout(std140) uniform Sun_block_2Fragment { Sun _group_0_binding_4_fs; };
+
+uniform highp sampler2DShadow _group_0_binding_5_fs;
+
+uniform highp sampler2D _group_1_binding_0_fs;
+
+uniform highp sampler2D _group_2_binding_0_fs;
+
+smooth in vec3 _vs2fs_location0;
+smooth in vec2 _vs2fs_location1;
+smooth in float _vs2fs_location2;
+smooth in vec2 _vs2fs_location3;
+smooth in vec3 _vs2fs_location4;
+layout(location = 0) out vec4 _fs2p_location0;
+
+float sunshine(vec3 world, vec3 n) {
+    uint i_2 = 0u;
+    bool local_2 = false;
+    float sum = 0.0;
+    int k_1 = 0;
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            uint _e99 = i_2;
+            i_2 = (_e99 + 1u);
+        }
+        loop_init = false;
+        uint _e4 = i_2;
+        if ((_e4 < 4u)) {
+        } else {
+            break;
+        }
+        {
+            uint _e9 = i_2;
+            float wide = _group_0_binding_4_fs.texels[_e9];
+            if ((wide == 0.0)) {
+                break;
+            }
+            uint _e16 = i_2;
+            mat4x4 _e18 = _group_0_binding_4_fs.views[_e16];
+            vec3 at_2 = (_e18 * vec4((world + ((n * wide) * 1.5)), 1.0)).xyz;
+            if (!((max(abs(at_2.x), abs(at_2.y)) > 0.99))) {
+                local_2 = (at_2.z >= 1.0);
+            } else {
+                local_2 = true;
+            }
+            bool _e41 = local_2;
+            if (_e41) {
+                continue;
+            }
+            uint _e42 = i_2;
+            uint _e46 = i_2;
+            vec2 tile = vec2(float((_e42 & 1u)), float((_e46 >> 1u)));
+            vec2 uv = ((((vec2(at_2.x, -(at_2.y)) * 0.5) + vec2(0.5)) + tile) * 0.5);
+            sum = 0.0;
+            k_1 = 0;
+            bool loop_init_1 = true;
+            while(true) {
+                if (!loop_init_1) {
+                    int _e93 = k_1;
+                    k_1 = (_e93 + 1);
+                }
+                loop_init_1 = false;
+                int _e67 = k_1;
+                if ((_e67 < 9)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e70 = k_1;
+                    int _e76 = k_1;
+                    vec2 by = vec2(float(((_e70 - 3 * (_e70 / 3)) - 1)), float(((_e76 / 3) - 1)));
+                    float _e83 = sum;
+                    float _e90 = textureLod(_group_0_binding_5_fs, vec3((uv + (by * 0.00024414063)), at_2.z), 0.0);
+                    sum = (_e83 + _e90);
+                }
+            }
+            float _e95 = sum;
+            return (_e95 / 9.0);
+        }
+    }
+    return 1.0;
+}
+
+vec3 toon(vec3 normal, bool front_7, float shift, vec3 dark, vec3 lit, float open) {
+    vec3 n_2 = (normalize(normal) * (front_7 ? 1.0 : -1.0));
+    float _e14 = _group_0_binding_1_fs.toon.y;
+    float soft = max((1.0 - _e14), 0.001);
+    vec4 _e21 = _group_0_binding_0_fs.sun;
+    float _e27 = _group_0_binding_1_fs.toon.x;
+    float amount = clamp(((((dot(n_2, _e21.xyz) + _e27) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
+    return mix(dark, lit, (amount * open));
+}
+
+vec3 lamplight(vec3 world_1, vec3 n_1, float shift_1) {
+    vec3 sum_1 = vec3(0.0);
+    int i_3 = 0;
+    bool loop_init_2 = true;
+    while(true) {
+        if (!loop_init_2) {
+            int _e90 = i_3;
+            i_3 = (_e90 + 1);
+        }
+        loop_init_2 = false;
+        int _e8 = i_3;
+        float _e12 = _group_0_binding_0_fs.sun.w;
+        if ((_e8 < int(_e12))) {
+        } else {
+            break;
+        }
+        {
+            int _e17 = i_3;
+            Lamp lamp = _group_0_binding_0_fs.lamps[_e17];
+            vec3 way = (lamp.at.xyz - world_1);
+            float far = dot(way, way);
+            float facing = ((dot(n_1, way) / sqrt(max(far, 0.0001))) + shift_1);
+            float band = ((0.6 * smoothstep(0.0, 0.22, facing)) + (0.4 * smoothstep(0.4, 0.75, facing)));
+            float thick = _group_0_binding_1_fs.toon.w;
+            vec4 _e49 = _group_0_binding_1_fs.model[3];
+            float out_ = (dot((world_1.xz - _e49.xz), way.xz) / max(length(way.xz), 0.0001));
+            float open_2 = ((thick > 0.0) ? mix(1.0, smoothstep(-(thick), (-(thick) * 0.385), out_), (length(way.xz) / sqrt(max(far, 0.0001)))) : 1.0);
+            vec3 _e76 = sum_1;
+            sum_1 = (_e76 + (lamp.color.xyz * ((band * open_2) / (far + (lamp.at.w * lamp.at.w)))));
+        }
+    }
+    vec3 _e92 = sum_1;
+    float _e94 = sum_1.x;
+    float _e96 = sum_1.y;
+    float _e98 = sum_1.z;
+    return (_e92 / vec3(max(1.0, (max(_e94, max(_e96, _e98)) / 1.1))));
+}
+
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+vec4 drawn(Point p_10, bool front_8, float open_1) {
+    bool local_3 = false;
+    Draw d = _group_0_binding_1_fs;
+    vec2 uv_1 = fract(p_10.uv);
+    vec4 _e10 = textureLod(_group_1_binding_0_fs, vec2(uv_1), 0.0);
+    vec4 lit_1 = (_e10 * d.color);
+    if (!((lit_1.w < 0.5))) {
+        float _e22 = _group_0_binding_1_fs.glow.w;
+        float _e24 = dots(p_10.at);
+        local_3 = (_e22 > _e24);
+    } else {
+        local_3 = true;
+    }
+    bool _e27 = local_3;
+    if (_e27) {
+        discard;
+    }
+    vec4 _e31 = textureLod(_group_2_binding_0_fs, vec2(uv_1), 0.0);
+    vec3 painted = (_e31.xyz * d.shade.xyz);
+    vec3 grey = vec3(0.2126, 0.7152, 0.0722);
+    vec3 dark_1 = mix(painted, (lit_1.xyz * (dot(painted, grey) / max(dot(lit_1.xyz, grey), 0.0001))), d.toon.z);
+    float _e55 = _group_0_binding_0_fs.view_proj[0][3];
+    float _e60 = _group_0_binding_0_fs.view_proj[1][3];
+    float _e65 = _group_0_binding_0_fs.view_proj[2][3];
+    vec3 look = vec3(_e55, _e60, _e65);
+    vec3 n_3 = (normalize(p_10.normal) * (front_8 ? 1.0 : -1.0));
+    float wide_1 = smoothstep(2.5, 7.0, (1.0 / p_10.at.w));
+    float edge = (smoothstep((0.62 - (0.2 * wide_1)), (0.88 - (0.16 * wide_1)), (1.0 - (abs(dot(n_3, look)) / max(length(look), 1e-6)))) * smoothstep((-0.45 * wide_1), (0.5 - (0.2 * wide_1)), dot(n_3, d.rim.xyz)));
+    vec3 _e111 = toon(p_10.normal, front_8, p_10.shift, dark_1, lit_1.xyz, open_1);
+    vec3 _e124 = lamplight(p_10.world, n_3, p_10.shift);
+    vec3 c_10 = ((_e111 + (d.glow.xyz * edge)) + (mix(lit_1.xyz, vec3(dot(lit_1.xyz, grey)), 0.3) * _e124));
+    return vec4(mix(c_10, d.air.xyz, (1.0 - exp((-(d.air.w) / p_10.at.w)))), 1.0);
+}
+
+bool dissolves(Point p_11, bool front_9) {
+    bool local_4 = false;
+    bool local_5 = false;
+    float _e5 = _group_0_binding_0_fs.eye.w;
+    if ((_e5 == 0.0)) {
+        return false;
+    }
+    vec4 _e11 = _group_0_binding_0_fs.seen;
+    vec4 _e15 = _group_0_binding_0_fs.eye;
+    vec3 way_1 = (_e11.xyz - _e15.xyz);
+    float far_1 = max(length(way_1), 0.0001);
+    vec4 _e24 = _group_0_binding_0_fs.eye;
+    vec3 to = (p_11.world - _e24.xyz);
+    float along = (dot(to, way_1) / far_1);
+    if ((along > (far_1 - 0.35))) {
+        return false;
+    }
+    if (!(front_9)) {
+        return true;
+    }
+    vec3 n_4 = normalize(p_11.normal);
+    if (!((n_4.y < -0.5))) {
+        if ((n_4.y > 0.5)) {
+            float _e53 = _group_0_binding_0_fs.seen.w;
+            local_5 = (p_11.world.y < (_e53 + 0.03));
+        } else {
+            local_5 = false;
+        }
+        bool _e58 = local_5;
+        local_4 = _e58;
+    } else {
+        local_4 = true;
+    }
+    bool _e60 = local_4;
+    if (_e60) {
+        return false;
+    }
+    float level = max(length(way_1.xz), 0.0001);
+    float faces = max(smoothstep(0.28, 0.38, (abs(dot(n_4.xz, way_1.xz)) / level)), step(0.5, n_4.y));
+    float off = (abs(((to.x * way_1.z) - (to.z * way_1.x))) / level);
+    float _e90 = _group_0_binding_0_fs.eye.w;
+    float gone = ((_e90 * faces) * (1.0 - smoothstep(0.5, 1.1, off)));
+    float _e99 = dots(p_11.at);
+    return (gone > _e99);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
+    return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
+}
+
+Member join(Corner c_9, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_9.normal / s.size));
+    vec3 n_5 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_9.pos * s.size));
+    vec3 world_2 = ((s.at + _e14) + (n_5 * grow_1));
+    mat4x4 _e20 = _group_0_binding_0_fs.view_proj;
+    vec3 _e27 = linear(s.color);
+    vec3 _e29 = linear(s.shade);
+    return Member((_e20 * vec4(world_2, 1.0)), n_5, c_9.uv, c_9.shift, _e27, _e29);
+}
+
+void main() {
+    Point p_2 = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
+    bool front_1 = gl_FrontFacing;
+    vec3 n_6 = (normalize(p_2.normal) * (front_1 ? 1.0 : -1.0));
+    vec4 _e11 = _group_0_binding_0_fs.sun;
+    float _e16 = _group_0_binding_1_fs.rim.w;
+    float _e24 = _group_0_binding_1_fs.rim.w;
+    float _e28 = sunshine((p_2.world + (_e11.xyz * _e16)), ((_e24 > 0.0) ? vec3(0.0) : n_6));
+    vec4 _e29 = drawn(p_2, front_1, _e28);
+    _fs2p_location0 = _e29;
+    return;
+}
+
+"""
+
+const SURFACE_SUN_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
+struct Scene {
+    mat4x4 view_proj;
+    vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
+};
+struct Draw {
+    mat4x4 model;
+    vec4 color;
+    vec4 shade;
+    vec4 edge;
+    vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
+};
+struct Spot {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+struct Pose {
+    mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
+};
+struct Corner {
+    vec3 pos;
+    vec3 normal;
+    vec2 uv;
+    float edge;
+    float shift;
+    vec4 joints;
+    vec4 weights;
+};
+struct Point {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec2 light;
+    vec3 world;
+};
+struct Member {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec3 color;
+    vec3 shade;
+};
+struct Own {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+layout(std140) uniform Scene_block_0Fragment { Scene _group_0_binding_0_fs; };
+
+layout(std140) uniform Draw_block_1Fragment { Draw _group_0_binding_1_fs; };
+
+layout(std140) uniform Sun_block_2Fragment { Sun _group_0_binding_4_fs; };
+
+uniform highp sampler2DShadow _group_0_binding_5_fs;
+
+uniform highp sampler2D _group_1_binding_0_fs;
+
+uniform highp sampler2D _group_2_binding_0_fs;
+
+smooth in vec3 _vs2fs_location0;
+smooth in vec2 _vs2fs_location1;
+smooth in float _vs2fs_location2;
+smooth in vec2 _vs2fs_location3;
+smooth in vec3 _vs2fs_location4;
+layout(location = 0) out vec4 _fs2p_location0;
+
+float sunshine(vec3 world, vec3 n) {
+    uint i_2 = 0u;
+    bool local_2 = false;
+    float sum = 0.0;
+    int k_1 = 0;
+    bool loop_init = true;
+    while(true) {
+        if (!loop_init) {
+            uint _e99 = i_2;
+            i_2 = (_e99 + 1u);
+        }
+        loop_init = false;
+        uint _e4 = i_2;
+        if ((_e4 < 4u)) {
+        } else {
+            break;
+        }
+        {
+            uint _e9 = i_2;
+            float wide = _group_0_binding_4_fs.texels[_e9];
+            if ((wide == 0.0)) {
+                break;
+            }
+            uint _e16 = i_2;
+            mat4x4 _e18 = _group_0_binding_4_fs.views[_e16];
+            vec3 at_2 = (_e18 * vec4((world + ((n * wide) * 1.5)), 1.0)).xyz;
+            if (!((max(abs(at_2.x), abs(at_2.y)) > 0.99))) {
+                local_2 = (at_2.z >= 1.0);
+            } else {
+                local_2 = true;
+            }
+            bool _e41 = local_2;
+            if (_e41) {
+                continue;
+            }
+            uint _e42 = i_2;
+            uint _e46 = i_2;
+            vec2 tile = vec2(float((_e42 & 1u)), float((_e46 >> 1u)));
+            vec2 uv = ((((vec2(at_2.x, -(at_2.y)) * 0.5) + vec2(0.5)) + tile) * 0.5);
+            sum = 0.0;
+            k_1 = 0;
+            bool loop_init_1 = true;
+            while(true) {
+                if (!loop_init_1) {
+                    int _e93 = k_1;
+                    k_1 = (_e93 + 1);
+                }
+                loop_init_1 = false;
+                int _e67 = k_1;
+                if ((_e67 < 9)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e70 = k_1;
+                    int _e76 = k_1;
+                    vec2 by = vec2(float(((_e70 - 3 * (_e70 / 3)) - 1)), float(((_e76 / 3) - 1)));
+                    float _e83 = sum;
+                    float _e90 = textureLod(_group_0_binding_5_fs, vec3((uv + (by * 0.00024414063)), at_2.z), 0.0);
+                    sum = (_e83 + _e90);
+                }
+            }
+            float _e95 = sum;
+            return (_e95 / 9.0);
+        }
+    }
+    return 1.0;
+}
+
+vec3 toon(vec3 normal, bool front_7, float shift, vec3 dark, vec3 lit, float open) {
+    vec3 n_2 = (normalize(normal) * (front_7 ? 1.0 : -1.0));
+    float _e14 = _group_0_binding_1_fs.toon.y;
+    float soft = max((1.0 - _e14), 0.001);
+    vec4 _e21 = _group_0_binding_0_fs.sun;
+    float _e27 = _group_0_binding_1_fs.toon.x;
+    float amount = clamp(((((dot(n_2, _e21.xyz) + _e27) + shift) + soft) / (2.0 * soft)), 0.0, 1.0);
+    return mix(dark, lit, (amount * open));
+}
+
+vec3 lamplight(vec3 world_1, vec3 n_1, float shift_1) {
+    vec3 sum_1 = vec3(0.0);
+    int i_3 = 0;
+    bool loop_init_2 = true;
+    while(true) {
+        if (!loop_init_2) {
+            int _e90 = i_3;
+            i_3 = (_e90 + 1);
+        }
+        loop_init_2 = false;
+        int _e8 = i_3;
+        float _e12 = _group_0_binding_0_fs.sun.w;
+        if ((_e8 < int(_e12))) {
+        } else {
+            break;
+        }
+        {
+            int _e17 = i_3;
+            Lamp lamp = _group_0_binding_0_fs.lamps[_e17];
+            vec3 way = (lamp.at.xyz - world_1);
+            float far = dot(way, way);
+            float facing = ((dot(n_1, way) / sqrt(max(far, 0.0001))) + shift_1);
+            float band = ((0.6 * smoothstep(0.0, 0.22, facing)) + (0.4 * smoothstep(0.4, 0.75, facing)));
+            float thick = _group_0_binding_1_fs.toon.w;
+            vec4 _e49 = _group_0_binding_1_fs.model[3];
+            float out_ = (dot((world_1.xz - _e49.xz), way.xz) / max(length(way.xz), 0.0001));
+            float open_2 = ((thick > 0.0) ? mix(1.0, smoothstep(-(thick), (-(thick) * 0.385), out_), (length(way.xz) / sqrt(max(far, 0.0001)))) : 1.0);
+            vec3 _e76 = sum_1;
+            sum_1 = (_e76 + (lamp.color.xyz * ((band * open_2) / (far + (lamp.at.w * lamp.at.w)))));
+        }
+    }
+    vec3 _e92 = sum_1;
+    float _e94 = sum_1.x;
+    float _e96 = sum_1.y;
+    float _e98 = sum_1.z;
+    return (_e92 / vec3(max(1.0, (max(_e94, max(_e96, _e98)) / 1.1))));
+}
+
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+vec4 drawn(Point p_10, bool front_8, float open_1) {
+    bool local_3 = false;
+    Draw d = _group_0_binding_1_fs;
+    vec2 uv_1 = fract(p_10.uv);
+    vec4 _e10 = textureLod(_group_1_binding_0_fs, vec2(uv_1), 0.0);
+    vec4 lit_1 = (_e10 * d.color);
+    if (!((lit_1.w < 0.5))) {
+        float _e22 = _group_0_binding_1_fs.glow.w;
+        float _e24 = dots(p_10.at);
+        local_3 = (_e22 > _e24);
+    } else {
+        local_3 = true;
+    }
+    bool _e27 = local_3;
+    if (_e27) {
+        discard;
+    }
+    vec4 _e31 = textureLod(_group_2_binding_0_fs, vec2(uv_1), 0.0);
+    vec3 painted = (_e31.xyz * d.shade.xyz);
+    vec3 grey = vec3(0.2126, 0.7152, 0.0722);
+    vec3 dark_1 = mix(painted, (lit_1.xyz * (dot(painted, grey) / max(dot(lit_1.xyz, grey), 0.0001))), d.toon.z);
+    float _e55 = _group_0_binding_0_fs.view_proj[0][3];
+    float _e60 = _group_0_binding_0_fs.view_proj[1][3];
+    float _e65 = _group_0_binding_0_fs.view_proj[2][3];
+    vec3 look = vec3(_e55, _e60, _e65);
+    vec3 n_3 = (normalize(p_10.normal) * (front_8 ? 1.0 : -1.0));
+    float wide_1 = smoothstep(2.5, 7.0, (1.0 / p_10.at.w));
+    float edge = (smoothstep((0.62 - (0.2 * wide_1)), (0.88 - (0.16 * wide_1)), (1.0 - (abs(dot(n_3, look)) / max(length(look), 1e-6)))) * smoothstep((-0.45 * wide_1), (0.5 - (0.2 * wide_1)), dot(n_3, d.rim.xyz)));
+    vec3 _e111 = toon(p_10.normal, front_8, p_10.shift, dark_1, lit_1.xyz, open_1);
+    vec3 _e124 = lamplight(p_10.world, n_3, p_10.shift);
+    vec3 c_10 = ((_e111 + (d.glow.xyz * edge)) + (mix(lit_1.xyz, vec3(dot(lit_1.xyz, grey)), 0.3) * _e124));
+    return vec4(mix(c_10, d.air.xyz, (1.0 - exp((-(d.air.w) / p_10.at.w)))), 1.0);
+}
+
+bool dissolves(Point p_11, bool front_9) {
+    bool local_4 = false;
+    bool local_5 = false;
+    float _e5 = _group_0_binding_0_fs.eye.w;
+    if ((_e5 == 0.0)) {
+        return false;
+    }
+    vec4 _e11 = _group_0_binding_0_fs.seen;
+    vec4 _e15 = _group_0_binding_0_fs.eye;
+    vec3 way_1 = (_e11.xyz - _e15.xyz);
+    float far_1 = max(length(way_1), 0.0001);
+    vec4 _e24 = _group_0_binding_0_fs.eye;
+    vec3 to = (p_11.world - _e24.xyz);
+    float along = (dot(to, way_1) / far_1);
+    if ((along > (far_1 - 0.35))) {
+        return false;
+    }
+    if (!(front_9)) {
+        return true;
+    }
+    vec3 n_4 = normalize(p_11.normal);
+    if (!((n_4.y < -0.5))) {
+        if ((n_4.y > 0.5)) {
+            float _e53 = _group_0_binding_0_fs.seen.w;
+            local_5 = (p_11.world.y < (_e53 + 0.03));
+        } else {
+            local_5 = false;
+        }
+        bool _e58 = local_5;
+        local_4 = _e58;
+    } else {
+        local_4 = true;
+    }
+    bool _e60 = local_4;
+    if (_e60) {
+        return false;
+    }
+    float level = max(length(way_1.xz), 0.0001);
+    float faces = max(smoothstep(0.28, 0.38, (abs(dot(n_4.xz, way_1.xz)) / level)), step(0.5, n_4.y));
+    float off = (abs(((to.x * way_1.z) - (to.z * way_1.x))) / level);
+    float _e90 = _group_0_binding_0_fs.eye.w;
+    float gone = ((_e90 * faces) * (1.0 - smoothstep(0.5, 1.1, off)));
+    float _e99 = dots(p_11.at);
+    return (gone > _e99);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
+    return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
+}
+
+Member join(Corner c_9, Spot s, float grow_1) {
+    vec3 _e7 = turned(s.turn, (c_9.normal / s.size));
+    vec3 n_5 = normalize(_e7);
+    vec3 _e14 = turned(s.turn, (c_9.pos * s.size));
+    vec3 world_2 = ((s.at + _e14) + (n_5 * grow_1));
+    mat4x4 _e20 = _group_0_binding_0_fs.view_proj;
+    vec3 _e27 = linear(s.color);
+    vec3 _e29 = linear(s.shade);
+    return Member((_e20 * vec4(world_2, 1.0)), n_5, c_9.uv, c_9.shift, _e27, _e29);
+}
+
+void main() {
+    Point p_5 = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
+    bool front_3 = gl_FrontFacing;
+    bool local_1 = false;
+    vec3 lighting = vec3(0.0);
+    int index = 0;
+    vec4 color = texture(_group_1_binding_0_fs, vec2(p_5.uv));
+    float _e10 = _group_0_binding_1_fs.color.w;
+    if (!(((color.w * _e10) < 0.5))) {
+        bool _e17 = dissolves(p_5, front_3);
+        local_1 = _e17;
+    } else {
+        local_1 = true;
+    }
+    bool _e19 = local_1;
+    if (_e19) {
+        discard;
+    }
+    vec4 _e23 = texture(_group_2_binding_0_fs, vec2(p_5.uv));
+    vec4 _e27 = _group_0_binding_1_fs.glow;
+    vec3 glow = (_e23.xyz * _e27.xyz);
+    vec3 n_6 = (normalize(p_5.normal) * (front_3 ? 1.0 : -1.0));
+    vec4 _e38 = _group_0_binding_1_fs.toon;
+    float facing_1 = max(dot(n_6, _e38.xyz), 0.0);
+    vec4 _e45 = _group_0_binding_1_fs.shade;
+    vec3 sky = (_e45.xyz * mix(vec3(0.62, 0.58, 0.55), vec3(0.94, 1.0, 1.12), ((n_6.y * 0.5) + 0.5)));
+    vec4 _e64 = _group_0_binding_1_fs.color;
+    float _e72 = sunshine(p_5.world, n_6);
+    lighting = (sky + ((_e64.xyz * vec3(1.06, 1.0, 0.88)) * (facing_1 * _e72)));
+    float _e80 = _group_0_binding_1_fs.rim.w;
+    if ((_e80 == 1.0)) {
+        bool loop_init_3 = true;
+        while(true) {
+            if (!loop_init_3) {
+                int _e127 = index;
+                index = (_e127 + 1);
+            }
+            loop_init_3 = false;
+            int _e85 = index;
+            float _e89 = _group_0_binding_0_fs.sun.w;
+            if ((_e85 < int(_e89))) {
+            } else {
+                break;
+            }
+            {
+                int _e94 = index;
+                Lamp lamp_1 = _group_0_binding_0_fs.lamps[_e94];
+                vec3 way_2 = (lamp_1.at.xyz - p_5.world);
+                float far_2 = max(dot(way_2, way_2), 1e-6);
+                float diffuse = (max(dot(n_6, way_2), 0.0) / sqrt(far_2));
+                vec3 _e109 = lighting;
+                vec4 _e112 = _group_0_binding_1_fs.rim;
+                lighting = (_e109 + ((_e112.xyz * lamp_1.color.xyz) * (diffuse / (far_2 + (lamp_1.at.w * lamp_1.at.w)))));
+            }
+        }
+    }
+    float _e132 = _group_0_binding_1_fs.edge.w;
+    float haze = (1.0 - exp((-(_e132) / p_5.at.w)));
+    vec3 _e141 = lighting;
+    vec3 _e144 = film(((color.xyz * _e141) + glow));
+    vec4 _e147 = _group_0_binding_1_fs.edge;
+    _fs2p_location0 = vec4(mix(_e144, _e147.xyz, haze), 1.0);
+    return;
+}
+
+"""
+
+const CUT_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Lamp {
+    vec4 at;
+    vec4 color;
+};
+struct Scene {
+    mat4x4 view_proj;
+    vec4 sun;
+    Lamp lamps[4];
+    vec4 eye;
+    vec4 seen;
+};
+struct Draw {
+    mat4x4 model;
+    vec4 color;
+    vec4 shade;
+    vec4 edge;
+    vec4 toon;
+    vec4 glow;
+    vec4 rim;
+    vec4 air;
+};
+struct Spot {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+struct Pose {
+    mat4x4 joints[256];
+};
+struct Sun {
+    mat4x4 views[4];
+    vec4 texels;
+};
+struct Corner {
+    vec3 pos;
+    vec3 normal;
+    vec2 uv;
+    float edge;
+    float shift;
+    vec4 joints;
+    vec4 weights;
+};
+struct Point {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec2 light;
+    vec3 world;
+};
+struct Member {
+    vec4 at;
+    vec3 normal;
+    vec2 uv;
+    float shift;
+    vec3 color;
+    vec3 shade;
+};
+struct Own {
+    vec3 at;
+    uint color;
+    vec4 turn;
+    vec3 size;
+    uint shade;
+};
+uniform highp sampler2D _group_1_binding_0_fs;
+
+smooth in vec3 _vs2fs_location0;
+smooth in vec2 _vs2fs_location1;
+smooth in float _vs2fs_location2;
+smooth in vec2 _vs2fs_location3;
+smooth in vec3 _vs2fs_location4;
+
+float dots(vec4 at_1) {
+    return ((fract((52.982918 * fract(dot(floor(at_1.xy), vec2(0.06711056, 0.00583715))))) * 0.98) + 0.01);
+}
+
+vec3 film(vec3 c_7) {
+    return (c_7 + vec3((max((max(c_7.x, max(c_7.y, c_7.z)) - 1.0), 0.0) * 0.22)));
+}
+
+float spot(vec2 p_13) {
+    uint h = 0u;
+    uvec2 i_4 = uvec2(ivec2(p_13));
+    h = ((i_4.x * 1597334677u) ^ (i_4.y * 3812015801u));
+    uint _e11 = h;
+    uint _e12 = h;
+    h = ((_e11 ^ (_e12 >> 15u)) * 2246822519u);
+    uint _e18 = h;
+    uint _e19 = h;
+    h = ((_e18 ^ (_e19 >> 13u)) * 3266489917u);
+    uint _e25 = h;
+    uint _e26 = h;
+    return (float(((_e25 ^ (_e26 >> 16u)) >> 8u)) / 16777216.0);
+}
+
+float cloud(vec2 p_14) {
+    vec2 i_5 = floor(p_14);
+    vec2 f = fract(p_14);
+    vec2 k_2 = ((f * f) * (vec2(3.0) - (2.0 * f)));
+    float _e10 = spot(i_5);
+    float _e15 = spot((i_5 + vec2(1.0, 0.0)));
+    float _e22 = spot((i_5 + vec2(0.0, 1.0)));
+    float _e26 = spot((i_5 + vec2(1.0)));
+    return mix(mix(_e10, _e15, k_2.x), mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+vec3 turned(vec4 q, vec3 p_15) {
+    vec3 t = (2.0 * cross(q.xyz, p_15));
+    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+}
+
+vec3 linear(uint c_8) {
+    vec3 v = (vec4(c_8 & 0xFFu, c_8 >> 8 & 0xFFu, c_8 >> 16 & 0xFFu, c_8 >> 24) / 255.0).xyz;
+    return mix((v / vec3(12.92)), pow(((v + vec3(0.055)) / vec3(1.055)), vec3(2.4)), step(vec3(0.04045), v));
+}
+
+void main() {
+    Point p = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
+    vec4 _e4 = texture(_group_1_binding_0_fs, vec2(p.uv));
+    if ((_e4.w < 0.5)) {
+        discard;
+    } else {
+        return;
+    }
+}
+
+"""
+
+const WHOLE_VS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Spot {
+    vec4 at;
+    vec2 uv;
+};
+smooth out vec2 _vs2fs_location0;
+
+void main() {
+    uint i = uint(gl_VertexID);
+    vec2 uv_2 = vec2(float(((i << 1u) & 2u)), float((i & 2u)));
+    Spot _tmp_return = Spot(vec4(((uv_2.x * 2.0) - 1.0), (1.0 - (uv_2.y * 2.0)), 0.0, 1.0), uv_2);
+    gl_Position = _tmp_return.at;
+    _vs2fs_location0 = _tmp_return.uv;
+    gl_Position.yz = vec2(-gl_Position.y, gl_Position.z * 2.0 - gl_Position.w);
+    return;
+}
+
+"""
+
+const BRIGHT_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Spot {
+    vec4 at;
+    vec2 uv;
+};
+uniform highp sampler2D _group_0_binding_0_fs;
+
+smooth in vec2 _vs2fs_location0;
+layout(location = 0) out vec4 _fs2p_location0;
+
+vec3 tap(vec2 uv) {
+    vec4 _e4 = textureLod(_group_0_binding_0_fs, vec2(uv), 0.0);
+    return _e4.xyz;
+}
+
+vec4 over(vec2 uv_1) {
+    vec3 _e1 = tap(uv_1);
+    vec3 c = max((_e1 - vec3(1.0)), vec3(0.0));
+    return (vec4(c, 1.0) / vec4((1.0 + max(c.x, max(c.y, c.z)))));
+}
+
+void main() {
+    Spot p = Spot(gl_FragCoord, _vs2fs_location0);
+    vec2 d = (vec2(1.0) / vec2(uvec2(textureSize(_group_0_binding_0_fs, 0).xy)));
+    vec4 _e9 = over((p.uv - d));
+    vec4 _e16 = over((p.uv + vec2(d.x, -(d.y))));
+    vec4 _e24 = over((p.uv + vec2(-(d.x), d.y)));
+    vec4 _e28 = over((p.uv + d));
+    vec4 c_1 = (((_e9 + _e16) + _e24) + _e28);
+    _fs2p_location0 = vec4((c_1.xyz / vec3(c_1.w)), 1.0);
+    return;
+}
+
+"""
+
+const DOWN_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Spot {
+    vec4 at;
+    vec2 uv;
+};
+uniform highp sampler2D _group_0_binding_0_fs;
+
+smooth in vec2 _vs2fs_location0;
+layout(location = 0) out vec4 _fs2p_location0;
+
+vec3 tap(vec2 uv) {
+    vec4 _e4 = textureLod(_group_0_binding_0_fs, vec2(uv), 0.0);
+    return _e4.xyz;
+}
+
+vec4 over(vec2 uv_1) {
+    vec3 _e1 = tap(uv_1);
+    vec3 c = max((_e1 - vec3(1.0)), vec3(0.0));
+    return (vec4(c, 1.0) / vec4((1.0 + max(c.x, max(c.y, c.z)))));
+}
+
+void main() {
+    Spot p_1 = Spot(gl_FragCoord, _vs2fs_location0);
+    vec2 d = (vec2(1.0) / vec2(uvec2(textureSize(_group_0_binding_0_fs, 0).xy)));
+    vec3 _e8 = tap(p_1.uv);
+    vec3 _e13 = tap((p_1.uv - d));
+    vec3 _e21 = tap((p_1.uv + vec2(d.x, -(d.y))));
+    vec3 _e29 = tap((p_1.uv + vec2(-(d.x), d.y)));
+    vec3 _e33 = tap((p_1.uv + d));
+    vec3 c_1 = (((((_e8 * 4.0) + _e13) + _e21) + _e29) + _e33);
+    _fs2p_location0 = vec4((c_1 / vec3(8.0)), 1.0);
+    return;
+}
+
+"""
+
+const UP_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Spot {
+    vec4 at;
+    vec2 uv;
+};
+uniform highp sampler2D _group_0_binding_0_fs;
+
+smooth in vec2 _vs2fs_location0;
+layout(location = 0) out vec4 _fs2p_location0;
+
+vec3 tap(vec2 uv) {
+    vec4 _e4 = textureLod(_group_0_binding_0_fs, vec2(uv), 0.0);
+    return _e4.xyz;
+}
+
+vec4 over(vec2 uv_1) {
+    vec3 _e1 = tap(uv_1);
+    vec3 c = max((_e1 - vec3(1.0)), vec3(0.0));
+    return (vec4(c, 1.0) / vec4((1.0 + max(c.x, max(c.y, c.z)))));
+}
+
+void main() {
+    Spot p_2 = Spot(gl_FragCoord, _vs2fs_location0);
+    vec2 d = (vec2(0.5) / vec2(uvec2(textureSize(_group_0_binding_0_fs, 0).xy)));
+    vec2 x = vec2((d.x * 2.0), 0.0);
+    vec2 y = vec2(0.0, (d.y * 2.0));
+    vec3 _e19 = tap((p_2.uv - x));
+    vec3 _e22 = tap((p_2.uv + x));
+    vec3 _e26 = tap((p_2.uv - y));
+    vec3 _e30 = tap((p_2.uv + y));
+    vec3 _e34 = tap((p_2.uv - d));
+    vec3 _e37 = tap((p_2.uv + d));
+    vec3 _e45 = tap((p_2.uv + vec2(d.x, -(d.y))));
+    vec3 _e53 = tap((p_2.uv + vec2(-(d.x), d.y)));
+    vec3 c_1 = ((((_e19 + _e22) + _e26) + _e30) + (2.0 * (((_e34 + _e37) + _e45) + _e53)));
+    _fs2p_location0 = vec4((c_1 / vec3(12.0)), 1.0);
+    return;
+}
+
+"""
+
+const SHOW_FS: str = """
+#version 300 es
+
+precision highp float;
+precision highp int;
+
+struct Spot {
+    vec4 at;
+    vec2 uv;
+};
+uniform highp sampler2D _group_0_binding_0_fs;
+
+uniform highp sampler2D _group_1_binding_0_fs;
+
+layout(std140) uniform type_2_block_0Fragment { vec4 _group_2_binding_0_fs; };
+
+smooth in vec2 _vs2fs_location0;
+layout(location = 0) out vec4 _fs2p_location0;
+
+vec3 tap(vec2 uv) {
+    vec4 _e4 = textureLod(_group_0_binding_0_fs, vec2(uv), 0.0);
+    return _e4.xyz;
+}
+
+vec4 over(vec2 uv_1) {
+    vec3 _e1 = tap(uv_1);
+    vec3 c = max((_e1 - vec3(1.0)), vec3(0.0));
+    return (vec4(c, 1.0) / vec4((1.0 + max(c.x, max(c.y, c.z)))));
+}
+
+void main() {
+    Spot p_3 = Spot(gl_FragCoord, _vs2fs_location0);
+    vec3 _e2 = tap(p_3.uv);
+    vec4 _e7 = textureLod(_group_1_binding_0_fs, vec2(p_3.uv), 0.0);
+    float _e11 = _group_2_binding_0_fs.x;
+    _fs2p_location0 = vec4((_e2 + (_e7.xyz * _e11)), 1.0);
     return;
 }
 

@@ -11,17 +11,22 @@ pub extern service Canvas {
     fn ready() -> u32 = "browser_ready";
     fn submitted() -> u64 = "browser_submitted";
     fn completed() -> u64 = "browser_completed";
-    fn picture(slot: u32, @ptr px: [u8], w: u32, h: u32) -> u32 = "browser_picture";
+    fn picture(slot: u32, @ptr px: [u8], w: u32, h: u32, fine: u32) -> u32 = "browser_picture";
     fn atlas(@ptr mask: [u8]) = "browser_atlas";
     fn mesh(slot: u32, @ptr points: [gfx.MeshPoint], np: u32, @ptr indices: [u32], ni: u32) = "browser_mesh";
     fn crowd(slot: u32, @ptr spots: [gfx.Spot], n: u32) = "browser_crowd";
     fn respot(slot: u32, from: u32, @ptr spots: [gfx.Spot], n: u32) = "browser_respot";
     fn smooths() -> u32 = "browser_smooths";
     fn depth_limit() -> u32 = "browser_depth_limit";
-    /// Opens the command encoder. Returns whether each part needs its own timed pass.
+    /// Opens the command encoder. `view` holds `Scene.block`, the same for the mirror, the background, then the bloom. Returns whether each part needs its own timed pass.
     fn scene(slot: u32, w: u32, h: u32, samples: u32, direct: u32, x: u32, y: u32, @ptr view: [f32],
         @ptr insts: [Instance], ni: u32, @ptr joints: [f32], nj: u32, @ptr looks: [Look], nl: u32, @ptr fresh: [Call], nc: u32,
         wide: u32, high: u32, bytes: u32, @ptr levels: [Level], nz: u32) -> u32 = "browser_scene";
+    /// The numbers of `Scene.sun_block`, each sun as a scene of its own, and where the casters stand. `shade` begins drawing them, `sun` picks the view and `cast` draws one.
+    fn suns(@ptr numbers: [f32], @ptr views: [f32], n: u32, @ptr stands: [Instance], ns: u32) = "browser_suns";
+    fn shade(part: u32, whole: u32) = "browser_shade";
+    fn sun(i: u32, x: u32, y: u32, w: u32, h: u32) = "browser_sun";
+    fn cast(mesh: u32, at: u32, pose: u32, picture: u32) = "browser_cast";
     fn reset_calls(slot: u32, from: u32, clear: u32) = "browser_reset_calls";
     fn compute(part: u32) = "browser_compute";
     fn pick(slot: u32, at: u32, groups: u32) = "browser_pick";
@@ -29,10 +34,14 @@ pub extern service Canvas {
     fn depth(part: u32) = "browser_depth";
     fn reduce(at: u32, x: u32, y: u32) = "browser_reduce";
     fn paint(part: u32, first: u32, last: u32) = "browser_paint";
-    fn model(mesh: u32, at: u32, pose: u32, picture: u32, shade: u32, edge: u32) = "browser_model";
+    /// Begins what level ground mirrors. `model` draws upside down until the pass ends.
+    fn mirror(part: u32) = "browser_mirror";
+    fn model(mesh: u32, at: u32, pose: u32, picture: u32, shade: u32, light: u32, pipe: u32) = "browser_model";
     fn bind_crowd(slot: u32, at: u32, picture: u32, shade: u32, pipe: u32) = "browser_bind_crowd";
     fn detail(mesh: u32, k: u32) = "browser_detail";
     fn end_pass() = "browser_end_pass";
+    /// Spreads the brightest light and shows the scene.
+    fn bloom(part: u32) = "browser_bloom";
     fn end_scene(calls: u32, triangles: f64) = "browser_end_scene";
     fn card(@ptr mut to: [u8], most: u32) -> u32 = "browser_card";
     /// Milliseconds, calls, triangles, spots, whether that time is rough and whether it is split up, then each of `PASSES`. Returns the sample count.
@@ -45,8 +54,8 @@ pub extern service Canvas {
     fn finish() -> u32 = "browser_finish";
 }
 
-fn upload(slot: u64, b: paint.Bitmap) needs { Canvas } fails { gfx.Lost } {
-    if Canvas.picture(slot.to_u32(), b.px, b.w.to_u32(), b.h.to_u32()) == 0 { fail gfx.Lost {} }
+fn upload(slot: u64, b: paint.Bitmap, fine: bool = false) needs { Canvas } fails { gfx.Lost } {
+    if Canvas.picture(slot.to_u32(), b.px, b.w.to_u32(), b.h.to_u32(), if fine { 1 } else { 0 }) == 0 { fail gfx.Lost {} }
 }
 fn step(what: gfx.Kind, from: u64, to: u64, slot: u64 = 0) needs { Canvas } {
     Canvas.step(what.index().to_u32(), from.to_u32(), (to - from).to_u32(), slot.to_u32())
@@ -54,7 +63,7 @@ fn step(what: gfx.Kind, from: u64, to: u64, slot: u64 = 0) needs { Canvas } {
 fn on_card() -> bool needs { Canvas } { Canvas.gpu() != 0 }
 
 /// The parts of a frame, by the numbers in `scene.blood`.
-const PASSES: [str; 9] = ["Picking", "Models", "Crowds", "Model outlines", "Crowd outlines", "Depth", "Picking what was hidden", "Smoothing", "Show"]
+const PASSES: [str; 13] = ["Picking", "Models", "Crowds", "Model outlines", "Crowd outlines", "Depth", "Picking what was hidden", "Smoothing", "Show", "Glass", "Bloom", "Mirror", "Shadows"]
 
 /// A picture's number for the page. 0 is plain white.
 fn number(slot: Option<u64>) -> u32 { if slot is .Some(i) { i.to_u32() + 1 } else { 0 } }
@@ -80,18 +89,24 @@ pub layer Renderer: gfx.Driver needs { Canvas } {
         let t = if token == 0 { last } else { token }
         if t > Canvas.completed() && t <= last { t } else { 0 }
     }
-    fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
+    fn open(target: gfx.Target, _fastest: bool) -> u64 fails { gfx.Lost } {
         let memory = target is .Memory || target is .Fastest
         if (!memory && !(target is .Canvas)) || Canvas.open(if memory { 1 } else { 0 }) == 0 { fail gfx.Lost {} }
         std.hot.box_new(Stage {})
     }
     fn close(state: u64) { let _ = std.hot.box_into_inner<Stage>(state); Canvas.close() }
-    fn picture(_state: u64, slot: u64, b: paint.Bitmap) fails { gfx.Lost } { upload(slot, b)? }
+    fn picture(state: u64, slot: u64, b: paint.Bitmap, fine: bool) fails { gfx.Lost } {
+        if b.packing.is_some() { upload(slot, b.unpacked(), fine)? } else { upload(slot, b, fine)? }
+        let g = std.hot.box_take<Stage>(state)
+        g.shadows.clear()
+        std.hot.box_put(state, move g)
+    }
     // Without WebGPU, Scene.raster reads the latest meshes, pictures and crowds from Resources.
     fn mesh(state: u64, slot: u64, m: gfx.Mesh) {
         if !on_card() { return }
         let g = std.hot.box_take<Stage>(state)
-        g.shapes[slot] = Shape { ball: m.ball(), half: m.half(true), indices: if m.points.is_empty() { 0 } else { m.indices.len().to_u32() } }
+        g.shadows.clear()
+        g.shapes[slot] = Shape { bounds: m.bounds(), indices: if m.points.is_empty() { 0 } else { m.indices.len().to_u32() } }
         std.hot.box_put(state, move g)
         Canvas.mesh(slot.to_u32(), m.points, m.points.len().to_u32(), m.indices, m.indices.len().to_u32())
     }

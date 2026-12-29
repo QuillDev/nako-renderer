@@ -26,4 +26,17 @@ test "the card that runs the screen comes first, then the one that saves power" 
     assert card_score(2, true, false) > card_score(1, false, false)
     assert card_score(1, false, false) > card_score(2, false, false)
     assert card_score(2, false, true) > card_score(1, false, true)
+    assert card_score(2, false, true) > card_score(1, true, true)
+}
+
+test "meshes share memory and hand it back" {
+    let gaps: Vec<(u64, u64)> = [(0, 100)]
+    assert take(mut gaps, 40) == .Some(0)
+    assert take(mut gaps, 40) == .Some(40)
+    assert take(mut gaps, 40) is .None
+    give(mut gaps, 0, 40)
+    assert take(mut gaps, 60) is .None
+    give(mut gaps, 40, 40)
+    assert take(mut gaps, 100) == .Some(0)
+    assert gaps.is_empty()
 }

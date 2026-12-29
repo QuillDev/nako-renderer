@@ -36,8 +36,8 @@ pub struct Stroke {
     kind: u32 = 0, caps: u32 = 0, duty: u32 = 128
 }
 
-/// Tightly packed, straight-alpha sRGB bytes, red first.
-pub struct Bitmap { w: u64 = 0, h: u64 = 0, px: Vec<u8> = [] }
+/// Tightly packed, straight-alpha sRGB bytes, red first. With a `packing`, `px` holds blocks instead, the picture itself and then its smaller `copies`, all of them counted.
+pub struct Bitmap { w: u64 = 0, h: u64 = 0, px: Vec<u8> = [], packing: Option<Packing> = .None, copies: u64 = 1 }
 
 /// Sample from (u0,v0) to (u1,v1) in normalized coordinates.
 @derive(Copy)

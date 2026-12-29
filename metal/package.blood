@@ -21,7 +21,7 @@ Package {
             "setOffset:", "setBufferIndex:", "setStride:", "MTLDepthStencilDescriptor"
             "setDepthCompareFunction:", "setDepthWriteEnabled:", "newDepthStencilStateWithDescriptor:", "MTLSamplerDescriptor"
             "setMinFilter:", "setMagFilter:", "newSamplerStateWithDescriptor:", "setTextureType:"
-            "setSampleCount:", "setUsage:", "setStorageMode:", "depthAttachment"
+            "setSampleCount:", "setMipFilter:", "setSAddressMode:", "setTAddressMode:", "setMaxAnisotropy:", "setCompareFunction:", "mipmapLevelCount", "setViewport:", "setUsage:", "setStorageMode:", "depthAttachment"
             "setResolveTexture:", "setClearDepth:", "setDepthStencilState:", "setCullMode:"
             "setFrontFacingWinding:", "setFragmentSamplerState:atIndex:", "drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:"
             "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release"

@@ -2,13 +2,16 @@
 namespace gfx
 
 /// One part of the graphics card's work, or of the renderer's own.
-pub struct Pass { name: str, ms: f32 }
+pub struct Pass { name: str, ms: f32, views: Vec<f32> = [] }
 
 /// `card` is what drew it, or empty when unknown. None is what a renderer can't tell.
 pub struct Report {
     backend: Backend = .Cpu
     card: str = ""
-    /// How long the graphics card worked. Vulkan leaves out the 2D commands.
+    /// Submission number and the one the card results belong to. Zero when not known.
+    submitted: u64 = 0
+    completed: u64 = 0
+    /// How long the graphics card worked. Vulkan includes 2D commands in detailed mode.
     gpu_ms: Option<f32> = .None
     /// Draw calls and triangles of the 3D scene, and how many spots of its crowds were drawn.
     calls: Option<u64> = .None
@@ -20,6 +23,8 @@ pub struct Report {
     is_slowed: bool = false
     /// Whether `gpu_ms` was worked out from when frames came back, to within about 4 ms.
     is_rough: bool = false
+    /// Driver calls timed on the CPU during this frame, in the native clock's time base.
+    waits: Vec<Span> = []
     /// What the renderer itself did for the scene, when `detailed` was asked for before it.
     steps: Vec<Pass> = []
     /// How many samples smooth the edges of the scene.

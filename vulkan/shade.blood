@@ -1,0 +1,152 @@
+/// Draws how far the sun gets, for `sunshine` in `gfx/mesh.wgsl`.
+namespace vulkan
+
+/// The four views lie side by side in one picture.
+const SUNS_SIDE: u64 = gfx.SUN_SIDE * 2
+
+/// Nothing is made until a scene has a sun.
+@derive(Copy)
+struct Shade {
+    pass: u64 = 0
+    partial: u64 = 0
+    frame: u64 = 0
+    picture: Picture = Picture {}
+    sampler: u64 = 0
+    sets: [u64; 4] = [0; 4]
+    /// For solid things, and for those with holes.
+    pipelines: [u64; 2] = [0; 2]
+}
+
+/// A full clear discards the old layout. A tile clear starts in the read-only
+/// layout so the rest of the atlas survives outside the render area.
+fn Gpu.shade_pass(mut g: Gpu, initial: u32) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
+    let part = g.z.many([0, DEPTH, 1, 1, 0, 2, 1, initial, 4])
+    let depth = g.z.many([0, 3])
+    let step = g.z.align(8)
+    g.z.u32(0); g.z.u32(0); g.z.u32(0); g.z.u64(0); g.z.u32(0); g.z.u64(0); g.z.u64(0); g.z.u64(depth); g.z.u32(0); g.z.u64(0)
+    // Order depth writes against both adjacent tiles and fragment shader reads.
+    let order = g.z.many([0xffff_ffff, 0, 0x380, 0x300, 0x420, 0x600, 0, 0, 0xffff_ffff, 0x300, 0x380, 0x400, 0x620, 0])
+    let info = g.z.start(38)
+    g.z.u32(0); g.z.u32(1); g.z.u64(part); g.z.u32(1); g.z.u64(step); g.z.u32(2); g.z.u64(order)
+    g.make(g.find(c"vkCreateRenderPass")?, info)?
+}
+
+fn Gpu.fit_shade(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } fails { Trouble } {
+    if s.suns.is_empty() || g.stage.shade.pipelines[1] != 0 { return }
+    g.z.used = 0
+    let side = SUNS_SIDE.to_u32()
+    if g.stage.shade.pass == 0 { g.stage.shade.pass = g.shade_pass(0)? }
+    if g.stage.shade.partial == 0 { g.stage.shade.partial = g.shade_pass(4)? }
+    if g.stage.shade.picture.image == 0 { g.stage.shade.picture = g.picture(DEPTH, side, side, 0x24, 1, 2)? }
+    if g.stage.shade.frame == 0 { g.stage.shade.frame = g.frame(g.stage.shade.pass, [g.stage.shade.picture.view], side, side)? }
+    if g.stage.shade.sampler == 0 {
+        let info = g.z.start(31)
+        for v in [0u32, 1, 1, 0, 2, 2, 2, 0, 0, 0, 1, 3, 0, 0, 0, 0] { g.z.u32(v) }
+        g.stage.shade.sampler = g.make(g.find(c"vkCreateSampler")?, info)?
+    }
+    for set in [g.stage.set, g.stage.mirror_set] {
+        let numbers = g.z.list([g.stage.lists.buffer, AT_SUN, 272])
+        g.point(set, 4, 6, numbers)
+        let map = g.z.list([0, g.stage.shade.picture.view, 4])
+        g.point(set, 5, 2, map)
+        let sampler = g.z.list([g.stage.shade.sampler, 0, 0])
+        g.point(set, 6, 0, sampler)
+    }
+    for i in 0..gfx.MOST_SUNS { if g.stage.shade.sets[i] == 0 { let set = g.view_set(AT_SUNS + i * DRAW_STEP)?; g.stage.shade.sets[i] = set } }
+    let shader = g.shader(MESH_SHADERS)?
+    defer g.drop_shader(shader)
+    for i in 0..2u64 {
+        let made = g.pipeline(Recipe { shader, corner: c"mesh_vs", paint: if i == 0 { c"" } else { c"cut_fs" }, inputs: 1, layout: g.stage.layout, pass: g.stage.shade.pass, only_depth: true })?
+        g.stage.shade.pipelines[i] = made
+    }
+    g.z.used = 0
+}
+
+fn Gpu.enter_shade(mut g: Gpu, pass: u64, rect: [u32; 4]) needs { std.Unsafe, Driver } {
+    let clear = g.z.many([bits(1.0), 0, 0, 0])
+    let info = g.z.start(43)
+    g.z.u64(pass); g.z.u64(g.stage.shade.frame)
+    for v in rect { g.z.u32(v) }
+    g.z.u32(1)
+    g.z.u64(clear)
+    let _ = call(g.f.begin_pass, g.commands, info, 0)
+}
+
+fn Gpu.draw_shade(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
+    if s.suns.is_empty() { return }
+    let used = g.z.used
+    let base = g.stage.lists.at
+    put<f32>(base + AT_SUN, s.sun_block())
+    let shapes = g.stage.shapes.view_of()
+    let areas = g.stage.shadows.redraw(s.suns, s.casters) { i => if i < shapes.len() { shapes[i].bounds } else { gfx.MeshBounds {} } }
+    let whole = areas == [gfx.SHADOW_TILE; 4]
+    if whole { g.enter_shade(g.stage.shade.pass, [0, 0, SUNS_SIDE.to_u32(), SUNS_SIDE.to_u32()]) }
+    let view = g.z.zeros(24)
+    let crop = g.z.zeros(16)
+    let hand = g.z.zeros(16)
+    let buffer = g.z.zeros(8)
+    let start = g.z.zeros(8)
+    let offset = g.z.zeros(8)
+    let side = gfx.SUN_SIDE.to_f32()
+    let (model, stands) = (gfx.STILL, 0u64)
+    put<gfx.MeshInst>(base + AT_CASTERS, [gfx.MeshInst { model }])
+    for sun in 0..s.suns.len() {
+        if g.detailed && sun > 0 { g.mark("Shadows") }
+        let area = areas[sun]
+        if area == gfx.SHADOW_CLEAN { continue }
+        put<f32>(base + AT_SUNS + sun * DRAW_STEP, s.block(s.suns[sun]))
+        let (x, y) = ((sun % 2).to_f32() * side, (sun / 2).to_f32() * side)
+        let rect = [x.to_u32() + area.low[0], y.to_u32() + area.low[1], area.high[0] - area.low[0], area.high[1] - area.low[1]]
+        if !whole { g.enter_shade(g.stage.shade.partial, rect) }
+        put<f32>(view, [x, y + side, side, 0.0 - side, 0.0, 1.0])
+        put<u32>(crop, rect)
+        let _ = call(g.f.view_port, g.commands, 0, 1, view)
+        let _ = call(g.f.crop, g.commands, 0, 1, crop)
+        // The parts of a map share a place, so most need nothing but a draw.
+        let (last, held): (Option<(u64, u64, u64, u64)>, Option<u64>) = (.None, .None)
+        for c in s.casters {
+            if c.sun != sun || g.stage.shapes.is_empty() { continue }
+            let shape = g.stage.shapes[c.mesh]
+            if shape.count == 0 { continue }
+            if c.model != model {
+                if stands + 1 == gfx.MOST_DRAWS { continue }
+                model = c.model
+                stands += 1
+                put<gfx.MeshInst>(base + AT_CASTERS + stands * DRAW_STEP, [gfx.MeshInst { model }])
+            }
+            let kind = if c.picture.is_some() { 1u64 } else { 0 }
+            let picture = g.picture_or_white(c.picture)
+            let pose = if c.pose is .Some(i) { i + 1 } else { 0 }
+            let next = (kind, picture, stands, pose)
+            if last != .Some(next) {
+                if last is .Some(was) && was.0 == kind {} else { let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.shade.pipelines[kind]) }
+                last = .Some(next)
+                put<u64>(hand, [g.stage.shade.sets[sun], picture])
+                put<u32>(offset, [(AT_CASTERS - AT_DRAWS + stands * DRAW_STEP).to_u32(), (pose * gfx.POSE_BYTES).to_u32()])
+                let _ = call(g.f.use_sets, g.commands, 0, g.stage.layout, 0, 2, hand, 2, offset)
+            }
+            if held != .Some(shape.shelf) {
+                held = .Some(shape.shelf)
+                let shelf = g.stage.shelves[shape.shelf].block.buffer
+                put<u64>(buffer, [shelf])
+                let _ = call(g.stage.f.vertices, g.commands, 0, 1, buffer, start)
+                let _ = call(g.stage.f.indices, g.commands, shelf, 0, 1)
+            }
+            let _ = call(g.stage.f.draw, g.commands, shape.count, 1, shape.indices_at / 4, shape.at / POINT, 0)
+            if !g.skip_report { g.stage.calls += 1; g.stage.triangles += shape.count / 3 }
+        }
+        if !whole { let _ = call(g.f.end_pass, g.commands) }
+    }
+    if whole { let _ = call(g.f.end_pass, g.commands) }
+    g.mark("Shadows")
+    g.z.used = used
+}
+
+fn Gpu.drop_shade(mut g: Gpu) needs { std.Unsafe, Driver } {
+    let own = g.stage.shade
+    for v in own.pipelines { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipeline"), g.device, v, 0) } }
+    if own.frame != 0 { let _ = call(g.f.drop_frame, g.device, own.frame, 0) }
+    if own.picture.image != 0 { g.drop_picture(own.picture) }
+    if own.sampler != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroySampler"), g.device, own.sampler, 0) }
+    for pass in [own.pass, own.partial] { if pass != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyRenderPass"), g.device, pass, 0) } }
+}

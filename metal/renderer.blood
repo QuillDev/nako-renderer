@@ -22,10 +22,10 @@ pub layer Renderer: gfx.Driver needs { Metal } {
         true
     }
     fn pending(state: u64, token: u64) -> u64 { with<u64>(state) { p => p.pending(token) } }
-    fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
+    fn open(target: gfx.Target, fastest: bool) -> u64 fails { gfx.Lost } {
         let p = match target {
-            .Layer { layer } => Presenter.open(layer) ?? fail gfx.Lost {}
-            .Memory | .Fastest => Presenter.offscreen(target is .Fastest) ?? fail gfx.Lost {}
+            .Layer { layer } => Presenter.open(layer, fastest) ?? fail gfx.Lost {}
+            .Memory | .Fastest => Presenter.offscreen(fastest) ?? fail gfx.Lost {}
             _ => fail gfx.Lost {}
         }
         match std.hot.try_box_new<Presenter>(move p) {
@@ -34,8 +34,9 @@ pub layer Renderer: gfx.Driver needs { Metal } {
         }
     }
     fn close(state: u64) { Presenter.close(std.hot.box_into_inner<Presenter>(state)) }
-    fn picture(state: u64, slot: u64, b: paint.Bitmap) fails { gfx.Lost } {
-        if !with(state, { p => p.draw.replace(p.device, slot, b.w, b.h, b.px) }) { fail gfx.Lost {} }
+    fn picture(state: u64, slot: u64, b: paint.Bitmap, fine: bool) fails { gfx.Lost } {
+        if b.packing.is_some() { let own = b.unpacked(); if !with(state, { p => p.draw.replace(p.device, slot, own.w, own.h, own.px, fine) }) { fail gfx.Lost {} }; return }
+        if !with(state, { p => p.draw.replace(p.device, slot, b.w, b.h, b.px, fine) }) { fail gfx.Lost {} }
     }
     fn mesh(state: u64, slot: u64, m: gfx.Mesh) fails { gfx.Lost } {
         if !with(state, { p => p.draw.stage.load(p.device, slot, m) }) { fail gfx.Lost {} }

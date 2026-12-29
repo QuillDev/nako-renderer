@@ -17,16 +17,16 @@ pub layer Renderer: gfx.Driver needs { Driver, std.Unsafe } {
     fn backend() -> gfx.Backend { .Vulkan }
     fn available(target: gfx.Target) -> bool { !(target is .Layer { .. } || target is .Canvas) && vulkan.available(target is .Android { .. }) }
     fn pending(state: u64, token: u64) -> u64 { with(state) { d => d.pending(token) } }
-    fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
-        let d = Device.open(target) ?? fail gfx.Lost {}
+    fn open(target: gfx.Target, fastest: bool) -> u64 fails { gfx.Lost } {
+        let d = Device.open(target, fastest) ?? fail gfx.Lost {}
         match std.hot.try_box_new<Device>(move d) {
             .Ok(state) => state
             .Err(own) => { Device.close(move own); fail gfx.Lost {} }
         }
     }
     fn close(state: u64) { Device.close(std.hot.box_into_inner<Device>(state)) }
-    fn picture(state: u64, slot: u64, b: paint.Bitmap) fails { gfx.Lost } {
-        attempt<(), Trouble>(state) { d => if b.w == 0 { d.forget(slot)? } else { d.upload(slot, b.px, b.w.to_u32(), b.h.to_u32(), b.w * 4)? } } ?? fail gfx.Lost {}
+    fn picture(state: u64, slot: u64, b: paint.Bitmap, fine: bool) fails { gfx.Lost } {
+        attempt<(), Trouble>(state) { d => if b.w == 0 { d.forget(slot)? } else if b.packing.is_some() { d.gpu.upload_packed(slot, b, fine)? } else { d.upload(slot, b.px, b.w.to_u32(), b.h.to_u32(), b.w * 4, RGBA, fine)? } } ?? fail gfx.Lost {}
     }
     fn mesh(state: u64, slot: u64, m: gfx.Mesh) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.mesh(slot, m)? } ?? fail gfx.Lost {} }
     fn crowd(state: u64, slot: u64, spots: [gfx.Spot]) fails { gfx.Lost } { attempt<(), Trouble>(state) { d => d.gpu.load_crowd(slot, spots)? } ?? fail gfx.Lost {} }
@@ -47,7 +47,7 @@ pub layer Renderer: gfx.Driver needs { Driver, std.Unsafe } {
         let n = attempt<u64, Trouble>(state) { d => d.pixels(mut out)? } ?? fail gfx.Lost {}
         if n == 0 { .Unavailable } else { .Ready(n) }
     }
-    fn report(state: u64, _detailed: bool) -> gfx.Report { with(state) { d => d.gpu.last.clone() } }
+    fn report(state: u64, detailed: bool) -> gfx.Report { with(state) { d => d.gpu.detailed = detailed; d.gpu.last.clone() } }
     fn wait(state: u64) -> gfx.Completion {
         attempt<(), Trouble>(state) { d => d.gpu.rest()? } ?? return .Lost
         .Complete

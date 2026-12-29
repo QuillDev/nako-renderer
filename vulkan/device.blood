@@ -2,8 +2,8 @@ namespace vulkan
 
 pub linear struct Device { priv gpu: Gpu }
 
-pub fn Device.open(target: gfx.Target) -> Device needs { std.Unsafe, Driver } fails { Trouble } {
-    Device { gpu: Gpu.open(target)? }
+pub fn Device.open(target: gfx.Target, fastest: bool = false) -> Device needs { std.Unsafe, Driver } fails { Trouble } {
+    Device { gpu: Gpu.open(target, fastest || target is .Fastest)? }
 }
 
 pub fn Device.close(move device: Device) needs { std.Unsafe, Driver } {
@@ -17,11 +17,11 @@ pub fn Device.pixels(mut d: Device, mut out: [u8]) -> u64 needs { std.Unsafe, Dr
 
 pub fn Device.pending(d: Device, token: u64) -> u64 needs { Driver } { d.gpu.pending(token) }
 
-pub fn Device.upload(mut d: Device, slot: u64, pixels: [u8], w: u32, h: u32, rows: u64, format: u32 = RGBA) needs { std.Unsafe, Driver } fails { Trouble } {
+pub fn Device.upload(mut d: Device, slot: u64, pixels: [u8], w: u32, h: u32, rows: u64, format: u32 = RGBA, fine: bool = false) needs { std.Unsafe, Driver } fails { Trouble } {
     if slot >= gfx.PICTURES + gfx.OUTSIDE || w == 0 || h == 0 || w > 16_384 || h > 16_384 || (format != RGBA && format != BGRA) { fail .Vulkan }
     let row = w.to_u64() * 4
     if rows < row || pixels.len() < row || (pixels.len() - row) / rows < h.to_u64() - 1 { fail .Vulkan }
-    d.gpu.upload(slot, pixels, w, h, rows, format)?
+    d.gpu.upload(slot, pixels, w, h, rows, format, fine)?
 }
 
 pub fn Device.forget(mut d: Device, slot: u64) needs { std.Unsafe, Driver } fails { Trouble } {

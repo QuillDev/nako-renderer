@@ -1,0 +1,74 @@
+/// Draws how far the sun gets, for `sunshine` in `gfx/mesh.wgsl`.
+namespace metal
+
+/// Where `gfx/build-shaders.py` puts the sun's numbers, and its map with what reads it.
+const SUN_SLOT: u64 = 6
+const SUN_MAP_SLOT: u64 = 3
+
+/// Nothing is made until a scene has a sun.
+struct Shade {
+    map: Option<Object> = .None
+    sampler: Option<Object> = .None
+    /// For solid things, and for those with holes.
+    pipelines: [Option<Object>; 2] = [.None; 2]
+}
+
+fn Shade.release(own: Shade) needs { Metal } { for one in [own.map, own.sampler, own.pipelines[0], own.pipelines[1]] { drop(one) } }
+
+fn Shade.prepare(mut own: Shade, device: Object) -> bool needs { Metal } {
+    if own.pipelines[1].is_some() { return true }
+    // The four views lie side by side in one picture.
+    let side = gfx.SUN_SIDE.to_u32() * 2
+    if own.map.is_none() { own.map = target(device, DEPTH, side, side, 1) }
+    if own.sampler.is_none() { own.sampler = sampler(device, .Shadow) }
+    if own.map.is_none() || own.sampler.is_none() { return false }
+    let library = compile(device, MESH_SOURCE) ?? return false
+    defer Metal.release(library)
+    if own.pipelines[0].is_none() { own.pipelines[0] = mesh_pipeline(device, library, "mesh", .None, 1, .None) }
+    if own.pipelines[0].is_none() { return false }
+    own.pipelines[1] = mesh_pipeline(device, library, "mesh", .Some("cut_fs"), 1, .None)
+    own.pipelines[1].is_some()
+}
+
+/// Gives a pass what the shaders look the sun up in.
+fn Shade.hand(own: Shade, encoder: Object, scene: gfx.Scene) needs { Metal } {
+    Metal.fragment_floats(encoder, scene.sun_block(), gfx.SUN_BYTES, SUN_SLOT)
+    if own.map is .Some(map) { Metal.bind(encoder, map, SUN_MAP_SLOT) }
+    if own.sampler is .Some(one) { Metal.bind_sampler(encoder, one, SUN_MAP_SLOT) }
+}
+
+fn Stage.draw_shade(s: Stage, commands: Object, mut work: Work, scene: gfx.Scene, textures: [Option<Object>], poses: Object) -> bool needs { Metal } {
+    let white = s.white ?? return false
+    let pass = Metal.pass(Metal.pass_desc())
+    let depth = Metal.depth(pass)
+    Metal.target(depth, s.shade.map ?? return false)
+    Metal.load(depth, 2)
+    Metal.store(depth, 1)
+    Metal.clear_depth(depth, 1.0)
+    let state = s.depth_state ?? return false
+    let encoder = Metal.render(commands, pass) ?? return false
+    Metal.select_depth(encoder, state)
+    let side = gfx.SUN_SIDE.to_f64()
+    let (places, which) = scene.stands()
+    // The parts of a map share a place, so most need nothing but a draw.
+    let (kind, stand): (Option<u64>, Option<u64>) = (.None, .None)
+    for sun in 0..scene.suns.len() {
+        Metal.viewport(encoder, Viewport { x: (sun % 2).to_f64() * side, y: (sun / 2).to_f64() * side, width: side, height: side })
+        Metal.vertex_floats(encoder, scene.block(scene.suns[sun]), gfx.SCENE_BYTES, 0)
+        for i in 0..scene.casters.len() {
+            let c = scene.casters[i]
+            if c.sun != sun || s.shapes.is_empty() { continue }
+            let .Some(shape) = s.shapes[c.mesh] else { continue }
+            let next: u64 = if c.picture.is_some() { 1 } else { 0 }
+            if kind != .Some(next) { Metal.select_pipeline(encoder, s.shade.pipelines[next] ?? { Metal.end(encoder); return false }); kind = .Some(next) }
+            if stand != .Some(which[i]) { Metal.vertex_inst(encoder, [gfx.MeshInst { model: places[which[i]] }], std.mem.size_of<gfx.MeshInst>(), 1); stand = .Some(which[i]) }
+            if c.picture is .Some(p) { s.hand(encoder, textures[p] ?? white, 0) }
+            Metal.verts(encoder, poses, (if c.pose is .Some(p) { p + 1 } else { 0 }) * gfx.POSE_BYTES, POSE_SLOT)
+            Metal.verts(encoder, shape.points, 0, POINTS_SLOT)
+            Metal.draw_indexed(encoder, 3, shape.count, 1, shape.indices, 0)
+            if !work.skip_report { work.calls += 1; work.triangles += shape.count / 3 }
+        }
+    }
+    Metal.end(encoder)
+    true
+}

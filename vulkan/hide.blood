@@ -1,0 +1,148 @@
+/// Leaves out meshes that are wholly behind others. What showed in the last frame is drawn first, and the rest is tested against its depth.
+namespace vulkan
+
+/// With fewer meshes than this, looking for hidden ones costs more than drawing them.
+const WORTH_ASKING: u64 = 2048
+const BOX: u64 = 32
+
+struct Hiding {
+    /// Whether this frame looks for hidden meshes.
+    asks: bool = false
+    /// For each draw of the frame, its place among the tested ones and whether it showed in the last frame.
+    places: Vec<Option<u64>> = []
+    was_seen: Vec<bool> = []
+    /// Of each tested one: which mesh it is and where, and how many indices it has.
+    names: Vec<u64> = []
+    counts: Vec<u64> = []
+    /// The card's answers for `names`, where the processor reads them fast.
+    seen: Block = Block {}
+    calls: Block = Block {}
+    boxes: Block = Block {}
+    spaces: Block = Block {}
+    look: Block = Block {}
+    set: u64 = 0
+    set_layout: u64 = 0
+    layout: u64 = 0
+    pipeline: u64 = 0
+}
+
+/// The same for a mesh that stays in place from one frame to the next. Never 0. Two that share one only cost a little time.
+fn name_of(mesh: u64, model: [f32; 16]) -> u64 {
+    let h = mesh + 1
+    for i in 12..15u64 { h = (h ^ model[i].to_bits().to_u64()).wrapping_mul(0x9e37_79b9_7f4a_7c15); h = h ^ (h >> 29) }
+    std.num.max(h, 1)
+}
+fn remember(mut known: Vec<u64>, name: u64) {
+    let i = name & (known.len() - 1)
+    while known[i] != 0 && known[i] != name { i = (i + 1) & (known.len() - 1) }
+    known[i] = name
+}
+fn is_known(known: [u64], name: u64) -> bool {
+    let i = name & (known.len() - 1)
+    while known[i] != 0 { if known[i] == name { return true }; i = (i + 1) & (known.len() - 1) }
+    false
+}
+
+/// Straight from a mesh's own space to the screen's.
+fn to_screen(model: [f32; 16], view: [f32; 16]) -> [f32; 16] {
+    let m: [f32; 16] = [0.0; 16]
+    for c in 0..4u64 { for r in 0..4u64 { m[c * 4 + r] = view[r] * model[c * 4] + view[4 + r] * model[c * 4 + 1] + view[8 + r] * model[c * 4 + 2] + view[12 + r] * model[c * 4 + 3] } }
+    m
+}
+/// Only what stands still and can hide something is tested.
+fn can_hide(d: gfx.MeshDraw) -> bool { !d.look.is_blended() && d.look != .Wet && !d.outlined && d.pose.is_none() }
+
+/// Remembers what the last frame showed, and gets this one ready to ask again.
+fn Gpu.fit_hiding(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } fails { Trouble } {
+    let asked = g.stage.hiding.asks
+    g.stage.hiding.asks = false
+    let count = 0u64
+    if !g.stage.shapes.is_empty() { for d in s.draws { if can_hide(d) && g.stage.shapes[d.mesh].count != 0 { count += 1 } } }
+    if count < WORTH_ASKING { return }
+    // A power of two, with room to spare.
+    let room: u64 = 1024
+    while room < g.stage.hiding.names.len() * 2 { room *= 2 }
+    let known: Vec<u64> = Vec.filled(room, 0)
+    if asked { for i in 0..g.stage.hiding.names.len() { if peek32(g.stage.hiding.seen.at + i * 4) != 0 { remember(mut known, g.stage.hiding.names[i]) } } }
+    g.make_hiding()?
+    g.stage.hiding.places.clear()
+    g.stage.hiding.was_seen.clear()
+    g.stage.hiding.names.clear()
+    g.stage.hiding.counts.clear()
+    // The parts of a map all stand in the same place.
+    let (model, stands) = (gfx.STILL, 0u64)
+    put<f32>(g.stage.hiding.spaces.at, s.view_proj)
+    for d in s.draws {
+        let shape = g.stage.shapes[d.mesh]
+        if !can_hide(d) || shape.count == 0 { g.stage.hiding.places.push(.None); g.stage.hiding.was_seen.push(false); continue }
+        let (i, name) = (g.stage.hiding.names.len(), name_of(d.mesh, d.inst.model))
+        g.stage.hiding.places.push(.Some(i))
+        g.stage.hiding.was_seen.push(is_known(known, name))
+        g.stage.hiding.names.push(name)
+        g.stage.hiding.counts.push(shape.count)
+        if d.inst.model != model { model = d.inst.model; stands += 1; put<f32>(g.stage.hiding.spaces.at + stands * 64, to_screen(model, s.view_proj)) }
+        let (b, h) = (shape.bounds.ball.at, shape.bounds.half)
+        put<u32>(g.stage.hiding.boxes.at + i * BOX, [bits(b[0]), bits(b[1]), bits(b[2]), stands.to_u32(), bits(h[0]), bits(h[1]), bits(h[2]), 0])
+        put<u32>(g.stage.hiding.calls.at + i * CALL, [shape.count.to_u32(), 0, (shape.indices_at / 4).to_u32(), (shape.at / POINT).to_u32(), 0])
+    }
+    put<u32>(g.stage.hiding.look.at, [count.to_u32(), s.w, s.h, 0])
+    // A resize replaces the depths.
+    g.z.used = 0
+    let what = g.z.list([g.stage.deep.buffer, 0, g.stage.deep.size])
+    g.point(g.stage.hiding.set, 4, 7, what)
+    g.z.used = 0
+    g.stage.hiding.asks = true
+}
+
+fn Gpu.make_hiding(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
+    g.z.used = 0
+    g.make_picker()?
+    g.fit_levels()?
+    if g.stage.hiding.set != 0 { return }
+    if g.stage.hiding.set_layout == 0 { g.stage.hiding.set_layout = g.set_layout([(0, 6), (1, 7), (2, 7), (3, 7), (4, 7), (5, 7)], 0x20)? }
+    if g.stage.hiding.layout == 0 { g.stage.hiding.layout = g.compute_layout(g.stage.hiding.set_layout)? }
+    if g.stage.hiding.pipeline == 0 { g.stage.hiding.pipeline = g.compute(HIDE_SHADERS, c"hide", g.stage.hiding.layout)? }
+    let most = gfx.MOST_DRAWS
+    if g.stage.hiding.look.buffer == 0 { g.stage.hiding.look = g.block(16, 0x10, 1)? }
+    if g.stage.hiding.boxes.buffer == 0 { g.stage.hiding.boxes = g.block(most * BOX, 0x20, 1)? }
+    if g.stage.hiding.spaces.buffer == 0 { g.stage.hiding.spaces = g.block((most + 1) * 64, 0x20, 1)? }
+    if g.stage.hiding.calls.buffer == 0 { g.stage.hiding.calls = g.block(most * CALL, 0x120, 1)? }
+    if g.stage.hiding.seen.buffer == 0 { g.stage.hiding.seen = g.block(most * 4, 0x20, 8)? }
+    let set = g.new_set(g.stage.hiding.set_layout)?
+    let h = [(0u32, 6u32, g.stage.hiding.look), (1, 7, g.stage.hiding.boxes), (2, 7, g.stage.hiding.calls), (3, 7, g.stage.hiding.seen), (5, 7, g.stage.hiding.spaces)]
+    for (slot, kind, b) in h {
+        let what = g.z.list([b.buffer, 0, b.size])
+        g.point(set, slot, kind, what)
+    }
+    g.stage.hiding.set = set
+}
+
+/// Tests every mesh against the depth of what is drawn so far.
+fn Gpu.hide_meshes(mut g: Gpu) needs { std.Unsafe, Driver } {
+    if !g.stage.hiding.asks { return }
+    let used = g.z.used
+    let _ = call(g.f.use_pipeline, g.commands, 1, g.stage.hiding.pipeline)
+    let hand = g.z.list([g.stage.hiding.set])
+    let _ = call(g.f.use_sets, g.commands, 1, g.stage.hiding.layout, 0, 1, hand, 0, 0)
+    let _ = call(g.stage.c.dispatch, g.commands, (g.stage.hiding.names.len() + 63) / 64, 1, 1)
+    g.z.used = used
+    // Drawing reads the calls, and the next frame reads who showed.
+    g.settle(0x40, 0x2001, 0x800, 0x4002)
+}
+
+/// How many draws and triangles the last frame left out.
+fn Gpu.count_hidden(g: Gpu) -> (u64, u64) needs { std.Unsafe } {
+    let (few, less) = (0u64, 0u64)
+    if !g.stage.hiding.asks { return (0, 0) }
+    for i in 0..g.stage.hiding.places.len() {
+        if g.stage.hiding.places[i] is .Some(k) && !g.stage.hiding.was_seen[i] && peek32(g.stage.hiding.seen.at + k * 4) == 0 { few += 1; less += g.stage.hiding.counts[k] / 3 }
+    }
+    (few, less)
+}
+
+fn Gpu.drop_hiding(mut g: Gpu) needs { std.Unsafe, Driver } {
+    for b in [g.stage.hiding.look, g.stage.hiding.boxes, g.stage.hiding.spaces, g.stage.hiding.calls, g.stage.hiding.seen] { if b.buffer != 0 { g.drop_block(b) } }
+    if g.stage.hiding.pipeline != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipeline"), g.device, g.stage.hiding.pipeline, 0) }
+    if g.stage.hiding.layout != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipelineLayout"), g.device, g.stage.hiding.layout, 0) }
+    if g.stage.hiding.set_layout != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyDescriptorSetLayout"), g.device, g.stage.hiding.set_layout, 0) }
+}

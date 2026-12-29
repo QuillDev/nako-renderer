@@ -36,10 +36,11 @@ pub struct Span { name: str, parent: Option<u64> = .None, at: f64, ms: f32 = 0.0
 pub struct Fact { span: Option<u64>, name: str, value: f32 }
 pub struct Log { spans: Vec<Span> = [], facts: Vec<Fact> = [], priv open: Vec<u64> = [] }
 
-pub fn Log.open() -> u64 { std.hot.box_new<Log>(Log {}) }
+pub fn Log.new() -> Log { Log {} }
+pub fn Log.open() -> u64 { std.hot.box_new<Log>(Log.new()) }
 pub fn Log.close(log: u64) { let _ = std.hot.box_into_inner<Log>(log) }
 /// Everything since the last call. A part that never stopped, as after a failure, counts as no time.
-pub fn Log.take(log: u64) -> Log { let l = std.hot.box_take<Log>(log); std.hot.box_put<Log>(log, Log {}); l }
+pub fn Log.take(log: u64) -> Log { let l = std.hot.box_take<Log>(log); std.hot.box_put<Log>(log, Log.new()); l }
 
 fn Log.now_open(l: Log) -> Option<u64> { if l.open.is_empty() { .None } else { .Some(l.open[l.open.len() - 1]) } }
 fn Log.start(mut l: Log, name: str, now: f64) {
@@ -55,22 +56,41 @@ fn Log.stop(mut l: Log, now: f64) {
 fn Log.add(mut l: Log, name: str, now: f64, ms: f32) { let parent = l.now_open(); l.spans.push(Span { name: name.clone(), parent, at: now - ms.to_f64(), ms }) }
 fn Log.fact(mut l: Log, name: str, value: f32) { let span = l.now_open(); l.facts.push(Fact { span, name: name.clone(), value }) }
 
+/// File driver timings under the calls that contained them without asking for extra reports.
+pub fn Log.include_waits(mut l: Log, report: Report) {
+    let recorded = l.spans.len()
+    for wait in report.waits {
+        let i = recorded
+        while i > 0 {
+            i -= 1
+            let s = l.spans[i]
+            if wait.at >= s.at && wait.at + wait.ms.to_f64() <= s.at + s.ms.to_f64() + 0.0001 {
+                l.spans.push(Span { name: wait.name.clone(), parent: .Some(i), at: wait.at, ms: wait.ms })
+                break
+            }
+        }
+    }
+}
+
 /// Times what the renderer inside it does.
 pub layer Driver.Traced: Driver needs { Driver, Trace } {
-    fn picture(state: u64, slot: u64, b: paint.Bitmap) fails { Lost } { Trace.start("Send pictures"); Driver.picture(state, slot, b)?; Trace.stop() }
+    fn picture(state: u64, slot: u64, b: paint.Bitmap, fine: bool) fails { Lost } { Trace.start("Send pictures"); Driver.picture(state, slot, b, fine)?; Trace.stop() }
     fn mesh(state: u64, slot: u64, m: Mesh) fails { Lost } { Trace.start("Send meshes"); Driver.mesh(state, slot, m)?; Trace.stop() }
     fn crowd(state: u64, slot: u64, spots: [Spot]) fails { Lost } { Trace.start("Send crowds"); Trace.fact("Things", spots.len().to_f32()); Driver.crowd(state, slot, spots)?; Trace.stop() }
     fn respot(state: u64, slot: u64, from: u64, spots: [Spot]) fails { Lost } { Trace.start("Send crowds"); Trace.fact("Things", spots.len().to_f32()); Driver.respot(state, slot, from, spots)?; Trace.stop() }
-    fn begin(state: u64, f: Frame, w: u32, h: u32) -> bool fails { Lost } { Trace.start("Wait for the graphics card"); let ok = Driver.begin(state, f, w, h)?; Trace.stop(); ok }
+    fn begin(state: u64, f: Frame, w: u32, h: u32) -> bool fails { Lost } { Trace.start("Begin frame"); let ok = Driver.begin(state, f, w, h)?; Trace.stop(); ok }
     fn scene(state: u64, s: Scene, r: Resources) fails { Lost } {
         Trace.start("Scene")
         Trace.fact("Models", s.draws.len().to_f32())
         Driver.scene(state, s, r)?
         let own = Driver.report(state, true)
         for p in own.steps { Trace.add(p.name, p.ms) }
-        if own.calls is .Some(n) { Trace.fact("Draw calls", n.to_f32()) }
-        if own.triangles is .Some(n) { Trace.fact("Triangles", n.to_f32()) }
-        if own.spots is .Some(n) { Trace.fact("Things in crowds", n.to_f32()) }
+        // A delayed report describes an older frame, never this scene.
+        if own.submitted == 0 {
+            if own.calls is .Some(n) { Trace.fact("Draw calls", n.to_f32()) }
+            if own.triangles is .Some(n) { Trace.fact("Triangles", n.to_f32()) }
+            if own.spots is .Some(n) { Trace.fact("Things in crowds", n.to_f32()) }
+        }
         Trace.stop()
     }
     fn finish(state: u64) -> bool fails { Lost } { Trace.start("Hand over"); let ok = Driver.finish(state)?; Trace.stop(); ok }

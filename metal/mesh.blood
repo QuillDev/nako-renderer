@@ -12,9 +12,14 @@ struct Shape { points: Object, indices: Object, count: u64, ball: gfx.Ball, half
 /// Everything the 3D pass keeps. Nothing is made until the first scene, apart from meshes.
 struct Stage {
     samples: u64 = 1
-    /// Meshes, their outlines, crowds and theirs. Keep the other sample count ready for reuse.
-    pipelines: [Option<Object>; 4] = [.None; 4]
-    other: [Option<Object>; 4] = [.None; 4]
+    /// Whether light brighter than 1 spreads.
+    blooms: bool = false
+    /// Meshes, their outlines, crowds and theirs, then `Surface`, `Glass`, `Wet` and `Patch`, and the ones for `Surface` and `Toon` in the sun.
+    /// One set for each mix of smoothing and bloom, and the one in use.
+    rasters: [[Option<Object>; 10]; 4] = [[.None; 10]; 4]
+    kind: u64 = 0
+    spread: Spread = Spread {}
+    shade: Shade = Shade {}
     /// What picks, then what works out the depths, and where those go.
     pickers: [Option<Object>; 4] = [.None; 4]
     tried_depth: bool = false
@@ -23,12 +28,22 @@ struct Stage {
     deep_bytes: u64 = 0
     crowds: Vec<Crowd> = []
     depth_state: Option<Object> = .None
+    /// For what lets things through, which must not hide what is behind it.
+    glass_state: Option<Object> = .None
     sampler: Option<Object> = .None
+    /// For `fine` pictures: it repeats, and slanted and far surfaces stay sharp.
+    far: Option<Object> = .None
     white: Option<Object> = .None
     shapes: Vec<Option<Shape>> = []
     color: Option<Object> = .None
     depth: Option<Object> = .None
     shown: Option<Object> = .None
+    /// The finished scene before its light spreads.
+    lit: Option<Object> = .None
+    /// What wet ground mirrors, half as wide and high, made when something wet first needs it.
+    mirror: Option<Object> = .None
+    mirror_color: Option<Object> = .None
+    mirror_depth: Option<Object> = .None
     w: u32 = 0
     h: u32 = 0
 }
@@ -41,16 +56,16 @@ fn Stage.release(s: Stage) needs { Metal } {
     for own in s.crowds { drop_crowd(own) }
     for own in s.pickers { drop(own) }
     drop(s.deep)
-    for own in s.pipelines { drop(own) }
-    for own in s.other { drop(own) }
-    for own in [s.depth_state, s.sampler, s.white, s.color, s.depth, s.shown] { drop(own) }
+    for set in s.rasters { for own in set { drop(own) } }
+    s.spread.release()
+    s.shade.release()
+    for own in [s.depth_state, s.glass_state, s.sampler, s.far, s.white, s.color, s.depth, s.shown, s.lit, s.mirror, s.mirror_color, s.mirror_depth] { drop(own) }
 }
 
-fn mesh_pipeline(device: Object, library: Object, name: str, paint: str, samples: u64) -> Option<Object> needs { Metal } {
+/// Without `paint` it only draws depth, and without a `format` it has no colour.
+fn mesh_pipeline(device: Object, library: Object, name: str, paint: Option<str>, samples: u64, format: Option<u64>, over: bool = false) -> Option<Object> needs { Metal } {
     let vs = Metal.function(library, text("${name}_vs")) ?? return .None
     defer Metal.release(vs)
-    let fs = Metal.function(library, text(paint)) ?? return .None
-    defer Metal.release(fs)
     let layout = Metal.vertex_layout(Metal.vertex_desc())
     // Float4 is 31, Float3 is 30, Float2 is 29 and Float is 28.
     for (i, format, offset) in [(0u64, 30u64, 0u64), (1, 30, 12), (2, 29, 24), (3, 28, 32), (4, 28, 36), (5, 31, 40), (6, 31, 56)] {
@@ -72,11 +87,25 @@ fn mesh_pipeline(device: Object, library: Object, name: str, paint: str, samples
     let desc = Metal.make(Metal.pipeline_desc()) ?? return .None
     defer Metal.release(desc)
     Metal.vertex(desc, vs)
-    Metal.fragment(desc, fs)
+    if paint is .Some(own) {
+        let fs = Metal.function(library, text(own)) ?? return .None
+        Metal.fragment(desc, fs)
+        Metal.release(fs)
+    }
     Metal.set_vertex_layout(desc, layout)
     Metal.pipeline_samples(desc, samples)
     Metal.pipeline_depth(desc, DEPTH)
-    Metal.set_format(Metal.at(Metal.colors(desc), 0), RGBA_SRGB)
+    if format is .Some(own) {
+        let color = Metal.at(Metal.colors(desc), 0)
+        Metal.set_format(color, own)
+        if over {
+            Metal.blend(color, 1)
+            Metal.src_rgb(color, SOURCE_ALPHA)
+            Metal.src_alpha(color, 1)
+            Metal.dst_rgb(color, ONE_MINUS_SOURCE_ALPHA)
+            Metal.dst_alpha(color, ONE_MINUS_SOURCE_ALPHA)
+        }
+    }
     Metal.pipeline(device, desc, 0)
 }
 
@@ -89,49 +118,86 @@ fn target(device: Object, format: u64, w: u32, h: u32, samples: u64) -> Option<O
     Metal.allocate(device, desc)
 }
 
+fn depth_state(device: Object, writes: bool) -> Option<Object> needs { Metal } {
+    let desc = Metal.make(Metal.depth_desc()) ?? return .None
+    defer Metal.release(desc)
+    Metal.depth_compare(desc, 1) // less
+    Metal.depth_write(desc, if writes { 1 } else { 0 })
+    Metal.depth_state(device, desc)
+}
+enum Reading { Plain, Fine, Shadow }
+fn sampler(device: Object, how: Reading) -> Option<Object> needs { Metal } {
+    let desc = Metal.make(Metal.sampler_desc()) ?? return .None
+    defer Metal.release(desc)
+    Metal.min_filter(desc, 1)
+    Metal.mag_filter(desc, 1)
+    match how {
+        .Plain => ()
+        .Fine => { Metal.mip_filter(desc, 2); Metal.wrap_s(desc, 2); Metal.wrap_t(desc, 2); Metal.slant(desc, 8) }
+        .Shadow => Metal.sampler_compare(desc, 3) // less or equal
+    }
+    Metal.sampler(device, desc)
+}
+
 fn Stage.prepare(mut s: Stage, device: Object, scene: gfx.Scene) -> bool needs { Metal } {
     let samples = scene.samples().to_u64()
-    if s.samples != samples { std.mem.swap(mut s.pipelines, mut s.other) }
-    if s.pipelines[3].is_none() {
+    let blooms = scene.bloom > 0.0 && std.num.min(scene.w, scene.h) > 3
+    let kind = (if samples > 1 { 1u64 } else { 0 }) + (if blooms { 2u64 } else { 0 })
+    let format = if blooms { BRIGHT } else { RGBA_SRGB }
+    if s.rasters[kind][9].is_none() {
         let library = compile(device, MESH_SOURCE) ?? return false
         defer Metal.release(library)
-        let names: [(str, str); 4] = [("mesh", "mesh_fs"), ("edge", "edge_fs"), ("crowd", "crowd_fs"), ("crowd_edge", "edge_fs")]
-        for i in 0..4u64 {
-            if s.pipelines[i].is_none() { s.pipelines[i] = mesh_pipeline(device, library, names[i].0, names[i].1, samples) }
-            if s.pipelines[i].is_none() { return false }
+        let names: [(str, str); 10] = [("mesh", "mesh_fs"), ("edge", "edge_fs"), ("crowd", "crowd_fs"), ("crowd_edge", "edge_fs"), ("mesh", "surface_fs"), ("mesh", "glass_fs"), ("mesh", "wet_fs"), ("mesh", "patch_fs"), ("mesh", "surface_sun_fs"), ("mesh", "mesh_sun_fs")]
+        for i in 0..10u64 {
+            if s.rasters[kind][i].is_none() { s.rasters[kind][i] = mesh_pipeline(device, library, names[i].0, .Some(names[i].1.clone()), samples, .Some(format), i == 5 || i == 7) }
+            if s.rasters[kind][i].is_none() { return false }
         }
     }
-    if s.depth_state.is_none() {
-        let desc = Metal.make(Metal.depth_desc()) ?? return false
-        defer Metal.release(desc)
-        Metal.depth_compare(desc, 1) // less
-        Metal.depth_write(desc, 1)
-        s.depth_state = Metal.depth_state(device, desc)
-    }
-    if s.sampler.is_none() {
-        let desc = Metal.make(Metal.sampler_desc()) ?? return false
-        defer Metal.release(desc)
-        Metal.min_filter(desc, 1)
-        Metal.mag_filter(desc, 1)
-        s.sampler = Metal.sampler(device, desc)
-    }
+    s.kind = kind
+    if s.depth_state.is_none() { s.depth_state = depth_state(device, true) }
+    if s.glass_state.is_none() { s.glass_state = depth_state(device, false) }
+    if s.sampler.is_none() { s.sampler = sampler(device, .Plain) }
+    if s.far.is_none() { s.far = sampler(device, .Fine) }
     if s.white.is_none() {
         let tex = Metal.allocate(device, Metal.two_d(Metal.texture_desc(), RGBA_SRGB, 1, 1, 0)) ?? return false
         Metal.replace(tex, Region { origin: Origin {}, size: Size { width: 1, height: 1, depth: 1 } }, 0, [255, 255, 255, 255], 4)
         s.white = .Some(tex)
     }
-    if s.shown.is_none() || s.w != scene.w || s.h != scene.h || s.samples != samples {
+    if s.shown.is_none() || s.w != scene.w || s.h != scene.h || s.samples != samples || s.blooms != blooms {
+        for own in [s.color, s.depth, s.shown, s.lit, s.mirror, s.mirror_color, s.mirror_depth] { drop(own) }
         s.samples = samples
-        for own in [s.color, s.depth, s.shown] { drop(own) }
-        s.color = if samples > 1 { target(device, RGBA_SRGB, scene.w, scene.h, samples) } else { .None }
+        s.blooms = blooms
+        s.color = if samples > 1 { target(device, format, scene.w, scene.h, samples) } else { .None }
         s.depth = target(device, DEPTH, scene.w, scene.h, samples)
         s.shown = target(device, RGBA_SRGB, scene.w, scene.h, 1)
+        s.lit = if blooms { target(device, BRIGHT, scene.w, scene.h, 1) } else { .None }
+        s.mirror = .None
+        s.mirror_color = .None
+        s.mirror_depth = .None
         s.w = scene.w
         s.h = scene.h
+        if blooms && !s.spread.fit(device, scene.w, scene.h) { return false }
     }
+    if blooms && (s.lit.is_none() || !s.spread.prepare(device)) { return false }
+    if s.mirrors(scene) && s.mirror.is_none() {
+        let (w, h) = (std.num.max(scene.w / 2, 1), std.num.max(scene.h / 2, 1))
+        if samples > 1 && s.mirror_color.is_none() { s.mirror_color = target(device, BRIGHT, w, h, samples) }
+        if s.mirror_depth.is_none() { s.mirror_depth = target(device, DEPTH, w, h, samples) }
+        if s.mirror_depth.is_none() || samples > 1 && s.mirror_color.is_none() { return false }
+        s.mirror = target(device, BRIGHT, w, h, 1)
+        if s.mirror.is_none() { return false }
+    }
+    if !scene.suns.is_empty() && !s.shade.prepare(device) { return false }
     s.hides = false
     if !scene.crowds.is_empty() && !s.prepare_pickers(device, scene) { return false }
-    s.depth_state.is_some() && s.sampler.is_some() && (samples == 1 || s.color.is_some()) && s.depth.is_some() && s.shown.is_some()
+    s.depth_state.is_some() && s.glass_state.is_some() && s.sampler.is_some() && s.far.is_some() && (samples == 1 || s.color.is_some()) && s.depth.is_some() && s.shown.is_some()
+}
+fn Stage.mirrors(s: Stage, scene: gfx.Scene) -> bool { s.blooms && scene.mirrors() }
+
+/// Binds a picture with what reads it. Only `fine` ones have copies.
+fn Stage.hand(s: Stage, encoder: Object, picture: Object, slot: u64) needs { Metal } {
+    Metal.bind(encoder, picture, slot)
+    if (if Metal.copies(picture) > 1 { s.far } else { s.sampler }) is .Some(own) { Metal.bind_sampler(encoder, own, slot) }
 }
 
 fn Stage.load(mut s: Stage, device: Object, slot: u64, m: gfx.Mesh) -> bool needs { Metal } {
@@ -153,6 +219,13 @@ fn Stage.encode(mut s: Stage, device: Object, queue: Object, commands: Object, m
     let poses = Metal.floats(device, joints, joints.len() * 4, 0) ?? return false
     // The commands keep it until they finish.
     defer Metal.release(poses)
+    if !scene.suns.is_empty() && !s.draw_shade(work.part(queue, commands, "Shadows") ?? return false, mut work, scene, textures, poses) { return false }
+    if s.mirrors(scene) {
+        let to = Onto { color: s.mirror_color, depth: s.mirror_depth ?? return false, end: s.mirror ?? return false }
+        let encoder = s.open_pass(work.part(queue, commands, "Mirror") ?? return false, scene, scene.mirrored(), to, true, true) ?? return false
+        s.draw_models(encoder, scene, .Mirror, textures, s.white ?? return false, poses)
+        Metal.end(encoder)
+    }
     let hides = s.hides
     // What showed last frame most likely shows now and hides much of the rest.
     for turn in 0..(if hides { 2u32 } else { 1u32 }) {
@@ -160,21 +233,29 @@ fn Stage.encode(mut s: Stage, device: Object, queue: Object, commands: Object, m
         if !scene.crowds.is_empty() && !s.crowds.is_empty() && !s.shapes.is_empty() {
             let pick = work.part(queue, commands, if turn == 0 { "Picking" } else { "Picking what was hidden" }) ?? return false
             if !s.pick(device, pick, scene, if hides { turn } else { 2 }) { return false }
-            work.count(device, pick, scene, s.crowds)
+            if !work.skip_report { work.count(device, pick, scene, s.crowds) }
         }
         if !s.draw_pass(queue, commands, mut work, scene, textures, poses, turn == 0, !hides || turn == 1) { return false }
     }
-    true
+    if !s.blooms { return true }
+    s.spread.draw(work.part(queue, commands, "Bloom") ?? return false, scene.bloom, s.lit ?? return false, s.shown ?? return false, s.sampler ?? return false)
 }
+
+/// What a pass draws on. Without smoothing there is no `color` and it draws on `end` itself.
+@derive(Copy)
+struct Onto { color: Option<Object>, depth: Object, end: Object }
 
 /// Keep the depth and colour between passes. Only the final pass resolves the picture.
 priv fn Stage.render_scene(s: Stage, commands: Object, scene: gfx.Scene, first: bool, last: bool) -> Option<Object> needs { Metal } {
+    let end = if s.blooms { s.lit } else { s.shown }
+    s.open_pass(commands, scene, scene.view_proj, Onto { color: s.color, depth: s.depth ?? return .None, end: end ?? return .None }, first, last)
+}
+priv fn Stage.open_pass(s: Stage, commands: Object, scene: gfx.Scene, view: [f32; 16], to: Onto, first: bool, last: bool) -> Option<Object> needs { Metal } {
     let pass = Metal.pass(Metal.pass_desc())
     let color = Metal.at(Metal.colors(pass), 0)
-    let shown = s.shown ?? return .None
-    let resolve = s.samples > 1 && last
-    Metal.target(color, s.color ?? shown)
-    if resolve { Metal.resolve(color, shown) }
+    let resolve = to.color.is_some() && last
+    Metal.target(color, to.color ?? to.end)
+    if resolve { Metal.resolve(color, to.end) }
     // 1 loads or stores, 2 clears or resolves.
     let load: u64 = if first { 2 } else { 1 }
     Metal.load(color, load)
@@ -182,21 +263,18 @@ priv fn Stage.render_scene(s: Stage, commands: Object, scene: gfx.Scene, first: 
     let c = scene.background
     Metal.clear(color, Clear { red: c[0].to_f64(), green: c[1].to_f64(), blue: c[2].to_f64(), alpha: c[3].to_f64() })
     let depth = Metal.depth(pass)
-    Metal.target(depth, s.depth ?? return .None)
+    Metal.target(depth, to.depth)
     Metal.load(depth, load)
     Metal.store(depth, if last { 0 } else { 1 })
     Metal.clear_depth(depth, 1.0)
-    let sampler = s.sampler ?? return .None
     let state = s.depth_state ?? return .None
     let encoder = Metal.render(commands, pass) ?? return .None
     Metal.select_depth(encoder, state)
     Metal.winding(encoder, 1) // counterclockwise
-    let numbers: Vec<f32> = []
-    for n in scene.view_proj { numbers.push(n) }
-    for n in scene.sun { numbers.push(n) }
-    Metal.vertex_floats(encoder, numbers, 80, 0)
-    Metal.fragment_floats(encoder, numbers, 80, 0)
-    for i in 0..2u64 { Metal.bind_sampler(encoder, sampler, i) }
+    let numbers = scene.block(view)
+    Metal.vertex_floats(encoder, numbers, gfx.SCENE_BYTES, 0)
+    Metal.fragment_floats(encoder, numbers, gfx.SCENE_BYTES, 0)
+    if !scene.suns.is_empty() { s.shade.hand(encoder, scene) }
     .Some(encoder)
 }
 
@@ -204,44 +282,62 @@ priv fn Stage.render_scene(s: Stage, commands: Object, scene: gfx.Scene, first: 
 priv fn Stage.draw_pass(s: Stage, queue: Object, commands: Object, mut work: Work, scene: gfx.Scene, textures: [Option<Object>], poses: Object, first: bool, last: bool) -> bool needs { Metal } {
     let white = s.white ?? return false
     let groups = [first && !scene.draws.is_empty(), !scene.crowds.is_empty(),
-        first && scene.draws.any { d => d.outlined }, scene.crowds.any { d => d.outlined }]
-    let names = ["Models", "Crowds", "Model outlines", "Crowd outlines"]
+        first && scene.draws.any { d => d.outlined }, scene.crowds.any { d => d.outlined }
+        // It comes after everything.
+        last && scene.draws.any { d => d.look.is_blended() }]
+    let names = ["Models", "Crowds", "Model outlines", "Crowd outlines", "Glass"]
     let start = first
     let encoder: Option<Object> = if work.detailed { .None } else { s.render_scene(commands, scene, first, last) }
     if !work.detailed && encoder.is_none() { return false }
     if !groups[0] && !groups[1] { groups[0] = true }
-    for group in 0..4u64 {
+    for group in 0..5u64 {
         if !groups[group] { continue }
         let kind = group / 2
         if work.detailed {
             let part = work.part(queue, commands, names[group]) ?? return false
-            let final = last && !groups[group + 1..4].any { on => on }
+            let final = last && !groups[group + 1..5].any { on => on }
             encoder = s.render_scene(part, scene, start, final)
             start = false
         }
         let e = encoder ?? return false
-        if group % 2 == 1 { work.calls += s.draw_crowds(e, scene, kind, textures, white) }
-        else { s.draw_models(e, scene, kind, textures, white, poses) }
+        if group == 4 { s.draw_models(e, scene, .Glass, textures, white, poses) }
+        else if group % 2 == 1 { work.calls += s.draw_crowds(e, scene, kind, textures, white) }
+        else { s.draw_models(e, scene, if kind == 0 { .Models } else { .Outlines }, textures, white, poses) }
         if work.detailed { Metal.end(e) }
     }
     if !work.detailed && encoder is .Some(e) { Metal.end(e) }
     true
 }
 
-priv fn Stage.draw_models(s: Stage, encoder: Object, scene: gfx.Scene, kind: u64, textures: [Option<Object>], white: Object, poses: Object) needs { Metal } {
-    let .Some(pipeline) = s.pipelines[kind] else { return }
-    Metal.select_pipeline(encoder, pipeline)
+enum Part { Models, Outlines, Glass, Mirror }
+/// Draws the models that belong in a part, in the order given.
+priv fn Stage.draw_models(s: Stage, encoder: Object, scene: gfx.Scene, part: Part, textures: [Option<Object>], white: Object, poses: Object) needs { Metal } {
+    if s.shapes.is_empty() { return }
+    let edge = part is .Outlines
     // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
-    Metal.cull(encoder, kind)
+    Metal.cull(encoder, if edge { 1 } else { 0 })
+    if part is .Glass && s.glass_state is .Some(state) { Metal.select_depth(encoder, state) }
+    let mirrors = s.mirrors(scene)
+    let last = 99u64
+    let size = std.mem.size_of<gfx.MeshInst>()
     for d in scene.draws {
-        if s.shapes.is_empty() { break }
         let .Some(shape) = s.shapes[d.mesh] else { continue }
-        if kind == 1 && !d.outlined { continue }
-        let size = std.mem.size_of<gfx.MeshInst>()
+        if edge { if !d.outlined { continue } } else if d.look.is_blended() != (part is .Glass) { continue }
+        // Nothing wet shows in the mirror, which lies in it.
+        if part is .Mirror && d.look == .Wet { continue }
+        let wet = d.look == .Wet && mirrors
+        let which: u64 = if edge { 1 } else { match d.look { .Toon => if scene.is_shaded(d) { 9 } else { 0 }, .Surface => if scene.is_shaded(d) { 8 } else { 4 }, .Glass => 5, .Wet => if wet { 6 } else { 4 }, .Patch => 7 } }
+        if which != last {
+            let .Some(pipeline) = s.rasters[s.kind][which] else { continue }
+            Metal.select_pipeline(encoder, pipeline)
+            last = which
+        }
         Metal.vertex_inst(encoder, [d.inst], size, 1)
         Metal.fragment_inst(encoder, [d.inst], size, 1)
-        Metal.bind(encoder, if d.picture is .Some(i) { textures[i] ?? white } else { white }, 0)
-        Metal.bind(encoder, if d.shade_picture is .Some(i) { textures[i] ?? white } else { white }, 1)
+        let second = if d.second() is .Some(i) { textures[i] ?? white } else { white }
+        s.hand(encoder, if d.picture is .Some(i) { textures[i] ?? white } else { white }, 0)
+        s.hand(encoder, if wet { s.mirror ?? white } else { second }, 1)
+        if d.look != .Toon { s.hand(encoder, if d.light_picture is .Some(i) { textures[i] ?? white } else { white }, 2) }
         Metal.verts(encoder, poses, d.block() * gfx.POSE_BYTES, POSE_SLOT)
         Metal.verts(encoder, shape.points, 0, POINTS_SLOT)
         Metal.draw_indexed(encoder, 3, shape.count, 1, shape.indices, 0)
