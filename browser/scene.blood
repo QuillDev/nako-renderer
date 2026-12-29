@@ -2,8 +2,9 @@
 namespace browser
 
 @derive(Copy)
-struct Shape { ball: gfx.Ball = gfx.Ball {}, half: [f32; 4] = [0.0; 4], indices: u32 = 0 }
+struct Shape { bounds: gfx.MeshBounds = gfx.MeshBounds {}, indices: u32 = 0 }
 struct Stage {
+    shadows: gfx.ShadowCache = gfx.ShadowCache {}
     shapes: Vec<Shape> = Vec.filled(gfx.MESHES, Shape {})
     direct: Option<(u32, u32)> = .None
 }
@@ -50,8 +51,8 @@ fn Stage.hides(g: Stage, s: gfx.Scene, sight: gfx.Sight, crowds: [Vec<gfx.Spot>]
         let n = std.num.min(spots.len(), 128)
         let indices = 0u64
         for i in 0..n {
-            let b = spots[(2 * i + 1) * spots.len() / (2 * n)].ball(shape.ball)
-            if c.outlined { b.r += shape.half[3] }
+            let b = spots[(2 * i + 1) * spots.len() / (2 * n)].ball(shape.bounds.ball)
+            if c.outlined { b.r += shape.bounds.half[3] }
             if !sight.has(b) { continue }
             if gfx.detail(c.details, sight.share(b)) is .Some(k) { indices += g.shapes[c.details[k].mesh].indices.to_u64() }
         }
@@ -65,7 +66,7 @@ fn Stage.hides(g: Stage, s: gfx.Scene, sight: gfx.Sight, crowds: [Vec<gfx.Spot>]
 /// Dynamic uniform offsets are aligned to 256 bytes on every WebGPU device.
 const STEP: u32 = 256
 @repr(C)
-struct Instance { item: gfx.MeshInst, pad: [u32; 32] = [0; 32] }
+struct Instance { item: gfx.MeshInst, pad: [u32; 20] = [0; 20] }
 /// `Look` in gfx/cull.wgsl.
 @repr(C, nopad)
 struct Look {
@@ -104,21 +105,23 @@ struct Batch {
     fresh: Vec<Call> = []
     mesh_edges: bool = false
     crowd_edges: bool = false
+    blends: bool = false
 }
 fn Stage.pack(g: Stage, s: gfx.Scene, sight: gfx.Sight, crowds: [Vec<gfx.Spot>], z: Depth) -> Batch {
     let out = Batch { instances: Vec.with_capacity(s.draws.len() + s.crowds.len()) }
     for d in s.draws {
         out.instances.push(Instance { item: d.inst })
         if d.outlined { out.mesh_edges = true }
+        if d.look.is_blended() { out.blends = true }
     }
     for c in s.crowds {
         out.instances.push(Instance { item: c.inst })
         let count = crowds[c.crowd].len().to_u32()
         if count == 0 { continue }
         let shape = g.shapes[c.details[0].mesh]
-        let b = shape.ball
+        let b = shape.bounds.ball
         let look = Look { planes: sight.planes, eye: sight.eye, ball: [b.at[0], b.at[1], b.at[2], b.r], view_proj: s.view_proj,
-            half: shape.half, count, details: c.details.len().to_u32(), room: count, late: 2, wide: z.wide, high: z.high }
+            half: shape.bounds.half, count, details: c.details.len().to_u32(), room: count, late: 2, wide: z.wide, high: z.high }
         if c.outlined { out.crowd_edges = true } else { look.half[3] = 0.0 }
         for k in 0..gfx.MOST_DETAILS {
             let call = Call {}
@@ -147,6 +150,10 @@ const CROWD_EDGES: u32 = 4
 const DEPTH: u32 = 5
 const AGAIN: u32 = 6
 const SMOOTH: u32 = 7
+const GLASS: u32 = 9
+const BLOOM: u32 = 10
+const MIRROR: u32 = 11
+const SHADOWS: u32 = 12
 fn flag(on: bool) -> u32 { if on { 1 } else { 0 } }
 
 priv fn pick(s: gfx.Scene, crowds: [Vec<gfx.Spot>], hides: bool, late: bool) needs { Canvas } {
@@ -172,12 +179,56 @@ priv fn pick(s: gfx.Scene, crowds: [Vec<gfx.Spot>], hides: bool, late: bool) nee
     }
 }
 
-fn Stage.models(g: Stage, s: gfx.Scene, edge: bool) needs { Canvas } {
+/// Draws the models that belong in a part, with the pipeline of their look in `models` of scene.js. The outline comes after those.
+fn Stage.models(g: Stage, s: gfx.Scene, part: u32) needs { Canvas } {
+    let edge = part == EDGES
     for i in 0..s.draws.len() {
         let d = s.draws[i]
-        if g.shapes[d.mesh].indices == 0 || (edge && !d.outlined) { continue }
-        Canvas.model(d.mesh.to_u32(), i.to_u32() * STEP, (d.block() * gfx.POSE_BYTES).to_u32(), number(d.picture), number(d.shade_picture), flag(edge))
+        if g.shapes[d.mesh].indices == 0 || (edge && !d.outlined) || (!edge && d.look.is_blended() != (part == GLASS)) { continue }
+        // Nothing wet shows in the mirror, which lies in it.
+        if part == MIRROR && d.look == .Wet { continue }
+        let pipe: u32 = if edge { 5 } else { match d.look { .Toon => 0, .Surface => 1, .Glass => 2, .Wet => if s.mirrors() { 3 } else { 1 }, .Patch => 4 } }
+        if !edge && s.is_shaded(d) { pipe = if d.look == .Toon { 6 } else { 7 } }
+        Canvas.model(d.mesh.to_u32(), i.to_u32() * STEP, (d.block() * gfx.POSE_BYTES).to_u32(), number(d.picture), number(d.second()), number(d.light_picture), pipe)
     }
+}
+
+/// Draws how far the sun gets in each of its views. Returns the calls and triangles.
+fn Stage.shade(mut g: Stage, s: gfx.Scene) -> (u32, u64) needs { Canvas } {
+    let (calls, triangles) = (0u32, 0u64)
+    if s.suns.is_empty() { return (calls, triangles) }
+    let shapes = g.shapes.view_of()
+    let areas = g.shadows.redraw(s.suns, s.casters) { i => shapes[i].bounds }
+    let dirty = false
+    for i in 0..s.suns.len() { if areas[i] != gfx.SHADOW_CLEAN { dirty = true } }
+    if !dirty {
+        // The last view may have gone away without changing the others.
+        Canvas.suns(s.sun_block(), [], 0, [], 0)
+        return (calls, triangles)
+    }
+    let (places, which) = s.stands()
+    // The list is never empty, so its buffer always exists.
+    if places.is_empty() { places.push(gfx.STILL) }
+    let views: Vec<f32> = []
+    for v in s.suns { for n in s.block(v) { views.push(n) } }
+    let stands = [Instance { item: gfx.MeshInst { model: m } } for m in places]
+    Canvas.suns(s.sun_block(), views, s.suns.len().to_u32(), stands, stands.len().to_u32())
+    Canvas.shade(SHADOWS, flag(areas == [gfx.SHADOW_TILE; 4]))
+    for sun in 0..s.suns.len() {
+        let area = areas[sun]
+        if area == gfx.SHADOW_CLEAN { continue }
+        Canvas.sun(sun.to_u32(), area.low[0], area.low[1], area.high[0] - area.low[0], area.high[1] - area.low[1])
+        for i in 0..s.casters.len() {
+            let c = s.casters[i]
+            let n = g.shapes[c.mesh].indices
+            if c.sun != sun || n == 0 { continue }
+            Canvas.cast(c.mesh.to_u32(), which[i].to_u32() * STEP, (if c.pose is .Some(p) { p + 1 } else { 0 } * gfx.POSE_BYTES).to_u32(), number(c.picture))
+            calls += 1
+            triangles += n.to_u64() / 3
+        }
+    }
+    Canvas.end_pass()
+    (calls, triangles)
 }
 
 fn Stage.crowds(g: Stage, s: gfx.Scene, crowds: [Vec<gfx.Spot>], part: u32) -> u32 needs { Canvas } {
@@ -198,15 +249,16 @@ fn Stage.crowds(g: Stage, s: gfx.Scene, crowds: [Vec<gfx.Spot>], part: u32) -> u
     calls
 }
 
-fn Stage.draw(g: Stage, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) needs { Canvas } {
+fn Stage.draw(mut g: Stage, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) needs { Canvas } {
     let sight = s.sight()
     let z = depth(s, g.hides(s, sight, crowds))
     if !z.levels.is_empty() && z.bytes > Canvas.depth_limit() { z = depth(s, false) }
     let hides = !z.levels.is_empty()
     let batch = g.pack(s, sight, crowds, z)
-    let view: Vec<f32> = Vec.with_capacity(24)
-    for n in s.view_proj { view.push(n) }
-    for list in [s.sun, s.background] { for n in list { view.push(n) } }
+    let view = s.block(s.view_proj)
+    for n in s.block(s.mirrored()) { view.push(n) }
+    for n in s.background { view.push(n) }
+    view.push(s.bloom)
     let joints = s.joints()
     let (x, y) = g.direct ?? (0u32, 0u32)
     let split = Canvas.scene(gfx.SCENE.to_u32() + 1, s.w, s.h, s.samples(), flag(g.direct.is_some()), x, y, view,
@@ -228,20 +280,30 @@ fn Stage.draw(g: Stage, s: gfx.Scene, crowds: [Vec<gfx.Spot>]) needs { Canvas } 
         Canvas.end_pass()
         pick(s, crowds, true, true)
     }
+    let shade = g.shade(s)
+    calls += shade.0
+    triangles += shade.1
+    if s.mirrors() {
+        Canvas.mirror(MIRROR)
+        g.models(s, MIRROR)
+        Canvas.end_pass()
+    }
     // Keep color and depth in tile memory unless timing parts separately.
     let parts: Vec<u32> = [MODELS]
     if !batch.looks.is_empty() { parts.push(CROWDS) }
     if batch.mesh_edges { parts.push(EDGES) }
     if batch.crowd_edges { parts.push(CROWD_EDGES) }
+    if batch.blends { parts.push(GLASS) }
     if split && s.smooth { parts.push(SMOOTH) }
     if !split { Canvas.paint(MODELS, 1, 1) }
     for i in 0..parts.len() {
         let part = parts[i]
         if split { Canvas.paint(part, flag(i == 0), flag(i + 1 == parts.len())) }
-        if part == MODELS || part == EDGES { g.models(s, part == EDGES) }
+        if part == MODELS || part == EDGES || part == GLASS { g.models(s, part) }
         else if part != SMOOTH { calls += g.crowds(s, crowds, part) }
         if split { Canvas.end_pass() }
     }
     if !split { Canvas.end_pass() }
+    if s.bloom > 0.0 { Canvas.bloom(BLOOM) }
     Canvas.end_scene(calls, triangles.to_f64())
 }

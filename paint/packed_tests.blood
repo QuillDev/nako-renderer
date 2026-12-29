@@ -1,0 +1,24 @@
+namespace paint
+
+test "a block unpacks to its two colours, what lies between them, and holes" {
+    // Red and blue, red first, so the last two are between them.
+    let b = Bitmap { w: 4, h: 4, px: [0x00, 0xf8, 0x1f, 0x00, 0xe4, 0, 0, 0], packing: .Some(.Bc1), copies: 1 }
+    assert b.is_whole()
+    assert b.at(0, 0) == [255, 0, 0, 255] && b.at(1, 0) == [0, 0, 255, 255]
+    assert b.at(2, 0) == [170, 0, 85, 255] && b.at(3, 0) == [85, 0, 170, 255]
+    // The other way round, the last one is a hole.
+    let cut = Bitmap { w: 4, h: 4, px: [0x1f, 0x00, 0x00, 0xf8, 0xe4, 0, 0, 0], packing: .Some(.Bc1), copies: 1 }
+    assert cut.at(2, 0) == [127, 0, 127, 255] && cut.at(3, 0)[3] == 0
+}
+
+test "how solid a pixel is has eight steps of its own" {
+    let b = Bitmap { w: 4, h: 4, px: [255, 0, 0x88, 0, 0, 0, 0, 0, 0x00, 0xf8, 0, 0, 0, 0, 0, 0], packing: .Some(.Bc3), copies: 1 }
+    assert b.at(0, 0) == [255, 0, 0, 255] && b.at(1, 0)[3] == 0 && b.at(2, 0)[3] == 218
+}
+
+test "a cut short file isn't a picture" {
+    let d: Vec<u8> = Vec.filled(136, 0)
+    for (at, v) in [(0u64, 0x44u8), (1, 0x44), (2, 0x53), (3, 0x20), (12, 4), (16, 4), (28, 1), (84, 0x44), (85, 0x58), (86, 0x54), (87, 0x31)] { d[at] = v }
+    assert read_dds(d) is .Some(b) && b.w == 4 && b.is_whole()
+    assert read_dds(d[0..135]).is_none()
+}

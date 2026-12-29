@@ -131,8 +131,16 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_create_texture: () => keep(gl.createTexture()),
     webgl_delete_texture: i => drop(i, 'deleteTexture'),
     webgl_bind_texture: (unit, i) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, objects[i]) },
-    webgl_tex_storage: (format, w, h) => gl.texStorage2D(gl.TEXTURE_2D, 1, format, w, h),
+    webgl_tex_storage: (levels, format, w, h) => gl.texStorage2D(gl.TEXTURE_2D, levels, format, w, h),
     webgl_tex_sub_image: (w, h, at, n) => gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, bytes(at, n)),
+    webgl_tex_shrink: () => {
+      gl.generateMipmap(gl.TEXTURE_2D)
+      const more = gl.getExtension('EXT_texture_filter_anisotropic')
+      if (more) gl.texParameterf(gl.TEXTURE_2D, more.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(more.MAX_TEXTURE_MAX_ANISOTROPY_EXT)))
+    },
+    webgl_has_bright: () => gl.getExtension('EXT_color_buffer_float') ? 1 : 0,
+    webgl_depth_write: on => gl.depthMask(!!on),
+    webgl_blend_over: () => gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA),
     webgl_tex_parameter: (name, value) => gl.texParameteri(gl.TEXTURE_2D, name, value),
     webgl_create_renderbuffer: () => keep(gl.createRenderbuffer()),
     webgl_delete_renderbuffer: i => drop(i, 'deleteRenderbuffer'),
@@ -142,6 +150,7 @@ export function webgl(canvas, memory, restored = () => {}) {
     webgl_bind_framebuffer: (target, i) => gl.bindFramebuffer(target, objects[i]),
     webgl_attach_renderbuffer: (point, i) => gl.framebufferRenderbuffer(gl.FRAMEBUFFER, point, gl.RENDERBUFFER, objects[i]),
     webgl_attach_texture: i => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, objects[i], 0),
+    webgl_attach_depth: i => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, objects[i], 0),
     webgl_complete: () => gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE ? 1 : 0,
     webgl_resolve: (w, h) => gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST),
     webgl_forget: point => gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [point]),

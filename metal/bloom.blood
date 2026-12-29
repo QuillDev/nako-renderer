@@ -1,0 +1,88 @@
+/// Spreads the light that is brighter than 1, with `gfx/bloom.wgsl`.
+namespace metal
+
+/// How many times the scene is halved.
+const SPREADS: u32 = 6
+
+/// Nothing is made until a scene asks for bloom.
+struct Spread {
+    /// Picks what is bright, then down, up and showing it.
+    pipelines: [Option<Object>; 4] = [.None; 4]
+    halves: Vec<Object> = []
+}
+
+fn Spread.release(p: Spread) needs { Metal } {
+    for own in p.pipelines { drop(own) }
+    for own in p.halves { Metal.release(own) }
+}
+
+fn Spread.prepare(mut p: Spread, device: Object) -> bool needs { Metal } {
+    if p.pipelines[3].is_some() { return true }
+    let library = compile(device, BLOOM_SOURCE) ?? return false
+    defer Metal.release(library)
+    let vs = Metal.function(library, text("whole_vs")) ?? return false
+    defer Metal.release(vs)
+    let paint: [str; 4] = ["bright_fs", "down_fs", "up_fs", "show_fs"]
+    for i in 0..4u64 {
+        if p.pipelines[i].is_some() { continue }
+        let fs = Metal.function(library, text(paint[i])) ?? return false
+        defer Metal.release(fs)
+        let desc = Metal.make(Metal.pipeline_desc()) ?? return false
+        defer Metal.release(desc)
+        Metal.vertex(desc, vs)
+        Metal.fragment(desc, fs)
+        let color = Metal.at(Metal.colors(desc), 0)
+        Metal.set_format(color, if i == 3 { RGBA_SRGB } else { BRIGHT })
+        if i == 2 {
+            Metal.blend(color, 1)
+            Metal.src_rgb(color, 1)
+            Metal.src_alpha(color, 1)
+            Metal.dst_rgb(color, 1)
+            Metal.dst_alpha(color, 1)
+        }
+        p.pipelines[i] = Metal.pipeline(device, desc, 0)
+        if p.pipelines[i].is_none() { return false }
+    }
+    true
+}
+
+fn Spread.fit(mut p: Spread, device: Object, w: u32, h: u32) -> bool needs { Metal } {
+    for own in p.halves { Metal.release(own) }
+    p.halves.clear()
+    for i in 1..SPREADS + 1 {
+        let (wide, high) = (w >> i, h >> i)
+        if wide < 2 || high < 2 { break }
+        p.halves.push(target(device, BRIGHT, wide, high, 1) ?? return false)
+    }
+    true
+}
+
+/// Draws over a whole picture from another.
+priv fn Spread.cover(p: Spread, commands: Object, which: u64, to: Object, from: Object, sampler: Object, bloom: f32) -> bool needs { Metal } {
+    let pass = Metal.pass(Metal.pass_desc())
+    let color = Metal.at(Metal.colors(pass), 0)
+    Metal.target(color, to)
+    // On the way up it adds to what is there.
+    Metal.load(color, if which == 2 { 1 } else { 0 })
+    Metal.store(color, 1)
+    let encoder = Metal.render(commands, pass) ?? return false
+    if p.pipelines[which] is .Some(own) { Metal.select_pipeline(encoder, own) }
+    Metal.bind(encoder, from, 0)
+    Metal.bind_sampler(encoder, sampler, 0)
+    if which == 3 {
+        Metal.bind(encoder, p.halves[0], 1)
+        Metal.bind_sampler(encoder, sampler, 1)
+        Metal.fragment_floats(encoder, [bloom / p.halves.len().to_f32(), 0.0, 0.0, 0.0], 16, 0)
+    }
+    Metal.draw(encoder, 3, 0, 3, 1, 0)
+    Metal.end(encoder)
+    true
+}
+
+/// Adds the light that spreads to the finished scene in `lit`, and leaves it in `shown`.
+fn Spread.draw(p: Spread, commands: Object, bloom: f32, lit: Object, shown: Object, sampler: Object) -> bool needs { Metal } {
+    let n = p.halves.len()
+    for i in 0..n { if !p.cover(commands, if i == 0 { 0 } else { 1 }, p.halves[i], if i == 0 { lit } else { p.halves[i - 1] }, sampler, bloom) { return false } }
+    for k in 1..n { if !p.cover(commands, 2, p.halves[n - 1 - k], p.halves[n - k], sampler, bloom) { return false } }
+    p.cover(commands, 3, shown, lit, sampler, bloom)
+}

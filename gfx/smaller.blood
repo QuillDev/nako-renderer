@@ -1,0 +1,31 @@
+/// Smaller copies of pictures, for things far away.
+namespace gfx
+
+const STEPS: u64 = 4096
+
+/// How many copies a picture has, itself included, down to one pixel.
+pub fn copies(w: u64, h: u64) -> u32 {
+    let (n, side) = (1u32, std.num.max(w, h))
+    while side > 1 { side = side / 2; n += 1 }
+    n
+}
+/// Half as wide and half as high. It averages light, not stored numbers, and see-through pixels count for less.
+pub fn smaller(b: paint.Bitmap) -> paint.Bitmap {
+    let linear: Vec<f32> = [paint.from_srgb(i.to_f32() / 255.0) for i in 0..256u64]
+    let stored: Vec<u8> = [stored(i.to_f32() / (STEPS - 1).to_f32()) for i in 0..STEPS]
+    let (w, h) = (std.num.max(b.w / 2, 1), std.num.max(b.h / 2, 1))
+    let px: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h { for x in 0..w {
+        let (sum, all): ([f32; 3], f32) = ([0.0; 3], 0.0)
+        for k in 0..4u64 {
+            let at = (std.num.min(y * 2 + k / 2, b.h - 1) * b.w + std.num.min(x * 2 + k % 2, b.w - 1)) * 4
+            // A little even when nothing shows, so the colour stays.
+            let share = b.px[at + 3].to_f32() + 0.01
+            for c in 0..3u64 { sum[c] = sum[c] + linear[b.px[at + c].to_u64()] * share }
+            all += share
+        }
+        for c in 0..3u64 { px.push(stored[(sum[c] / all * (STEPS - 1).to_f32() + 0.5).to_u64()]) }
+        px.push(std.f32.clamp((all - 0.04) / 4.0 + 0.5, 0.0, 255.0).to_u8())
+    } }
+    paint.Bitmap { w, h, px: move px }
+}

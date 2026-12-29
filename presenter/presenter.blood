@@ -5,17 +5,18 @@ pub linear struct Presenter {
     priv device: Option<gfx.Renderer> = .None
     priv software: paint.Surface
     priv retry: recovery.Policy
-    priv resources: gfx.Resources
+    priv shelf: gfx.Shelf
     priv changes: gfx.Changes = gfx.Changes.new()
     priv cpu: bool = false
 }
 
 pub fn Presenter.new() -> Presenter {
-    Presenter { software: paint.Surface.new(), retry: recovery.Policy.new(), resources: gfx.Resources.new() }
+    Presenter { software: paint.Surface.new(), retry: recovery.Policy.new(), shelf: gfx.Shelf.new() }
 }
 
 pub fn Presenter.close(move p: Presenter) needs { gfx.Driver } {
-    let Presenter { device, .. } = p
+    let Presenter { device, shelf, .. } = p
+    gfx.Shelf.close(move shelf)
     if move device is .Some(gpu) { gfx.Renderer.close(move gpu) }
 }
 
@@ -30,23 +31,23 @@ pub fn Presenter.prefer_cpu(mut p: Presenter, on: bool) needs { gfx.Driver } {
 }
 
 /// Zero-based slot. Supply tight RGBA pixels. Changes take effect on the next frame.
-pub fn Presenter.upload(mut p: Presenter, slot: u64, move picture: paint.Bitmap) -> bool {
-    p.resources.upload(slot, move picture)
+pub fn Presenter.upload(mut p: Presenter, slot: u64, move picture: paint.Bitmap, fine: bool = false) -> bool {
+    let own = p.shelf.take(); let ok = own.upload(slot, move picture, fine); p.shelf.put(move own); ok
 }
 
 pub fn Presenter.patch(mut p: Presenter, slot: u64, rgba: [u8], w: u64, h: u64, bounds: [u64; 4]) -> bool {
-    p.resources.patch(slot, rgba, w, h, bounds)
+    let own = p.shelf.take(); let ok = own.patch(slot, rgba, w, h, bounds); p.shelf.put(move own); ok
 }
 
-pub fn Presenter.forget(mut p: Presenter, slot: u64) -> bool { p.resources.forget(slot) }
+pub fn Presenter.forget(mut p: Presenter, slot: u64) -> bool { let own = p.shelf.take(); let ok = own.forget(slot); p.shelf.put(move own); ok }
 
 /// Keep a mesh for scenes across device loss. An empty one frees the slot.
-pub fn Presenter.mesh(mut p: Presenter, slot: u64, move m: gfx.Mesh) -> bool { p.resources.mesh(slot, move m) }
-pub fn Presenter.crowd(mut p: Presenter, slot: u64, move spots: Vec<gfx.Spot>) -> bool { p.resources.crowd(slot, move spots) }
-pub fn Presenter.respot(mut p: Presenter, slot: u64, from: u64, spots: [gfx.Spot]) -> bool { p.resources.respot(slot, from, spots) }
+pub fn Presenter.mesh(mut p: Presenter, slot: u64, move m: gfx.Mesh) -> bool { let own = p.shelf.take(); let ok = own.mesh(slot, move m); p.shelf.put(move own); ok }
+pub fn Presenter.crowd(mut p: Presenter, slot: u64, move spots: Vec<gfx.Spot>) -> bool { let own = p.shelf.take(); let ok = own.crowd(slot, move spots); p.shelf.put(move own); ok }
+pub fn Presenter.respot(mut p: Presenter, slot: u64, from: u64, spots: [gfx.Spot]) -> bool { let own = p.shelf.take(); let ok = own.respot(slot, from, spots); p.shelf.put(move own); ok }
 
 /// Replace the 2048 by 2048 single-channel glyph mask.
-pub fn Presenter.atlas(mut p: Presenter, move mask: Vec<u8>) -> bool { p.resources.atlas(move mask) }
+pub fn Presenter.atlas(mut p: Presenter, move mask: Vec<u8>) -> bool { let own = p.shelf.take(); let ok = own.atlas(move mask); p.shelf.put(move own); ok }
 
 /// What the last finished frame took.
 pub fn Presenter.report(p: Presenter, detailed: bool = false) -> gfx.Report needs { gfx.Driver } { if p.device is .Some(r) { r.report(detailed) } else { gfx.Report {} } }
@@ -64,7 +65,10 @@ pub fn Presenter.present(mut p: Presenter, target: gfx.Target, frame: gfx.Frame,
     if target is .Memory || target is .Fastest || target is .Android { .. } { return .None }
     if width == 0 || height == 0 || width > 16_384 || height > 16_384 { return .None }
     if p.device.is_some() || p.retry.can_open(now_ns) {
-        if gfx.show(mut p.device, target, frame, mut p.resources, width, height) is .Some(ok) {
+        let own = p.shelf.take()
+        let shown = gfx.show(mut p.device, target, frame, mut own, width, height)
+        p.shelf.put(move own)
+        if shown is .Some(ok) {
             if !ok { return .None }
             p.retry.presented()
             p.software.reset()
@@ -72,5 +76,8 @@ pub fn Presenter.present(mut p: Presenter, target: gfx.Target, frame: gfx.Frame,
         }
         p.retry.lost(now_ns)
     }
-    if p.resources.redraw(frame, mut p.changes, mut p.software, width, height) { .Some(.Cpu) } else { .None }
+    let own = p.shelf.take()
+    let drew = own.redraw(frame, mut p.changes, mut p.software, width, height)
+    p.shelf.put(move own)
+    if drew { .Some(.Cpu) } else { .None }
 }

@@ -2,9 +2,12 @@ namespace webgl
 
 const SAMPLES: u32 = 4
 /// The parts `Gl.time_pass` counts, by number.
-const PASSES: [str; 7] = ["Upload", "Models", "Crowds", "Model outlines", "Crowd outlines", "Smoothing", "Show"]
+const PASSES: [str; 11] = ["Upload", "Models", "Crowds", "Model outlines", "Crowd outlines", "Smoothing", "Show", "Glass", "Bloom", "Mirror", "Shadows"]
+/// How many times light brighter than 1 is halved to spread.
+const SPREADS: u64 = 6
 /// WebGL never asks for uniform offsets coarser than this, in floats.
 const STEP: u64 = 64
+const INST: u32 = 176
 
 const IMAGE_VS: str = """
 #version 300 es
@@ -31,13 +34,24 @@ void main() {
   ink = vec4(mix(plain * 12.92, 1.055 * pow(max(plain, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, plain)) * c.a, c.a);
 }
 """
+/// Leaves only the depth.
+const SOLID_FS: str = """
+#version 300 es
+void main() {}
+"""
 
+/// What the sun reaches, made when a scene first has one. `solid` and `cut` draw the casters, and `mesh` and `coated` what they shade.
+@derive(Copy)
+struct Shade { frame: u32 = 0, map: u32 = 0, numbers: u32 = 0, solid: u32 = 0, cut: u32 = 0, mesh: u32 = 0, coated: u32 = 0 }
 @derive(Copy)
 struct Shape { array: u32 = 0, points: u32 = 0, indices: u32 = 0, count: u32 = 0, ball: gfx.Ball = gfx.Ball {}, half: [f32; 4] = [0.0; 4] }
 /// `groups` were made for a mesh of the size `ball`, and `stale` are the spots changed since. `big` are the ones worth looking behind.
 struct Crowd { buffer: u32 = 0, count: u64 = 0, ball: gfx.Ball = gfx.Ball {}, groups: Vec<gfx.Group> = [], stale: Vec<(u64, u64)> = [], big: Vec<u32> = [] }
 @derive(Copy)
-struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 0, texture: u32 = 0, w: u32 = 0, h: u32 = 0, samples: u32 = 0 }
+struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 0, texture: u32 = 0, w: u32 = 0, h: u32 = 0, samples: u32 = 0, blooms: bool = false }
+/// One size of the spreading light.
+@derive(Copy)
+struct Half { frame: u32, texture: u32, w: u32, h: u32 }
 
 /// One canvas. A frame with shapes or letters is drawn on the CPU and shown as one picture. Scenes and images use WebGL.
 struct Canvas {
@@ -46,10 +60,21 @@ struct Canvas {
     memory: bool
     frame: u32 = 0, color: u32 = 0
     sent: u64 = 0
-    mesh: u32 = 0, edge: u32 = 0, crowd: u32 = 0, crowd_plain: u32 = 0, crowd_edge: u32 = 0, image: u32 = 0
+    mesh: u32 = 0, coated: u32 = 0, wet: u32 = 0, patch: u32 = 0, glass: u32 = 0, edge: u32 = 0, crowd: u32 = 0, crowd_plain: u32 = 0, crowd_edge: u32 = 0, image: u32 = 0
     rect: u32 = 0, part: u32 = 0, tint: u32 = 0
     empty: u32 = 0, uniforms: u32 = 0, poses: u32 = 0, white: u32 = 0, sheet: u32 = 0
     target: Target = Target {}
+    /// What spreads light, made when a scene first asks: picking what is bright, down, up and showing it.
+    spreads: [u32; 4] = [0; 4]
+    strength: u32 = 0
+    /// The scene in a wet ground, half as wide and high, with its own view.
+    mirror: Half = Half { frame: 0, texture: 0, w: 0, h: 0 }
+    mirror_depth: u32 = 0
+    mirror_view: u32 = 0
+    /// The scene itself first, then each half.
+    halves: Vec<Half> = []
+    shade: Shade = Shade {}
+    has_bright: bool = false
     textures: Vec<u32> = []
     shapes: Vec<Shape> = []
     crowds: Vec<Crowd> = []
@@ -81,33 +106,40 @@ fn mesh_program(vs: str, fs: str) -> u32 needs { Gl } {
     let p = program(vs, fs)
     if p == 0 { return 0 }
     // The converter numbers blocks by how many each shader uses.
-    for (name, slot) in [("Scene_block_0Vertex", 0u32), ("Draw_block_1Vertex", 1), ("Pose_block_2Vertex", 2), ("Scene_block_0Fragment", 0), ("Draw_block_1Fragment", 1), ("Draw_block_0Fragment", 1)] {
+    for (name, slot) in [("Scene_block_0Vertex", 0u32), ("Draw_block_1Vertex", 1), ("Pose_block_2Vertex", 2), ("Scene_block_0Fragment", 0), ("Draw_block_1Fragment", 1), ("Draw_block_0Fragment", 1), ("Sun_block_1Fragment", 4), ("Sun_block_2Fragment", 4)] {
         let n = std.bytes.of_str(name)
         Gl.block(p, n, n.len().to_u32(), slot)
     }
     Gl.use_program(p)
     Gl.uniform1i(uniform(p, "_group_1_binding_0_fs"), 0)
     Gl.uniform1i(uniform(p, "_group_2_binding_0_fs"), 1)
+    for (name, unit) in [("_group_3_binding_0_fs", 2i32), ("_group_0_binding_5_fs", 3)] { let at = uniform(p, name); if at != 0 { Gl.uniform1i(at, unit) } }
     p
 }
 
-fn texture(w: u32, h: u32, px: [u8]) -> u32 needs { Gl } {
+fn texture(w: u32, h: u32, px: [u8], format: u32 = SRGB8_ALPHA8, fine: bool = false) -> u32 needs { Gl } {
     let t = Gl.create_texture()
     Gl.bind_texture(0, t)
-    Gl.tex_storage(SRGB8_ALPHA8, w, h)
+    Gl.tex_storage(if fine { gfx.copies(w.to_u64(), h.to_u64()) } else { 1 }, format, w, h)
     if !px.is_empty() { Gl.tex_sub_image(w, h, px, px.len().to_u32()) }
-    for (name, value) in [(MIN_FILTER, LINEAR), (MAG_FILTER, LINEAR), (WRAP_S, CLAMP), (WRAP_T, CLAMP)] { Gl.tex_parameter(name, value) }
+    for (name, value) in [(MIN_FILTER, if fine { LINEAR_MIPMAP } else { LINEAR }), (MAG_FILTER, LINEAR), (WRAP_S, if fine { REPEAT } else { CLAMP }), (WRAP_T, if fine { REPEAT } else { CLAMP })] { Gl.tex_parameter(name, value) }
+    if fine { Gl.tex_shrink() }
     t
 }
 
 fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.mesh = mesh_program(MESH_VS, MESH_FS)
+    r.coated = mesh_program(MESH_VS, SURFACE_FS)
+    r.glass = mesh_program(MESH_VS, GLASS_FS)
+    r.wet = mesh_program(MESH_VS, WET_FS)
+    r.patch = mesh_program(MESH_VS, PATCH_FS)
+    r.has_bright = Gl.has_bright() != 0
     r.edge = mesh_program(EDGE_VS, EDGE_FS)
     r.crowd = mesh_program(CROWD_OWN_VS, CROWD_FS)
     r.crowd_plain = mesh_program(CROWD_OWN_VS, CROWD_PLAIN_FS)
     r.crowd_edge = mesh_program(CROWD_OWN_EDGE_VS, EDGE_FS)
     r.image = program(IMAGE_VS, IMAGE_FS)
-    if r.mesh == 0 || r.edge == 0 || r.crowd == 0 || r.crowd_plain == 0 || r.crowd_edge == 0 || r.image == 0 { return false }
+    if r.mesh == 0 || r.coated == 0 || r.wet == 0 || r.patch == 0 || r.glass == 0 || r.edge == 0 || r.crowd == 0 || r.crowd_plain == 0 || r.crowd_edge == 0 || r.image == 0 { return false }
     r.rect = uniform(r.image, "rect")
     r.part = uniform(r.image, "part")
     r.tint = uniform(r.image, "tint")
@@ -144,10 +176,10 @@ fn shape(m: gfx.Mesh) -> Shape needs { Gl } {
 
 fn Canvas.check(r: Canvas) needs { Gl } fails { gfx.Lost } { if Gl.ready() != r.context { fail gfx.Lost {} } }
 
-fn Canvas.set_picture(mut r: Canvas, slot: u64, b: paint.Bitmap) needs { Gl } fails { gfx.Lost } {
+fn Canvas.set_picture(mut r: Canvas, slot: u64, b: paint.Bitmap, fine: bool) needs { Gl } fails { gfx.Lost } {
     r.check()?
     Gl.delete_texture(r.textures[slot])
-    r.textures[slot] = if b.w == 0 { 0 } else { texture(b.w.to_u32(), b.h.to_u32(), b.px) }
+    r.textures[slot] = if b.w == 0 { 0 } else { texture(b.w.to_u32(), b.h.to_u32(), b.px, SRGB8_ALPHA8, fine) }
 }
 
 fn Shape.drop(s: Shape) needs { Gl } {
@@ -209,27 +241,91 @@ fn Canvas.release(r: Canvas) needs { Gl } {
     Gl.delete_framebuffer(r.frame)
     Gl.delete_renderbuffer(r.color)
     r.target.drop()
+    for h in r.halves { Gl.delete_framebuffer(h.frame); Gl.delete_texture(h.texture) }
+    for p in r.spreads { Gl.delete_program(p) }
+    Gl.delete_buffer(r.strength)
+    Gl.delete_framebuffer(r.mirror.frame)
+    Gl.delete_texture(r.mirror.texture)
+    Gl.delete_renderbuffer(r.mirror_depth)
+    Gl.delete_buffer(r.mirror_view)
+    Gl.delete_framebuffer(r.shade.frame)
+    Gl.delete_texture(r.shade.map)
+    Gl.delete_buffer(r.shade.numbers)
+    for p in [r.shade.solid, r.shade.cut, r.shade.mesh, r.shade.coated] { Gl.delete_program(p) }
     Gl.delete_buffer(r.uniforms)
     Gl.delete_buffer(r.poses)
     Gl.delete_vertex_array(r.empty)
-    for p in [r.mesh, r.edge, r.crowd, r.crowd_plain, r.crowd_edge, r.image] { Gl.delete_program(p) }
+    for p in [r.mesh, r.coated, r.wet, r.patch, r.glass, r.edge, r.crowd, r.crowd_plain, r.crowd_edge, r.image] { Gl.delete_program(p) }
 }
 
-fn Canvas.fit(mut r: Canvas, w: u32, h: u32, samples: u32) -> bool needs { Gl } {
+fn Canvas.fit(mut r: Canvas, w: u32, h: u32, samples: u32, blooms: bool) -> bool needs { Gl } {
     let old = r.target
-    if old.w == w && old.h == h && old.samples == samples { return true }
+    if old.w == w && old.h == h && old.samples == samples && old.blooms == blooms { return true }
     old.drop()
-    let t = Target { frame: Gl.create_framebuffer(), color: Gl.create_renderbuffer(), depth: Gl.create_renderbuffer(), resolved: Gl.create_framebuffer(), texture: texture(w, h, []), w, h, samples }
+    for one in r.halves { Gl.delete_framebuffer(one.frame); Gl.delete_texture(one.texture) }
+    r.halves = []
+    let t = Target { frame: Gl.create_framebuffer(), color: Gl.create_renderbuffer(), depth: Gl.create_renderbuffer(), resolved: Gl.create_framebuffer(), texture: texture(w, h, []), w, h, samples, blooms }
     r.target = t
     Gl.bind_framebuffer(FRAMEBUFFER, t.frame)
-    Gl.renderbuffer(t.color, samples, SRGB8_ALPHA8, w, h)
+    Gl.renderbuffer(t.color, samples, if blooms { RGBA16F } else { SRGB8_ALPHA8 }, w, h)
     Gl.attach_renderbuffer(COLOR0, t.color)
     Gl.renderbuffer(t.depth, samples, DEPTH24, w, h)
     Gl.attach_renderbuffer(DEPTH_POINT, t.depth)
     let ok = Gl.complete() != 0
     Gl.bind_framebuffer(FRAMEBUFFER, t.resolved)
     Gl.attach_texture(t.texture)
-    ok && Gl.complete() != 0
+    ok = ok && Gl.complete() != 0
+    for i in 0..if blooms { SPREADS + 1 } else { 0 } {
+        let (wide, high) = (w >> i.to_u32(), h >> i.to_u32())
+        if i > 0 && (wide < 2 || high < 2) { break }
+        let one = Half { frame: Gl.create_framebuffer(), texture: texture(wide, high, [], RGBA16F), w: wide, h: high }
+        r.halves.push(one)
+        Gl.bind_framebuffer(FRAMEBUFFER, one.frame)
+        Gl.attach_texture(one.texture)
+        ok = ok && Gl.complete() != 0
+    }
+    ok
+}
+
+/// Adds the light that spreads to the finished scene, and leaves it in `target.texture`.
+fn Canvas.spread(mut r: Canvas, bloom: f32) -> bool needs { Gl } {
+    if r.spreads[3] == 0 {
+        let paint: [str; 4] = [BRIGHT_FS, DOWN_FS, UP_FS, SHOW_FS]
+        for i in 0..4u64 {
+            let p = program(WHOLE_VS, paint[i])
+            if p == 0 { return false }
+            Gl.use_program(p)
+            Gl.uniform1i(uniform(p, "_group_0_binding_0_fs"), 0)
+            if i == 3 {
+                Gl.uniform1i(uniform(p, "_group_1_binding_0_fs"), 1)
+                let n = std.bytes.of_str("type_2_block_0Fragment")
+                Gl.block(p, n, n.len().to_u32(), 3)
+            }
+            r.spreads[i] = p
+        }
+        r.strength = Gl.create_buffer()
+    }
+    let last = r.halves.len() - 1
+    if last == 0 { return true }
+    Gl.bind_buffer(UNIFORMS, r.strength)
+    Gl.floats(UNIFORMS, [bloom / last.to_f32(), 0.0, 0.0, 0.0], 16, STREAM)
+    Gl.bind_buffer_range(UNIFORMS, 3, r.strength, 0, 16)
+    Gl.bind_vertex_array(r.empty)
+    for i in 1..last + 1 { r.cover(if i == 1 { 0 } else { 1 }, r.halves[i], r.halves[i - 1].texture) }
+    Gl.toggle(BLEND, 1)
+    Gl.blend(ONE, ONE)
+    for k in 0..last - 1 { r.cover(2, r.halves[last - 1 - k], r.halves[last - k].texture) }
+    Gl.toggle(BLEND, 0)
+    Gl.bind_texture(1, r.halves[1].texture)
+    r.cover(3, Half { frame: r.target.resolved, texture: 0, w: r.target.w, h: r.target.h }, r.halves[0].texture)
+    true
+}
+fn Canvas.cover(r: Canvas, which: u64, to: Half, from: u32) needs { Gl } {
+    Gl.use_program(r.spreads[which])
+    Gl.bind_framebuffer(FRAMEBUFFER, to.frame)
+    Gl.viewport(0, 0, to.w, to.h)
+    Gl.bind_texture(0, from)
+    Gl.draw_arrays(3)
 }
 
 fn Canvas.picture(r: Canvas, slot: Option<u64>) -> u32 {
@@ -245,7 +341,7 @@ fn Canvas.draw_crowds(r: Canvas, s: gfx.Scene, outline: bool, first: u64, runs: 
         let is_plain = d.picture.is_none() && d.shade_picture.is_none() && d.inst.color[3] >= 0.5
         Gl.use_program(if outline { r.crowd_edge } else if is_plain { r.crowd_plain } else { r.crowd })
         if !outline { Gl.toggle(CULL_FACE, if d.closed { 1 } else { 0 }); Gl.cull_face(BACK) }
-        Gl.bind_buffer_range(UNIFORMS, 1, r.uniforms, ((first + i) * STEP * 4).to_u32(), 128)
+        Gl.bind_buffer_range(UNIFORMS, 1, r.uniforms, ((first + i) * STEP * 4).to_u32(), INST)
         Gl.bind_texture(1, r.picture(d.shade_picture))
         Gl.bind_texture(0, r.picture(d.picture))
         Gl.bind_buffer(ARRAY, r.crowds[d.crowd].buffer)
@@ -272,17 +368,19 @@ fn Canvas.step(mut r: Canvas, name: str) needs { Gl } {
 
 /// `around` is the linear colour of what the scene doesn't cover, when it goes straight to the canvas.
 fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], around: [f32; 4]) -> bool needs { Gl } {
-    if r.direct.is_none() && !r.fit(s.w, s.h, if s.smooth { SAMPLES } else { 0 }) { return false }
+    let blooms = s.bloom > 0.0 && r.has_bright
+    if r.direct.is_none() && !r.fit(s.w, s.h, if s.smooth { SAMPLES } else { 0 }, blooms) { return false }
     let numbers: Vec<f32> = Vec.with_capacity((s.draws.len() + s.crowds.len() + 1) * STEP)
+    let flipped = s.view_proj
     // The shaders draw a picture from the top, and the canvas starts at the bottom.
-    for i in 0..16u64 { numbers.push(if r.direct.is_some() && i % 4 == 1 { 0.0 - s.view_proj[i] } else { s.view_proj[i] }) }
-    for n in s.sun { numbers.push(n) }
+    for i in 0..16u64 { if r.direct.is_some() && i % 4 == 1 { flipped[i] = 0.0 - flipped[i] } }
+    for n in s.block(flipped) { numbers.push(n) }
     let insts = [d.inst for d in s.draws]
     for c in s.crowds { insts.push(c.inst) }
     for d in insts {
         while numbers.len() % STEP != 0 { numbers.push(0.0) }
         for n in d.model { numbers.push(n) }
-        for list in [d.color, d.shade, d.edge, d.toon] { for n in list { numbers.push(n) } }
+        for list in [d.color, d.shade, d.edge, d.toon, d.glow, d.rim, d.air] { for n in list { numbers.push(n) } }
     }
     let (calls, triangles) = s.mesh_work { i => r.shapes[i].count.to_u64() }
     r.calls = calls
@@ -306,13 +404,16 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], aroun
     r.step("Choose what shows")
     Gl.bind_buffer(UNIFORMS, r.uniforms)
     Gl.floats(UNIFORMS, numbers, (numbers.len() * 4).to_u32(), STREAM)
-    Gl.bind_buffer_range(UNIFORMS, 0, r.uniforms, 0, 80)
+    Gl.bind_buffer_range(UNIFORMS, 0, r.uniforms, 0, gfx.SCENE_BYTES.to_u32())
     let joints = s.joints()
     Gl.bind_buffer(UNIFORMS, r.poses)
     Gl.floats(UNIFORMS, joints, (joints.len() * 4).to_u32(), STREAM)
     r.step("Send places and poses")
     Gl.toggle(BLEND, 0)
     Gl.toggle(SCISSOR_TEST, 0)
+    if !s.suns.is_empty() && !r.draw_shade(s) { return false }
+    let wet = blooms && s.mirrors()
+    if wet && !r.draw_mirror(s) { return false }
     if r.direct is .Some((x, y)) {
         Gl.bind_framebuffer(FRAMEBUFFER, 0)
         Gl.size(r.w, r.h, 1)
@@ -331,21 +432,36 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], aroun
     Gl.clear(c[0], c[1], c[2], c[3], COLOR_BIT | DEPTH_BIT)
     for outline in [false, true] {
         Gl.time_pass(if outline { 3 } else { 1 })
-        Gl.use_program(if outline { r.edge } else { r.mesh })
+        let used = if outline { r.edge } else { r.mesh }
+        Gl.use_program(used)
         // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
         Gl.toggle(CULL_FACE, if outline { 1 } else { 0 })
         for i in 0..s.draws.len() {
             let d = s.draws[i]
-            let own = r.shapes[d.mesh]
-            if own.count == 0 || outline && !d.outlined { continue }
-            Gl.bind_buffer_range(UNIFORMS, 1, r.uniforms, ((i + 1) * STEP * 4).to_u32(), 128)
-            Gl.bind_buffer_range(UNIFORMS, 2, r.poses, (d.block() * gfx.POSE_BYTES).to_u32(), gfx.POSE_BYTES.to_u32())
-            Gl.bind_texture(1, r.picture(d.shade_picture))
-            Gl.bind_texture(0, r.picture(d.picture))
-            Gl.bind_vertex_array(own.array)
-            Gl.draw_elements(own.count)
+            if outline && !d.outlined || !outline && d.look.is_blended() { continue }
+            if !outline {
+                let own = if s.is_shaded(d) { r.shaded(d) } else if d.look == .Toon { r.mesh } else if d.look == .Wet && wet { r.wet } else { r.coated }
+                if own != used { Gl.use_program(own); used = own }
+            }
+            r.draw_mesh(d, i)
         }
         if !s.crowds.is_empty() { Gl.time_pass(if outline { 4 } else { 2 }); r.draw_crowds(s, outline, s.draws.len() + 1, runs) }
+    }
+    if s.draws.any({ d => d.look.is_blended() }) {
+        Gl.time_pass(7)
+        Gl.use_program(r.glass)
+        Gl.toggle(CULL_FACE, 0)
+        Gl.toggle(BLEND, 1)
+        Gl.blend_over()
+        Gl.depth_write(0)
+        for i in 0..s.draws.len() {
+            let d = s.draws[i]
+            if !d.look.is_blended() { continue }
+            Gl.use_program(if d.look == .Patch { r.patch } else { r.glass })
+            r.draw_mesh(d, i)
+        }
+        Gl.depth_write(1)
+        Gl.toggle(BLEND, 0)
     }
     r.step("Draw calls")
     Gl.time_pass(5)
@@ -353,11 +469,121 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], aroun
     Gl.toggle(DEPTH_TEST, 0)
     if r.direct.is_some() { Gl.toggle(SCISSOR_TEST, 0); return true }
     Gl.bind_framebuffer(READ_FRAME, r.target.frame)
-    Gl.bind_framebuffer(DRAW_FRAME, r.target.resolved)
+    Gl.bind_framebuffer(DRAW_FRAME, if blooms { r.halves[0].frame } else { r.target.resolved })
     Gl.forget(DEPTH_POINT)
     Gl.resolve(s.w, s.h)
     Gl.forget(COLOR0)
+    if !blooms { return true }
+    Gl.time_pass(8)
+    r.spread(s.bloom)
+}
+fn Canvas.shaded(r: Canvas, d: gfx.MeshDraw) -> u32 { if d.look == .Toon { r.shade.mesh } else { r.shade.coated } }
+
+/// Draws how far the sun gets in each of its views, and leaves it on the fourth picture unit.
+fn Canvas.draw_shade(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
+    let side = gfx.SUN_SIDE.to_u32()
+    if r.shade.frame == 0 {
+        let own = Shade { frame: Gl.create_framebuffer(), map: texture(side * 2, side * 2, [], DEPTH24), numbers: Gl.create_buffer(), solid: mesh_program(MESH_VS, SOLID_FS), cut: mesh_program(MESH_VS, CUT_FS), mesh: mesh_program(MESH_VS, MESH_SUN_FS), coated: mesh_program(MESH_VS, SURFACE_SUN_FS) }
+        r.shade = own
+        if own.solid == 0 || own.cut == 0 || own.mesh == 0 || own.coated == 0 { return false }
+        Gl.bind_texture(3, own.map)
+        Gl.tex_parameter(COMPARE_MODE, COMPARE)
+        Gl.tex_parameter(COMPARE_FUNC, AT_MOST)
+        Gl.bind_framebuffer(FRAMEBUFFER, own.frame)
+        Gl.attach_depth(own.map)
+        if Gl.complete() == 0 { return false }
+    }
+    // `Sun` takes two steps, then come its views as scenes and where the casters stand.
+    let numbers = s.sun_block()
+    for v in s.suns { while numbers.len() % STEP != 0 { numbers.push(0.0) }; for n in s.block(v) { numbers.push(n) } }
+    let (places, which) = s.stands()
+    for model in places {
+        while numbers.len() % STEP != 0 { numbers.push(0.0) }
+        for n in model { numbers.push(n) }
+    }
+    while numbers.len() % STEP != 0 { numbers.push(0.0) }
+    Gl.bind_buffer(UNIFORMS, r.shade.numbers)
+    Gl.floats(UNIFORMS, numbers, (numbers.len() * 4).to_u32(), STREAM)
+    Gl.bind_buffer_range(UNIFORMS, 4, r.shade.numbers, 0, gfx.SUN_BYTES.to_u32())
+    Gl.time_pass(10)
+    Gl.bind_framebuffer(FRAMEBUFFER, r.shade.frame)
+    Gl.toggle(DEPTH_TEST, 1)
+    Gl.toggle(CULL_FACE, 0)
+    Gl.clear(0.0, 0.0, 0.0, 0.0, DEPTH_BIT)
+    let used = 0u32
+    for sun in 0..s.suns.len() {
+        Gl.viewport((sun % 2).to_i32() * side.to_i32(), (sun / 2).to_i32() * side.to_i32(), side, side)
+        Gl.bind_buffer_range(UNIFORMS, 0, r.shade.numbers, ((2 + sun) * STEP * 4).to_u32(), gfx.SCENE_BYTES.to_u32())
+        for i in 0..s.casters.len() {
+            let c = s.casters[i]
+            let own = r.shapes[c.mesh]
+            if c.sun != sun || own.count == 0 { continue }
+            let program = if c.picture.is_some() { r.shade.cut } else { r.shade.solid }
+            if program != used { Gl.use_program(program); used = program }
+            Gl.bind_buffer_range(UNIFORMS, 1, r.shade.numbers, ((2 + s.suns.len() + which[i]) * STEP * 4).to_u32(), INST)
+            Gl.bind_buffer_range(UNIFORMS, 2, r.poses, (if c.pose is .Some(p) { p + 1 } else { 0 } * gfx.POSE_BYTES).to_u32(), gfx.POSE_BYTES.to_u32())
+            if c.picture.is_some() { Gl.bind_texture(0, r.picture(c.picture)) }
+            Gl.bind_vertex_array(own.array)
+            Gl.draw_elements(own.count)
+            r.calls += 1
+            r.triangles += own.count.to_u64() / 3
+        }
+    }
+    Gl.bind_texture(3, r.shade.map)
+    Gl.bind_buffer_range(UNIFORMS, 0, r.uniforms, 0, gfx.SCENE_BYTES.to_u32())
+    r.step("Shadow calls")
     true
+}
+/// Everything but the wet ground and glass, as the ground mirrors it.
+fn Canvas.draw_mirror(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
+    let (w, h) = (std.num.max(s.w / 2, 1), std.num.max(s.h / 2, 1))
+    if r.mirror.w != w || r.mirror.h != h {
+        Gl.delete_framebuffer(r.mirror.frame)
+        Gl.delete_texture(r.mirror.texture)
+        Gl.delete_renderbuffer(r.mirror_depth)
+        r.mirror = Half { frame: Gl.create_framebuffer(), texture: texture(w, h, [], RGBA16F), w, h }
+        r.mirror_depth = Gl.create_renderbuffer()
+        Gl.bind_framebuffer(FRAMEBUFFER, r.mirror.frame)
+        Gl.attach_texture(r.mirror.texture)
+        Gl.renderbuffer(r.mirror_depth, 0, DEPTH24, w, h)
+        Gl.attach_renderbuffer(DEPTH_POINT, r.mirror_depth)
+        if Gl.complete() == 0 { return false }
+    }
+    if r.mirror_view == 0 { r.mirror_view = Gl.create_buffer() }
+    let view = s.block(s.mirrored())
+    Gl.bind_buffer(UNIFORMS, r.mirror_view)
+    Gl.floats(UNIFORMS, view, gfx.SCENE_BYTES.to_u32(), STREAM)
+    Gl.bind_buffer_range(UNIFORMS, 0, r.mirror_view, 0, gfx.SCENE_BYTES.to_u32())
+    Gl.time_pass(9)
+    Gl.bind_framebuffer(FRAMEBUFFER, r.mirror.frame)
+    Gl.viewport(0, 0, w, h)
+    Gl.toggle(DEPTH_TEST, 1)
+    Gl.toggle(CULL_FACE, 0)
+    Gl.front_face(CLOCKWISE)
+    let c = s.background
+    Gl.clear(c[0], c[1], c[2], c[3], COLOR_BIT | DEPTH_BIT)
+    let used = 0u32
+    for i in 0..s.draws.len() {
+        let d = s.draws[i]
+        if d.look.is_blended() || d.look == .Wet { continue }
+        let own = if s.is_shaded(d) { r.shaded(d) } else if d.look == .Toon { r.mesh } else { r.coated }
+        if own != used { Gl.use_program(own); used = own }
+        r.draw_mesh(d, i)
+    }
+    Gl.bind_buffer_range(UNIFORMS, 0, r.uniforms, 0, gfx.SCENE_BYTES.to_u32())
+    true
+}
+/// `at` is its place in the uniforms.
+fn Canvas.draw_mesh(r: Canvas, d: gfx.MeshDraw, at: u64) needs { Gl } {
+    let own = r.shapes[d.mesh]
+    if own.count == 0 { return }
+    Gl.bind_buffer_range(UNIFORMS, 1, r.uniforms, ((at + 1) * STEP * 4).to_u32(), INST)
+    Gl.bind_buffer_range(UNIFORMS, 2, r.poses, (d.block() * gfx.POSE_BYTES).to_u32(), gfx.POSE_BYTES.to_u32())
+    if d.look != .Toon { Gl.bind_texture(2, r.picture(d.light_picture)) }
+    Gl.bind_texture(1, if d.look == .Wet && r.mirror.texture != 0 { r.mirror.texture } else { r.picture(d.second()) })
+    Gl.bind_texture(0, r.picture(d.picture))
+    Gl.bind_vertex_array(own.array)
+    Gl.draw_elements(own.count)
 }
 
 /// Clears the canvas and gets ready to draw pictures on it.
@@ -411,7 +637,8 @@ fn Canvas.begin(mut r: Canvas, f: gfx.Frame, w: u32, h: u32) -> bool needs { Gl 
     r.h = h
     r.on_cpu = false
     for s in f.steps() { if s.what != .Image && s.from < s.to { r.on_cpu = true } }
-    r.direct = if r.samples > 1 { straight(f, w, h) } else { .None }
+    let blooms = if f.scene_view() is .Some(s) { s.bloom > 0.0 && r.has_bright } else { false }
+    r.direct = if r.samples > 1 && !blooms { straight(f, w, h) } else { .None }
     r.around = f.background().color
     let (x, y, scale) = f.viewport()
     !r.on_cpu || r.surface.begin(w, h, (x, y), scale, f.clear_pixel())
@@ -522,7 +749,7 @@ pub layer Renderer: gfx.Driver needs { Gl } {
             if t > 0 && t <= r.sent && Gl.pending(t) != 0 { t } else { 0 }
         }
     }
-    fn open(target: gfx.Target) -> u64 fails { gfx.Lost } {
+    fn open(target: gfx.Target, _fastest: bool) -> u64 fails { gfx.Lost } {
         let context = Gl.ready()
         let memory = target is .Memory || target is .Fastest
         if context == 0 || (!memory && !(target is .Canvas)) { fail gfx.Lost {} }
@@ -531,7 +758,7 @@ pub layer Renderer: gfx.Driver needs { Gl } {
         std.hot.box_new<Canvas>(move own)
     }
     fn close(state: u64) { std.hot.box_into_inner<Canvas>(state).release() }
-    fn picture(state: u64, slot: u64, b: paint.Bitmap) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { r => r.set_picture(slot, b)? }? }
+    fn picture(state: u64, slot: u64, b: paint.Bitmap, fine: bool) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { r => if b.packing.is_some() { r.set_picture(slot, b.unpacked(), fine)? } else { r.set_picture(slot, b, fine)? } }? }
     fn mesh(state: u64, slot: u64, m: gfx.Mesh) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { r => r.set_mesh(slot, m)? }? }
     fn crowd(state: u64, slot: u64, spots: [gfx.Spot]) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { r => r.set_crowd(slot, spots)? }? }
     fn respot(state: u64, slot: u64, from: u64, spots: [gfx.Spot]) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { r => r.set_spots(slot, from, spots)? }? }

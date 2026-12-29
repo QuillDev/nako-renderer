@@ -42,11 +42,11 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
       if (!ready()) return 2
       return draw.readback(bytes(p, n))
     },
-    browser_picture(slot, p, w, h) {
+    browser_picture(slot, p, w, h, fine) {
       if (!active) return 0
       // Image zero means allocate in the host API; gfx slots start at zero.
       if (!w || !h) { draw.release(slot + 1); return 1 }
-      return draw.image(slot + 1, new Uint8Array(memory().buffer, p >>> 0, w * h * 4), w, h)
+      return draw.image(slot + 1, new Uint8Array(memory().buffer, p >>> 0, w * h * 4), w, h, fine)
     },
     browser_mesh(slot, p, np, i, ni) { if (active) draw.scenes.mesh(slot, bytes(p, np * 72), words(i, ni)) },
     browser_crowd(slot, p, n) { if (active) draw.scenes.crowd(slot, bytes(p, n * 48)) },
@@ -54,10 +54,14 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
     browser_smooths: () => Number(draw.smooths),
     browser_depth_limit: () => draw.scenes.depthLimit,
     browser_scene(slot, w, h, samples, direct, x, y, view, insts, ni, joints, nj, looks, nl, fresh, nc, wide, high, size, levels, nz) {
-      return draw.scene({ slot, w, h, samples, direct, x, y, about: floats(view, 20), background: floats(view + 80, 4),
+      return draw.scene({ slot, w, h, samples, direct, x, y, about: floats(view, 60), mirrored: floats(view + 240, 60), background: floats(view + 480, 4), bloom: floats(view + 496, 1)[0],
         insts: bytes(insts, ni * 256), joints: floats(joints, nj), looks: bytes(looks, nl * 256), fresh: bytes(fresh, nc * 20),
         look: [wide, high], size, levels: bytes(levels, nz * 256) })
     },
+    browser_suns: (numbers, views, n, stands, ns) => draw.scenes.suns(floats(numbers, 68), floats(views, n * 60), bytes(stands, ns * 256)),
+    browser_shade: (part, whole) => draw.scenes.shade(part, whole),
+    browser_sun: (i, x, y, w, h) => draw.scenes.sun(i, x, y, w, h),
+    browser_cast: (mesh, at, pose, picture) => draw.scenes.cast(mesh, at, pose, picture),
     browser_reset_calls: (slot, from, clear) => draw.scenes.resetCalls(slot, from, clear),
     browser_compute: part => draw.scenes.compute(part),
     browser_pick: (slot, at, groups) => draw.scenes.pick(slot, at, groups),
@@ -65,15 +69,17 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
     browser_depth: part => draw.scenes.depth(part),
     browser_reduce: (at, x, y) => draw.scenes.reduce(at, x, y),
     browser_paint: (part, first, last) => draw.scenes.paint(part, first, last),
-    browser_model: (mesh, at, pose, picture, shade, edge) => draw.scenes.model(mesh, at, pose, picture, shade, edge),
+    browser_mirror: part => draw.scenes.mirror(part),
+    browser_model: (mesh, at, pose, picture, shade, light, pipe) => draw.scenes.model(mesh, at, pose, picture, shade, light, pipe),
     browser_bind_crowd: (slot, at, picture, shade, pipe) => draw.scenes.bindCrowd(slot, at, picture, shade, pipe),
     browser_detail: (mesh, k) => draw.scenes.detail(mesh, k),
     browser_end_pass: () => draw.scenes.endPass(),
+    browser_bloom: part => draw.scenes.bloom(part),
     browser_end_scene: (calls, triangles) => draw.scenes.endScene(calls, triangles),
     browser_card: (p, n) => new TextEncoder().encodeInto(draw.card, bytes(p, n)).written,
     browser_report(detailed, p) {
       const r = draw.report(detailed)
-      floats(p, 15).set([r.ms, r.calls, r.triangles, r.spots, Number(r.rough), Number(r.detailed), ...r.parts])
+      floats(p, 19).set([r.ms, r.calls, r.triangles, r.spots, Number(r.rough), Number(r.detailed), ...r.parts])
       return r.samples
     },
     browser_atlas(p) { if (active) draw.atlas(new Uint8Array(memory().buffer, p >>> 0, ATLAS * ATLAS)) },

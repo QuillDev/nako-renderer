@@ -6,4 +6,4 @@ out=${1:?usage: copy.sh OUTPUT_DIR}
 mkdir -p "$out"
 cp "$here"/*.js "$out/"
 cat "$here/shaders.wgsl.inc" "$here/emoji.wgsl" > "$out/shaders.wgsl"
-cp "$here/../gfx/mesh.wgsl" "$here/../gfx/cull.wgsl" "$here/../gfx/depth.wgsl" "$out/"
+cp "$here/../gfx/mesh.wgsl" "$here/../gfx/cull.wgsl" "$here/../gfx/depth.wgsl" "$here/../gfx/bloom.wgsl" "$out/"

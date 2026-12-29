@@ -1,0 +1,118 @@
+/// Spreads the light that is brighter than 1, with `gfx/bloom.wgsl`.
+namespace vulkan
+
+/// How many times the scene is halved.
+const SPREADS: u32 = 6
+
+/// A picture to draw on and to read, with its size.
+@derive(Copy)
+struct Half { picture: Picture = Picture {}, frame: u64 = 0, w: u32 = 0, h: u32 = 0 }
+
+/// Nothing is made until a scene asks for bloom.
+@derive(Copy)
+struct Spread {
+    /// Replaces bright light, adds to it, and shows the finished scene.
+    passes: [u64; 3] = [0; 3]
+    /// Picks what is bright, then down, up and showing it.
+    pipelines: [u64; 4] = [0; 4]
+    set_layout: u64 = 0
+    layout: u64 = 0
+    set: u64 = 0
+}
+
+fn Gpu.half(mut g: Gpu, w: u32, h: u32) -> Half needs { std.Unsafe, Driver } fails { Trouble } {
+    let p = g.picture(BRIGHT, w, h, 0x14)?
+    errdefer g.drop_picture(p)
+    p.set = g.picture_set(p.view)?
+    Half { picture: p, w, h }
+}
+fn Gpu.drop_half(mut g: Gpu, one: Half) needs { std.Unsafe, Driver } {
+    if one.frame != 0 { let _ = call(g.f.drop_frame, g.device, one.frame, 0) }
+    if one.picture.image != 0 { g.drop_picture(one.picture) }
+}
+
+fn Gpu.make_spread(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
+    if g.stage.spread.pipelines[3] != 0 { return }
+    for i in 0..3u64 {
+        if g.stage.spread.passes[i] != 0 { continue }
+        let part = g.z.many([0, if i == 2 { RGBA } else { BRIGHT }, 1, if i == 1 { 0 } else { 2 }, 0, 2, 1, if i == 1 { 5 } else { 0 }, 5])
+        let color = g.z.many([0, 2])
+        let step = g.z.align(8)
+        g.z.u32(0); g.z.u32(0); g.z.u32(0); g.z.u64(0); g.z.u32(1); g.z.u64(color); g.z.u64(0); g.z.u64(0); g.z.u32(0); g.z.u64(0)
+        // Each reads what the one before it drew.
+        let order = g.z.many([0xffff_ffff, 0, 0x480, 0x480, 0x100, 0x1a0, 0, 0, 0xffff_ffff, 0x400, 0x480, 0x100, 0x1a0, 0])
+        let info = g.z.start(38)
+        g.z.u32(0); g.z.u32(1); g.z.u64(part); g.z.u32(1); g.z.u64(step); g.z.u32(2); g.z.u64(order)
+        g.stage.spread.passes[i] = g.make(g.find(c"vkCreateRenderPass")?, info)?
+    }
+    if g.stage.spread.set_layout == 0 { g.stage.spread.set_layout = g.set_layout([(0, 6)], 0x10)? }
+    if g.stage.spread.layout == 0 {
+        let list = g.z.list([g.layouts[1], g.layouts[1], g.stage.spread.set_layout])
+        let info = g.z.start(30)
+        g.z.u32(0); g.z.u32(3); g.z.u64(list); g.z.u32(0); g.z.u64(0)
+        g.stage.spread.layout = g.make(g.find(c"vkCreatePipelineLayout")?, info)?
+    }
+    if g.stage.spread.set == 0 {
+        let set = g.new_set(g.stage.spread.set_layout)?
+        g.stage.spread.set = set
+        let at = g.z.list([g.stage.lists.buffer, AT_STRENGTH, 16])
+        g.point(set, 0, 6, at)
+    }
+    let shader = g.shader(BLOOM_SHADERS)?
+    defer g.drop_shader(shader)
+    let paint: [std.ffi.CStr; 4] = [c"bright_fs", c"down_fs", c"up_fs", c"show_fs"]
+    for i in 0..4u64 {
+        if g.stage.spread.pipelines[i] != 0 { continue }
+        let made = g.pipeline(Recipe { shader, corner: c"whole_vs", paint: paint[i], inputs: 0, mix: if i == 2 { .Add } else { .Replace }, layout: g.stage.spread.layout, pass: g.stage.spread.passes[if i < 2 { 0 } else { i - 1 }] })?
+        g.stage.spread.pipelines[i] = made
+    }
+}
+
+fn Gpu.fit_spread(mut g: Gpu, w: u32, h: u32) needs { std.Unsafe, Driver } fails { Trouble } {
+    for i in 1..SPREADS + 1 {
+        let (wide, high) = (w >> i, h >> i)
+        if wide < 2 || high < 2 { break }
+        g.stage.halves.push(g.half(wide, high)?)
+        let k = g.stage.halves.len() - 1
+        let made = g.frame(g.stage.spread.passes[0], [g.stage.halves[k].picture.view], wide, high)?
+        g.stage.halves[k].frame = made
+    }
+}
+
+/// Draws over a whole picture from the one in `from`.
+fn Gpu.cover(mut g: Gpu, which: u64, to: Half, from: u64) needs { std.Unsafe, Driver } {
+    let used = g.z.used
+    let pass = g.stage.spread.passes[if which < 2 { 0 } else { which - 1 }]
+    g.enter_whole(pass, to.frame, to.w, to.h, [0.0; 4])
+    let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.spread.pipelines[which])
+    let hand = g.z.list([from, g.stage.halves[0].picture.set, g.stage.spread.set])
+    let _ = call(g.f.use_sets, g.commands, 0, g.stage.spread.layout, 0, if which == 3 { 3 } else { 1 }, hand, 0, 0)
+    let _ = call(g.f.draw, g.commands, 3, 1, 0, 0)
+    let _ = call(g.f.end_pass, g.commands)
+    g.z.used = used
+}
+/// Adds the light that spreads to the finished scene, and leaves it in the picture at `gfx.SCENE`.
+fn Gpu.draw_spread(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
+    let n = g.stage.halves.len()
+    put<f32>(g.stage.lists.at + AT_STRENGTH, [s.bloom / n.to_f32(), 0.0, 0.0, 0.0])
+    let lit = g.stage.lit.set
+    for i in 0..n {
+        let (to, from) = (g.stage.halves[i], if i == 0 { lit } else { g.stage.halves[i - 1].picture.set })
+        g.cover(if i == 0 { 0 } else { 1 }, to, from)
+    }
+    for k in 1..n {
+        let (to, from) = (g.stage.halves[n - 1 - k], g.stage.halves[n - k].picture.set)
+        g.cover(2, to, from)
+    }
+    let end = Half { frame: g.stage.shown_frame, w: s.w, h: s.h }
+    g.cover(3, end, lit)
+    g.mark("Bloom")
+}
+
+fn Gpu.drop_spread(mut g: Gpu) needs { std.Unsafe, Driver } {
+    let own = g.stage.spread
+    for v in own.pipelines { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipeline"), g.device, v, 0) } }
+    for v in own.passes { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyRenderPass"), g.device, v, 0) } }
+    if own.layout != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipelineLayout"), g.device, own.layout, 0) }
+    if own.set_layout != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyDescriptorSetLayout"), g.device, own.set_layout, 0) }
+}

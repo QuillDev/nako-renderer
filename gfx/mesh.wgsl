@@ -1,7 +1,13 @@
+// A place and size, then a colour.
+struct Lamp { at: vec4<f32>, color: vec4<f32> }
 struct Scene {
     view_proj: mat4x4<f32>,
-    // Towards the light.
+    // Towards the light, then how many lamps there are.
     sun: vec4<f32>,
+    lamps: array<Lamp, 4>,
+    // The viewer, then how far what is between it and `seen` has dissolved, from 0 to 1. The last of `seen` is how high the ground is.
+    eye: vec4<f32>,
+    seen: vec4<f32>,
 }
 
 struct Draw {
@@ -9,8 +15,11 @@ struct Draw {
     color: vec4<f32>,
     shade: vec4<f32>,
     edge: vec4<f32>,
-    // Shift, sharpness.
+    // Shift, sharpness, how far the shade takes the hue of the lit picture.
     toon: vec4<f32>,
+    glow: vec4<f32>,
+    rim: vec4<f32>,
+    air: vec4<f32>,
 }
 
 // One thing in a crowd. Colours are packed sRGB, red lowest.
@@ -22,10 +31,17 @@ struct Pose { joints: array<mat4x4<f32>, 256> }
 @group(0) @binding(1) var<uniform> item: Draw;
 @group(0) @binding(2) var<uniform> pose: Pose;
 @group(0) @binding(3) var<storage, read> spots: array<Spot>;
+// Four views from the sun, side by side in one picture, and how wide a pixel of each is in the world. 0 is for one that isn't there.
+struct Sun { views: array<mat4x4<f32>, 4>, texels: vec4<f32> }
+@group(0) @binding(4) var<uniform> sun: Sun;
+@group(0) @binding(5) var sun_map: texture_depth_2d;
+@group(0) @binding(6) var sun_samp: sampler_comparison;
 @group(1) @binding(0) var color_map: texture_2d<f32>;
 @group(1) @binding(1) var color_samp: sampler;
 @group(2) @binding(0) var shade_map: texture_2d<f32>;
 @group(2) @binding(1) var shade_samp: sampler;
+@group(3) @binding(0) var light_map: texture_2d<f32>;
+@group(3) @binding(1) var light_samp: sampler;
 
 struct Corner {
     @location(0) pos: vec3<f32>,
@@ -42,6 +58,8 @@ struct Point {
     @location(0) normal: vec3<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) shift: f32,
+    @location(3) light: vec2<f32>,
+    @location(4) world: vec3<f32>,
 }
 
 fn place(c: Corner, grow: f32) -> Point {
@@ -58,29 +76,197 @@ fn place(c: Corner, grow: f32) -> Point {
         + m[1].xyz * (normal.y / dot(m[1].xyz, m[1].xyz))
         + m[2].xyz * (normal.z / dot(m[2].xyz, m[2].xyz)));
     let world = (m * vec4<f32>(pos, 1.0)).xyz + n * grow;
-    return Point(scene.view_proj * vec4<f32>(world, 1.0), n, c.uv, c.shift);
+    return Point(scene.view_proj * vec4<f32>(world, 1.0), n, c.uv, c.shift, c.joints.xy, world);
 }
 
 @vertex fn mesh_vs(c: Corner) -> Point { return place(c, 0.0); }
 @vertex fn edge_vs(c: Corner) -> Point { return place(c, c.edge); }
 
-fn toon(normal: vec3<f32>, front: bool, shift: f32, dark: vec3<f32>, lit: vec3<f32>) -> vec3<f32> {
+// How much of the sun reaches a place, from 0 to 1.
+fn sunshine(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    for (var i = 0u; i < 4u; i++) {
+        let wide = sun.texels[i];
+        if (wide == 0.0) { break; }
+        // A little off the surface, or it would shade itself.
+        let at = (sun.views[i] * vec4<f32>(world + n * wide * 1.5, 1.0)).xyz;
+        if (max(abs(at.x), abs(at.y)) > 0.99 || at.z >= 1.0) { continue; }
+        let tile = vec2<f32>(f32(i & 1u), f32(i >> 1u));
+        let uv = (vec2<f32>(at.x, -at.y) * 0.5 + 0.5 + tile) * 0.5;
+        var sum = 0.0;
+        for (var k = 0; k < 9; k++) {
+            let by = vec2<f32>(f32(k % 3 - 1), f32(k / 3 - 1));
+            sum += textureSampleCompareLevel(sun_map, sun_samp, uv + by * (1.0 / 4096.0), at.z);
+        }
+        return sum / 9.0;
+    }
+    return 1.0;
+}
+@fragment fn cut_fs(p: Point) { if (textureSample(color_map, color_samp, p.uv).a < 0.5) { discard; } }
+
+fn toon(normal: vec3<f32>, front: bool, shift: f32, dark: vec3<f32>, lit: vec3<f32>, open: f32) -> vec3<f32> {
     let n = normalize(normal) * select(-1.0, 1.0, front);
     let soft = max(1.0 - item.toon.y, 0.001);
     let amount = clamp((dot(n, scene.sun.xyz) + item.toon.x + shift + soft) / (2.0 * soft), 0.0, 1.0);
-    return mix(dark, lit, amount);
+    return mix(dark, lit, amount * open);
 }
 
-@fragment fn mesh_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+// What the lamps add on top of the even light. Each has a band of its own, with a brighter one where it faces the lamp fully.
+fn lamplight(world: vec3<f32>, n: vec3<f32>, shift: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var i = 0; i < i32(scene.sun.w); i++) {
+        let lamp = scene.lamps[i];
+        let way = lamp.at.xyz - world;
+        let far = dot(way, way);
+        let facing = dot(n, way) / sqrt(max(far, 0.0001)) + shift;
+        let band = 0.6 * smoothstep(0.0, 0.22, facing) + 0.4 * smoothstep(0.4, 0.75, facing);
+        // A body as thick as `toon.w` is in the way of what sticks out on its far side, unless the lamp is overhead.
+        let thick = item.toon.w;
+        let out = dot(world.xz - item.model[3].xz, way.xz) / max(length(way.xz), 0.0001);
+        let open = select(1.0, mix(1.0, smoothstep(-thick, -thick * 0.385, out), length(way.xz) / sqrt(max(far, 0.0001))), thick > 0.0);
+        sum += lamp.color.rgb * (band * open / (far + lamp.at.w * lamp.at.w));
+    }
+    // A lamp right beside someone would wash out what they look like.
+    return sum / max(1.0, max(sum.r, max(sum.g, sum.b)) / 1.1);
+}
+
+@fragment fn mesh_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> { return drawn(p, front, 1.0); }
+// Looked up `rim.w` towards the sun, so a thing with thin parts can be shaded by others and not by itself.
+@fragment fn mesh_sun_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let n = normalize(p.normal) * select(-1.0, 1.0, front);
+    return drawn(p, front, sunshine(p.world + scene.sun.xyz * item.rim.w, select(n, vec3<f32>(0.0), item.rim.w > 0.0)));
+}
+// A pattern to leave pixels out by, from 0 to 1.
+fn dots(at: vec4<f32>) -> f32 { return fract(52.9829189 * fract(dot(floor(at.xy), vec2<f32>(0.06711056, 0.00583715)))) * 0.98 + 0.01; }
+fn drawn(p: Point, front: bool, open: f32) -> vec4<f32> {
     let d = item;
     let uv = fract(p.uv);
     let lit = textureSampleLevel(color_map, color_samp, uv, 0.0) * d.color;
-    if (lit.a < 0.5) { discard; }
-    let dark = textureSampleLevel(shade_map, shade_samp, uv, 0.0).rgb * d.shade.rgb;
-    return vec4<f32>(toon(p.normal, front, p.shift, dark, lit.rgb), 1.0);
+    if (lit.a < 0.5 || item.glow.w > dots(p.at)) { discard; }
+    let painted = textureSampleLevel(shade_map, shade_samp, uv, 0.0).rgb * d.shade.rgb;
+    let grey = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let dark = mix(painted, lit.rgb * (dot(painted, grey) / max(dot(lit.rgb, grey), 0.0001)), d.toon.z);
+    // Which way the viewer looks. The view's last row holds it.
+    let look = vec3<f32>(scene.view_proj[0].w, scene.view_proj[1].w, scene.view_proj[2].w);
+    let n = normalize(p.normal) * select(-1.0, 1.0, front);
+    // A light behind someone still catches their outline, where nothing faces it.
+    // It is thin up close, so it stays off the eyes, and wider far away, where it would be too thin to see.
+    let wide = smoothstep(2.5, 7.0, 1.0 / p.at.w);
+    let edge = smoothstep(0.62 - 0.2 * wide, 0.88 - 0.16 * wide, 1.0 - abs(dot(n, look)) / max(length(look), 0.000001)) * smoothstep(-0.45 * wide, 0.5 - 0.2 * wide, dot(n, d.rim.xyz));
+    // A little of a lamp's own colour comes back from any surface, so blond hair turns pink and not orange.
+    let c = toon(p.normal, front, p.shift, dark, lit.rgb, open) + d.glow.rgb * edge + mix(lit.rgb, vec3<f32>(dot(lit.rgb, grey)), 0.3) * lamplight(p.world, n, p.shift);
+    return vec4<f32>(mix(c, d.air.rgb, 1.0 - exp(-d.air.w / p.at.w)), 1.0);
+}
+@fragment fn patch_fs(p: Point) -> @location(0) vec4<f32> {
+    let far = length(p.uv - 0.5) * 2.0;
+    let k = max(1.0 - far * far, 0.0);
+    // Wide and soft, with a small dark middle where the feet touch.
+    return vec4<f32>(item.color.rgb, min(item.color.a * (k * k + 0.3 * pow(k, 10.0)), 1.0));
 }
 
-@fragment fn edge_fs(p: Point) -> @location(0) vec4<f32> { return vec4<f32>(item.edge.rgb, 1.0); }
+// Whether this pixel of something in front of `seen` is left out. Its back never shows, and its front goes in a pattern of dots.
+fn dissolves(p: Point, front: bool) -> bool {
+    if (scene.eye.w == 0.0) { return false; }
+    let way = scene.seen.xyz - scene.eye.xyz;
+    let far = max(length(way), 0.0001);
+    let to = p.world - scene.eye.xyz;
+    let along = dot(to, way) / far;
+    if (along > far - 0.35) { return false; }
+    // At once, since nothing lit the back of a wall. The viewer has just gone through it, so nothing jumps.
+    if (!front) { return true; }
+    let n = normalize(p.normal);
+    if (n.y < -0.5 || (n.y > 0.5 && p.world.y < scene.seen.w + 0.03)) { return false; }
+    // What runs alongside hides nobody, so a wall she walks by stays. What lies flat goes with the wall it is on.
+    let level = max(length(way.xz), 0.0001);
+    let faces = max(smoothstep(0.28, 0.38, abs(dot(n.xz, way.xz)) / level), step(0.5, n.y));
+    // Upright, so nothing is left standing below or above the hole.
+    let off = abs(to.x * way.z - to.z * way.x) / level;
+    let gone = scene.eye.w * faces * (1.0 - smoothstep(0.5, 1.1, off));
+    return gone > dots(p.at);
+}
+
+// Colours brighter than 1 turn paler, as on film. Up to 1 nothing changes.
+fn film(c: vec3<f32>) -> vec3<f32> { return c + max(max(c.r, max(c.g, c.b)) - 1.0, 0.0) * 0.22; }
+// The second picture is what glows. Its smaller copies are used far away.
+fn surface(p: Point, front: bool) -> vec4<f32> {
+    let color = textureSample(color_map, color_samp, p.uv);
+    let glow = textureSample(shade_map, shade_samp, p.uv).rgb * item.glow.rgb;
+    let n = normalize(p.normal) * select(-1.0, 1.0, front);
+    var light = mix(item.shade.rgb, item.color.rgb, max(dot(n, item.toon.xyz), 0.0));
+    let baked = textureSampleLevel(light_map, light_samp, p.light, 0.0).rgb;
+    if (item.toon.w > 0.0) { light = item.color.rgb * baked * baked * item.toon.w; }
+    // The last part of a pixel's place is one over its distance ahead of the viewer.
+    let haze = 1.0 - exp(-item.edge.w / p.at.w);
+    return vec4<f32>(mix(film(color.rgb * light + glow), item.edge.rgb, haze), color.a * item.color.a);
+}
+@fragment fn surface_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let c = surface(p, front);
+    if (c.a < 0.5 || dissolves(p, front)) { discard; }
+    return vec4<f32>(c.rgb, 1.0);
+}
+// Sunlight where nothing is in the way, and the light of the sky everywhere, which is weaker from below.
+@fragment fn surface_sun_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let color = textureSample(color_map, color_samp, p.uv);
+    if (color.a * item.color.a < 0.5 || dissolves(p, front)) { discard; }
+    let glow = textureSample(shade_map, shade_samp, p.uv).rgb * item.glow.rgb;
+    let n = normalize(p.normal) * select(-1.0, 1.0, front);
+    let facing = max(dot(n, item.toon.xyz), 0.0);
+    let sky = item.shade.rgb * mix(vec3<f32>(0.62, 0.58, 0.55), vec3<f32>(0.94, 1.0, 1.12), n.y * 0.5 + 0.5);
+    var lighting = sky + item.color.rgb * vec3<f32>(1.06, 1.0, 0.88) * (facing * sunshine(p.world, n));
+    if (item.rim.w == 1.0) {
+        for (var index = 0; index < i32(scene.sun.w); index++) {
+            let lamp = scene.lamps[index];
+            let way = lamp.at.xyz - p.world;
+            let far = max(dot(way, way), 0.000001);
+            let diffuse = max(dot(n, way), 0.0) / sqrt(far);
+            lighting += item.rim.rgb * lamp.color.rgb * (diffuse / (far + lamp.at.w * lamp.at.w));
+        }
+    }
+    let haze = 1.0 - exp(-item.edge.w / p.at.w);
+    return vec4<f32>(mix(film(color.rgb * lighting + glow), item.edge.rgb, haze), 1.0);
+}
+// Whole numbers, since cards round `sin` differently and each would get puddles of its own.
+fn spot(p: vec2<f32>) -> f32 {
+    let i = vec2<u32>(vec2<i32>(p));
+    var h = (i.x * 1597334677u) ^ (i.y * 3812015801u);
+    h = (h ^ (h >> 15u)) * 2246822519u;
+    h = (h ^ (h >> 13u)) * 3266489917u;
+    return f32((h ^ (h >> 16u)) >> 8u) / 16777216.0;
+}
+fn cloud(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let k = f * f * (3.0 - 2.0 * f);
+    return mix(mix(spot(i), spot(i + vec2<f32>(1.0, 0.0)), k.x), mix(spot(i + vec2<f32>(0.0, 1.0)), spot(i + 1.0), k.x), k.y);
+}
+// The second picture is the scene in the mirror.
+@fragment fn wet_fs(p: Point) -> @location(0) vec4<f32> {
+    let color = textureSample(color_map, color_samp, p.uv).rgb;
+    let baked = textureSampleLevel(light_map, light_samp, p.light, 0.0).rgb;
+    let far = 1.0 / p.at.w;
+    let depth = cloud(p.uv * 1.7) * 0.6 + cloud(p.uv * 4.1) * 0.27 + cloud(p.uv * 11.0) * 0.13;
+    let puddle = smoothstep(0.53, 0.58, depth);
+    let ripple = (cloud(p.uv * 23.0) - 0.5) * 0.004;
+    let at = vec2<f32>(p.at.x * item.glow.x + ripple, 1.0 - p.at.y * item.glow.y);
+    // Damp ground smears what it mirrors up and down, and standing water hardly does.
+    let smear = mix(0.05, 0.0015, puddle);
+    // A whole step of shake, or a small lamp would show once for each sample.
+    let shake = spot(floor(p.at.xy)) - 0.5;
+    var seen = vec3<f32>(0.0);
+    for (var k = 0; k < 10; k++) { seen += min(textureSampleLevel(shade_map, shade_samp, at + vec2<f32>(0.0, (f32(k) - 4.5 + shake) * smear * 0.6), 0.0).rgb, vec3<f32>(2.0)); }
+    seen = seen / 10.0;
+    let down = item.shade.x / sqrt(item.shade.x * item.shade.x + far * far);
+    let shine = (0.02 + 0.98 * pow(1.0 - down, 5.0)) * mix(0.3, 1.0, puddle) * item.glow.z;
+    let dry = color * item.color.rgb * baked * baked * item.toon.w * mix(1.0, 0.4, puddle);
+    return vec4<f32>(mix(mix(dry, seen, shine), item.edge.rgb, 1.0 - exp(-item.edge.w * far)), 1.0);
+}
+@fragment fn glass_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let c = surface(p, front);
+    if (dissolves(p, front)) { discard; }
+    return c;
+}
+
+// It takes nothing from the corners, since meshes and crowds hand over different things.
+@fragment fn edge_fs(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> { if (item.glow.w > dots(at)) { discard; } return vec4<f32>(mix(item.edge.rgb, item.air.rgb, 1.0 - exp(-item.air.w / at.w)), 1.0); }
 
 struct Member {
     @builtin(position) at: vec4<f32>,
@@ -126,10 +312,10 @@ struct Own {
     let lit = textureSampleLevel(color_map, color_samp, uv, 0.0) * vec4<f32>(d.color.rgb * p.color, d.color.a);
     if (lit.a < 0.5) { discard; }
     let dark = textureSampleLevel(shade_map, shade_samp, uv, 0.0).rgb * d.shade.rgb * p.shade;
-    return vec4<f32>(toon(p.normal, front, p.shift, dark, lit.rgb), 1.0);
+    return vec4<f32>(toon(p.normal, front, p.shift, dark, lit.rgb, 1.0), 1.0);
 }
 
 // For a crowd without pictures. Leaving pixels out would keep the card from skipping covered ones early.
 @fragment fn crowd_plain_fs(p: Member, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return vec4<f32>(toon(p.normal, front, p.shift, item.shade.rgb * p.shade, item.color.rgb * p.color), 1.0);
+    return vec4<f32>(toon(p.normal, front, p.shift, item.shade.rgb * p.shade, item.color.rgb * p.color, 1.0), 1.0);
 }

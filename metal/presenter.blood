@@ -108,6 +108,13 @@ pub extern service Metal {
     @objc("setMinFilter:") priv fn min_filter(desc: Object, filter: u64);
     @objc("setMagFilter:") priv fn mag_filter(desc: Object, filter: u64);
     @objc("newSamplerStateWithDescriptor:") priv fn sampler(device: Object, desc: Object) -> Option<Object>;
+    @objc("setMipFilter:") priv fn mip_filter(desc: Object, filter: u64);
+    @objc("setSAddressMode:") priv fn wrap_s(desc: Object, mode: u64);
+    @objc("setTAddressMode:") priv fn wrap_t(desc: Object, mode: u64);
+    @objc("setMaxAnisotropy:") priv fn slant(desc: Object, most: u64);
+    @objc("setCompareFunction:") priv fn sampler_compare(desc: Object, function: u64);
+    @objc("mipmapLevelCount") priv fn copies(texture: Object) -> u64;
+    @objc("setViewport:") priv fn viewport(encoder: Object, move area: Viewport);
     @objc("setTextureType:") priv fn texture_type(desc: Object, kind: u64);
     @objc("setSampleCount:") priv fn texture_samples(desc: Object, count: u64);
     @objc("setUsage:") priv fn usage(desc: Object, flags: u64);
@@ -163,6 +170,7 @@ struct Upload {
     buffer: Option<Object> = .None
     bytes: u64 = 0
     pending: Option<Object> = .None
+    token: u64 = 0
     work: Work = Work {}
 }
 
@@ -199,14 +207,14 @@ struct Recording {
 
 /// Pass a live CAMetalLayer*. The presenter retains it and controls its device,
 /// format, presentation mode and drawable size. Close does not restore them.
-pub fn Presenter.open(layer: u64) -> Presenter needs { Metal } fails { Unavailable } {
+pub fn Presenter.open(layer: u64, fastest: bool = false) -> Presenter needs { Metal } fails { Unavailable } {
     if layer == 0 { fail Unavailable {} }
     let pool = Metal.pool()
     defer Metal.drain(pool)
     let target = Object { raw: layer }
     let device = match Metal.device(target) {
         .Some(d) => Metal.retain(d)
-        .None => Metal.default_device() ?? fail Unavailable {}
+        .None => preferred(fastest) ?? fail Unavailable {}
     }
     let p = Presenter.new(device)?
     Metal.set_device(target, device)
@@ -255,6 +263,7 @@ fn Upload.finish(mut slot: Upload, mut report: gfx.Report) -> bool needs { Metal
     let .Some(commands) = slot.pending else { return true }
     slot.pending = .None
     let ok = slot.work.finish(commands, mut report)
+    if !slot.work.skip_report { report.completed = slot.token }
     Metal.release(commands)
     ok
 }
@@ -358,6 +367,8 @@ fn Presenter.submit(mut p: Presenter, commands: Object, drawable: Option<Object>
     Metal.commit(commands)
     p.uploads[p.next].pending = .Some(Metal.retain(commands))
     p.sent += 1
+    p.last.submitted = p.sent
+    p.uploads[p.next].token = p.sent
     p.next = 1 - p.next
 }
 

@@ -819,7 +819,7 @@ fn image_span(start: f32, size: f32, scale: f32, limit: u64) -> (u64, u64) {
 
 pub fn Surface.image(mut p: Surface, m: Image, b: Bitmap, clip: Clip) {
     let v = p.view
-    if b.w == 0 || b.h == 0 || b.w > 16_384 || b.h > 16_384 || b.px.len() < b.w * b.h * 4 { return }
+    if b.w == 0 || b.h == 0 || b.w > 16_384 || b.h > 16_384 || b.packing.is_some() || b.px.len() < b.w * b.h * 4 { return }
     let r = four(m.rect)
     if !(r[2] > 0.0 && r[3] > 0.0) { return }
     let uv = four(m.uv)

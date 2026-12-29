@@ -1,13 +1,21 @@
 /// Draws a `gfx.Scene` into the picture at `gfx.SCENE`.
 namespace vulkan
 
-const AT_DRAWS: u64 = 256
+/// The view of the mirror, and how strongly light spreads.
+const AT_MIRROR: u64 = 256
+const AT_STRENGTH: u64 = 512
+const AT_DRAWS: u64 = 768
 /// Vulkan never asks for uniform offsets coarser than this.
 const DRAW_STEP: u64 = 256
 /// Crowds keep their colours after the meshes.
 const AT_LOOKS: u64 = AT_DRAWS + (gfx.MOST_DRAWS + gfx.CROWDS) * DRAW_STEP
 const AT_LEVELS: u64 = AT_LOOKS + gfx.CROWDS * 2 * DRAW_STEP
 const AT_POSES: u64 = AT_LEVELS + MOST_LEVELS * DRAW_STEP
+/// What the shaders read as `Sun`, each of its views as a scene of its own, then where the casters stand.
+const AT_SUN: u64 = AT_POSES + (gfx.MOST_POSES + 1) * gfx.POSE_BYTES
+const AT_SUNS: u64 = AT_SUN + 512
+const AT_CASTERS: u64 = AT_SUNS + gfx.MOST_SUNS * DRAW_STEP
+const LISTS_SIZE: u64 = AT_CASTERS + gfx.MOST_DRAWS * DRAW_STEP
 const DEPTH: u32 = 126
 
 /// Replace mesh `slot`, or drop it when empty.
@@ -17,26 +25,68 @@ pub fn Device.mesh(mut d: Device, slot: u64, m: gfx.Mesh) needs { std.Unsafe, Dr
 }
 
 @derive(Copy)
-struct Shape { block: Block = Block {}, indices_at: u64 = 0, count: u64 = 0, ball: gfx.Ball = gfx.Ball {}, half: [f32; 4] = [0.0; 4] }
+struct Shape { shelf: u64 = 0, at: u64 = 0, size: u64 = 0, indices_at: u64 = 0, count: u64 = 0, bounds: gfx.MeshBounds = gfx.MeshBounds {} }
+
+/// Cards allow only so many separate pieces of memory, so meshes share big ones. `gaps` are the free parts, each a start and a size, in order.
+struct Shelf { block: Block, gaps: Vec<(u64, u64)> }
+const SHELF: u64 = 67_108_864
+/// Every mesh starts at a whole number of points, so one binding reaches all of a shelf.
+const POINT: u64 = std.mem.size_of<gfx.MeshPoint>()
+
+/// The first gap with room, which it takes from the list.
+fn take(mut gaps: Vec<(u64, u64)>, size: u64) -> Option<u64> {
+    for i in 0..gaps.len() {
+        let (at, room) = gaps[i]
+        if room < size { continue }
+        if room == size { let _ = try gaps.remove(i) } else { gaps[i] = (at + size, room - size) }
+        return .Some(at)
+    }
+    .None
+}
+/// Puts a part back and joins it with the gaps beside it.
+fn give(mut gaps: Vec<(u64, u64)>, at: u64, size: u64) {
+    gaps.push((at, size))
+    gaps.sort()
+    let out: Vec<(u64, u64)> = []
+    for (from, room) in gaps {
+        let n = out.len()
+        if n != 0 && out[n - 1].0 + out[n - 1].1 == from { out[n - 1] = (out[n - 1].0, out[n - 1].1 + room) } else { out.push((from, room)) }
+    }
+    gaps = move out
+}
 
 @derive(Copy)
 struct MeshCalls { vertices: u64, indices: u64, draw: u64 }
 
-/// Render passes and pipelines are compatible only at the same sample count.
+/// Render passes and pipelines are compatible only at the same sample count and kind of colour.
 @derive(Copy)
 struct Raster {
     /// Draws everything in one go, up to where the depth is read, and from there on.
     passes: [u64; 3] = [0; 3]
-    /// Meshes, their outlines, crowds and theirs, then closed crowds.
-    pipelines: [u64; 5] = [0; 5]
+    /// Meshes, their outlines, crowds and theirs, closed crowds, then `Surface`, `Glass`, `Wet` and `Patch`, and the ones for `Surface` and `Toon` in the sun.
+    pipelines: [u64; 11] = [0; 11]
 }
 
 /// Everything the 3D pass keeps. Nothing is made until the first scene.
 struct Stage {
     f: MeshCalls = MeshCalls { vertices: 0, indices: 0, draw: 0 }
     samples: u32 = 1
-    active: Raster = Raster {}
-    other: Raster = Raster {}
+    /// Whether light brighter than 1 spreads.
+    blooms: bool = false
+    /// One for each mix of smoothing and bloom, and the one in use.
+    rasters: [Raster; 4] = [Raster {}; 4]
+    kind: u64 = 0
+    spread: Spread = Spread {}
+    /// The finished scene before its light spreads, then ever smaller copies.
+    lit: Picture = Picture {}
+    halves: Vec<Half> = []
+    /// Where the scene ends up once its light has spread.
+    shown_frame: u64 = 0
+    /// What wet ground mirrors, half as wide and high, made when something wet first needs it.
+    mirror: Half = Half {}
+    mirror_color: Picture = Picture {}
+    mirror_depth: Picture = Picture {}
+    mirror_set: u64 = 0
     set_layout: u64 = 0
     layout: u64 = 0
     crowds: Vec<Crowd> = []
@@ -52,12 +102,16 @@ struct Stage {
     /// For `Gpu.tally`: a copy of the indirect draws of each pick, how many times each is drawn, and the rest of the frame.
     counted: Block = Block {}
     counts: Vec<u64> = []
+    hiding: Hiding = Hiding {}
+    shade: Shade = Shade {}
+    shadows: gfx.ShadowCache = gfx.ShadowCache {}
     calls: u64 = 0
     triangles: u64 = 0
     set: u64 = 0
     lists: Block = Block {}
     white: Picture = Picture {}
     shapes: Vec<Shape> = []
+    shelves: Vec<Shelf> = []
     color: Picture = Picture {}
     depth: Picture = Picture {}
     frame: u64 = 0
@@ -70,35 +124,47 @@ fn Gpu.load_mesh(mut g: Gpu, slot: u64, m: gfx.Mesh) needs { std.Unsafe, Driver 
     if g.stage.shapes.is_empty() { g.stage.shapes = Vec.filled(gfx.MESHES, Shape {}) }
     let next = Shape {}
     if !m.points.is_empty() {
-        let at = m.points.len() * std.mem.size_of<gfx.MeshPoint>()
-        next = Shape { block: g.block(at + m.indices.len() * 4, 0xc0, 1)?, indices_at: at, count: m.indices.len(), ball: m.ball(), half: m.half(true) }
-        put<gfx.MeshPoint>(next.block.at, m.points)
-        put<u32>(next.block.at + at, m.indices)
+        let points = m.points.len() * POINT
+        let size = (points + m.indices.len() * 4 + POINT - 1) / POINT * POINT
+        let (shelf, at) = g.shelve(size)?
+        next = Shape { shelf, at, size, indices_at: at + points, count: m.indices.len(), bounds: m.bounds() }
+        let base = g.stage.shelves[shelf].block.at
+        put<gfx.MeshPoint>(base + at, m.points)
+        put<u32>(base + at + points, m.indices)
     }
     let old = g.stage.shapes[slot]
     g.stage.shapes[slot] = next
-    if old.count != 0 { g.drop_block(old.block) }
+    g.stage.shadows.clear()
+    if old.count != 0 { give(mut g.stage.shelves[old.shelf].gaps, old.at, old.size) }
+}
+fn Gpu.shelve(mut g: Gpu, size: u64) -> (u64, u64) needs { std.Unsafe, Driver } fails { Trouble } {
+    for i in 0..g.stage.shelves.len() { if take(mut g.stage.shelves[i].gaps, size) is .Some(at) { return (i, at) } }
+    let room = std.num.max(size, SHELF / POINT * POINT)
+    let block = g.block(room, 0xc0, 1)?
+    g.stage.shelves.push(Shelf { block, gaps: if room == size { [] } else { [(size, room - size)] } })
+    (g.stage.shelves.len() - 1, 0)
 }
 
 fn Gpu.find(g: Gpu, name: std.ffi.CStr) -> u64 needs { Driver } fails { Trouble } { need(Driver.find(g.find, g.instance, name))? }
 
-fn Gpu.make_stage(mut g: Gpu, count: u32) needs { std.Unsafe, Driver } fails { Trouble } {
-    if g.stage.samples != count {
-        g.drop_view()
-        std.mem.swap(mut g.stage.active, mut g.stage.other)
-        g.stage.samples = count
-    }
-    if g.stage.active.pipelines[4] != 0 { return }
+fn Gpu.make_stage(mut g: Gpu, count: u32, blooms: bool) needs { std.Unsafe, Driver } fails { Trouble } {
+    if g.stage.samples != count || g.stage.blooms != blooms { g.drop_view() }
+    g.stage.samples = count
+    g.stage.blooms = blooms
+    let kind = (if count == 1 { 0u64 } else { 1 }) + (if blooms { 2u64 } else { 0 })
+    g.stage.kind = kind
+    if g.stage.rasters[kind].pipelines[10] != 0 { return }
+    let format = if blooms { BRIGHT } else { RGBA }
     g.stage.f = MeshCalls { vertices: g.find(c"vkCmdBindVertexBuffers")?, indices: g.find(c"vkCmdBindIndexBuffer")?, draw: g.find(c"vkCmdDrawIndexed")? }
     for i in 0..3u64 {
-        if g.stage.active.passes[i] != 0 { continue }
+        if g.stage.rasters[kind].passes[i] != 0 { continue }
         // At one sample the picture itself holds the colour. Keep it drawable between passes, then make it readable.
         let direct = count == 1
         let (load, store): (u32, u32) = (if i == 2 { 0 } else { 1 }, if i == 1 { 0 } else { 1 })
         let parts = g.z.many([
-            0, RGBA, count, load, if direct { 0 } else { store }, 2, 1, if i == 2 { 2 } else { 0 }, if direct && i != 1 { 5 } else { 2 }
+            0, format, count, load, if direct { 0 } else { store }, 2, 1, if i == 2 { 2 } else { 0 }, if direct && i != 1 { 5 } else { 2 }
             0, DEPTH, count, load, store, 2, 1, if i == 2 { 4 } else { 0 }, if i == 1 { 4 } else { 3 }
-            0, RGBA, 1, 2, if i == 1 { 1 } else { 0 }, 2, 1, 0, 5,
+            0, format, 1, 2, if i == 1 { 1 } else { 0 }, 2, 1, 0, 5,
         ])
         let color = g.z.many([0, 2])
         let resolve = g.z.many([2, 2])
@@ -109,31 +175,35 @@ fn Gpu.make_stage(mut g: Gpu, count: u32) needs { std.Unsafe, Driver } fails { T
         let order = g.z.many([0xffff_ffff, 0, if i == 2 { 0xf80 } else { 0x780 }, 0x700, 0x520, 0x780, 0, 0, 0xffff_ffff, if i == 1 { 0x700 } else { 0x400 }, if i == 1 { 0xc80 } else { 0x80 }, if i == 1 { 0x500 } else { 0x100 }, if i == 1 { 0x5a0 } else { 0x20 }, 0])
         let info = g.z.start(38)
         g.z.u32(0); g.z.u32(if direct { 2 } else { 3 }); g.z.u64(parts); g.z.u32(1); g.z.u64(step); g.z.u32(2); g.z.u64(order)
-        g.stage.active.passes[i] = g.make(g.find(c"vkCreateRenderPass")?, info)?
+        g.stage.rasters[kind].passes[i] = g.make(g.find(c"vkCreateRenderPass")?, info)?
     }
     if g.stage.set_layout == 0 {
-        g.stage.set_layout = g.set_layout([(0, 6), (1, 8), (2, 8), (3, 7)], 0x11)?
+        g.stage.set_layout = g.set_layout([(0, 6), (1, 8), (2, 8), (3, 7), (4, 6), (5, 2), (6, 0)], 0x11)?
     }
     if g.stage.layout == 0 {
-        let list = g.z.list([g.stage.set_layout, g.layouts[1], g.layouts[1]])
+        let list = g.z.list([g.stage.set_layout, g.layouts[1], g.layouts[1], g.layouts[1]])
         let info = g.z.start(30)
-        g.z.u32(0); g.z.u32(3); g.z.u64(list); g.z.u32(0); g.z.u64(0)
+        g.z.u32(0); g.z.u32(4); g.z.u64(list); g.z.u32(0); g.z.u64(0)
         g.stage.layout = g.make(g.find(c"vkCreatePipelineLayout")?, info)?
     }
-    if g.stage.lists.buffer == 0 { g.stage.lists = g.block(AT_POSES + (gfx.MOST_POSES + 1) * gfx.POSE_BYTES, 0x10, 1)? }
+    if g.stage.lists.buffer == 0 { g.stage.lists = g.block(LISTS_SIZE, 0x10, 1)? }
     if g.stage.counted.buffer == 0 { g.stage.counted = g.block(gfx.CROWDS * 2 * gfx.MOST_DETAILS * CALL, 2, 8)? }
-    if g.stage.set == 0 {
-        g.stage.set = g.new_set(g.stage.set_layout)?
-        let at = g.z.list([g.stage.lists.buffer, 0, 80])
-        g.point(g.stage.set, 0, 6, at)
-        let at = g.z.list([g.stage.lists.buffer, AT_DRAWS, std.mem.size_of<gfx.MeshInst>()])
-        g.point(g.stage.set, 1, 8, at)
-        let at = g.z.list([g.stage.lists.buffer, AT_POSES, gfx.POSE_BYTES])
-        g.point(g.stage.set, 2, 8, at)
-    }
+    if g.stage.set == 0 { g.stage.set = g.view_set(0)? }
+    if g.stage.mirror_set == 0 { g.stage.mirror_set = g.view_set(AT_MIRROR)? }
     if g.stage.white.image == 0 { g.stage.white = g.load_picture([255, 255, 255, 255], 1, 1, 4, RGBA)? }
     g.make_mesh_pipelines()?
+    if blooms { g.make_spread()? }
     g.z.used = 0
+}
+
+/// Everything a mesh reads, seen from the view at `from`.
+fn Gpu.view_set(mut g: Gpu, from: u64) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
+    let set = g.new_set(g.stage.set_layout)?
+    for (slot, kind, at, size) in [(0u32, 6u32, from, gfx.SCENE_BYTES), (1, 8, AT_DRAWS, std.mem.size_of<gfx.MeshInst>()), (2, 8, AT_POSES, gfx.POSE_BYTES)] {
+        let what = g.z.list([g.stage.lists.buffer, at, size])
+        g.point(set, slot, kind, what)
+    }
+    set
 }
 
 /// Slots and the kind of thing each holds.
@@ -148,68 +218,97 @@ fn Gpu.set_layout(mut g: Gpu, slots: [(u32, u32)], stages: u32) -> u64 needs { s
     g.make(g.find(c"vkCreateDescriptorSetLayout")?, info)?
 }
 
-fn Gpu.make_mesh_pipelines(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
-    let make = g.find(c"vkCreateGraphicsPipelines")?
-    let size = MESH_SHADERS.len() * 4
+fn Gpu.shader(mut g: Gpu, words: [u32]) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
+    let size = words.len() * 4
     let code = need(Driver.calloc(size, 1))?
     defer Driver.release(code)
-    put<u32>(code, MESH_SHADERS)
+    put<u32>(code, words)
     let info = g.z.start(16)
     g.z.u32(0); g.z.u64(size); g.z.u64(code)
-    let shader = g.make(g.find(c"vkCreateShaderModule")?, info)?
-    defer { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyShaderModule"), g.device, shader, 0) }
-    let corners: [std.ffi.CStr; 5] = [c"mesh_vs", c"edge_vs", c"crowd_vs", c"crowd_edge_vs", c"crowd_vs"]
-    let paint: [std.ffi.CStr; 5] = [c"mesh_fs", c"edge_fs", c"crowd_fs", c"edge_fs", c"crowd_fs"]
+    g.make(g.find(c"vkCreateShaderModule")?, info)?
+}
+fn Gpu.drop_shader(g: Gpu, shader: u64) needs { Driver } { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyShaderModule"), g.device, shader, 0) }
+
+enum Mix { Replace, Over, Add }
+/// What a pipeline of the 3D pass is made of. With `only_depth` it draws no colour, and an empty `paint` leaves out nothing. `inputs` is 0 for a whole picture, 1 for a mesh and 2 for a crowd of them.
+struct Recipe { shader: u64, corner: std.ffi.CStr, paint: std.ffi.CStr, inputs: u32, cull: u32 = 0, samples: u32 = 1, mix: Mix = .Replace, layout: u64, pass: u64, only_depth: bool = false }
+
+fn Gpu.pipeline(mut g: Gpu, r: Recipe) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
     let used = g.z.used
-    for kind in 0..5u64 {
-        if g.stage.active.pipelines[kind] != 0 { continue }
-        g.z.used = used
-        let stages = g.z.start(18)
-        g.z.u32(0); g.z.u32(1); g.z.u64(shader); g.z.u64(corners[kind].as_ptr()); g.z.u64(0)
-        let _ = g.z.start(18)
-        g.z.u32(0); g.z.u32(0x10); g.z.u64(shader); g.z.u64(paint[kind].as_ptr()); g.z.u64(0)
-        let row = g.z.many([0, std.mem.size_of<gfx.MeshPoint>().to_u32(), 0, 1, 4, 1])
-        let parts = g.z.many([0, 0, 106, 0, 1, 0, 106, 12, 2, 0, 103, 24, 3, 0, 100, 32, 4, 0, 100, 36, 5, 0, 109, 40, 6, 0, 109, 56, 7, 1, 98, 0])
-        let more: u32 = if kind < 2 { 0 } else { 1 }
-        let input = g.z.start(19)
-        g.z.u32(0); g.z.u32(1 + more); g.z.u64(row); g.z.u32(7 + more); g.z.u64(parts)
-        let shape = g.z.start(20)
-        for v in [0u32, 3, 0] { g.z.u32(v) }
-        let port = g.z.start(22)
-        g.z.u32(0); g.z.u32(1); g.z.u64(0); g.z.u32(1); g.z.u64(0)
-        // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
-        let raster = g.z.start(23)
-        for v in [0u32, 0, 0, 0, if kind == 4 { 2 } else { (kind % 2).to_u32() }, 0, 0, 0, 0, 0, bits(1.0)] { g.z.u32(v) }
-        let samples = g.z.start(24)
-        for v in [0u32, g.stage.samples, 0, 0] { g.z.u32(v) }
-        g.z.u64(0); g.z.u32(0); g.z.u32(0)
-        let depth = g.z.start(25)
-        for v in [0u32, 1, 1, 1, 0, 0] { g.z.u32(v) }
-        for _ in 0..16u64 { g.z.u32(0) }
-        let mix = g.z.many([0, 0, 0, 0, 0, 0, 0, 15])
-        let blend = g.z.start(26)
-        for v in [0u32, 0, 0, 1] { g.z.u32(v) }
-        g.z.u64(mix)
-        for _ in 0..4u64 { g.z.u32(0) }
-        let later = g.z.many([0, 1])
-        let moving = g.z.start(27)
-        g.z.u32(0); g.z.u32(2); g.z.u64(later)
-        let info = g.z.start(28)
-        g.z.u32(0); g.z.u32(2)
-        for p in [stages, input, shape, 0, port, raster, samples, depth, blend, moving, g.stage.layout, g.stage.active.passes[0]] { g.z.u64(p) }
-        g.z.u32(0); g.z.u64(0); g.z.u32(0xffff_ffff)
-        let out = g.z.zeros(8)
-        good(call(make, g.device, 0, 1, info, 0, out))?
-        g.stage.active.pipelines[kind] = need(peek64(out))?
+    let stages = g.z.start(18)
+    g.z.u32(0); g.z.u32(1); g.z.u64(r.shader); g.z.u64(r.corner.as_ptr()); g.z.u64(0)
+    let _ = g.z.start(18)
+    g.z.u32(0); g.z.u32(0x10); g.z.u64(r.shader); g.z.u64(r.paint.as_ptr()); g.z.u64(0)
+    let row = g.z.many([0, std.mem.size_of<gfx.MeshPoint>().to_u32(), 0, 1, 4, 1])
+    let parts = g.z.many([0, 0, 106, 0, 1, 0, 106, 12, 2, 0, 103, 24, 3, 0, 100, 32, 4, 0, 100, 36, 5, 0, 109, 40, 6, 0, 109, 56, 7, 1, 98, 0])
+    let input = g.z.start(19)
+    g.z.u32(0); g.z.u32(r.inputs); g.z.u64(row); g.z.u32(if r.inputs == 0 { 0 } else { 6 + r.inputs }); g.z.u64(parts)
+    let shape = g.z.start(20)
+    for v in [0u32, 3, 0] { g.z.u32(v) }
+    let port = g.z.start(22)
+    g.z.u32(0); g.z.u32(1); g.z.u64(0); g.z.u32(1); g.z.u64(0)
+    let raster = g.z.start(23)
+    for v in [0u32, 0, 0, 0, r.cull, 0, if r.only_depth { 1 } else { 0 }, if r.only_depth { bits(1.5) } else { 0 }, 0, if r.only_depth { bits(2.0) } else { 0 }, bits(1.0)] { g.z.u32(v) }
+    let samples = g.z.start(24)
+    for v in [0u32, r.samples, 0, 0] { g.z.u32(v) }
+    g.z.u64(0); g.z.u32(0); g.z.u32(0)
+    let depth = g.z.start(25)
+    // What lets things through must not hide what is behind it.
+    for v in [0u32, 1, if r.mix is .Replace { 1 } else { 0 }, 1, 0, 0] { g.z.u32(v) }
+    for _ in 0..16u64 { g.z.u32(0) }
+    let mix = g.z.many(match r.mix { .Replace => [0u32, 0, 0, 0, 0, 0, 0, 15], .Over => [1, 6, 7, 0, 1, 7, 0, 15], .Add => [1, 1, 1, 0, 1, 1, 0, 15] })
+    let blend = g.z.start(26)
+    for v in [0u32, 0, 0, if r.only_depth { 0 } else { 1 }] { g.z.u32(v) }
+    g.z.u64(mix)
+    for _ in 0..4u64 { g.z.u32(0) }
+    let later = g.z.many([0, 1])
+    let moving = g.z.start(27)
+    g.z.u32(0); g.z.u32(2); g.z.u64(later)
+    let info = g.z.start(28)
+    g.z.u32(0); g.z.u32(if r.only_depth && r.paint.len() == 0 { 1 } else { 2 })
+    for p in [stages, input, shape, 0, port, raster, samples, if r.inputs == 0 { 0 } else { depth }, blend, moving, r.layout, r.pass] { g.z.u64(p) }
+    g.z.u32(0); g.z.u64(0); g.z.u32(0xffff_ffff)
+    let out = g.z.zeros(8)
+    good(call(g.find(c"vkCreateGraphicsPipelines")?, g.device, 0, 1, info, 0, out))?
+    let made = need(peek64(out))?
+    g.z.used = used
+    made
+}
+
+fn Gpu.make_mesh_pipelines(mut g: Gpu) needs { std.Unsafe, Driver } fails { Trouble } {
+    let shader = g.shader(MESH_SHADERS)?
+    defer g.drop_shader(shader)
+    let corners: [std.ffi.CStr; 11] = [c"mesh_vs", c"edge_vs", c"crowd_vs", c"crowd_edge_vs", c"crowd_vs", c"mesh_vs", c"mesh_vs", c"mesh_vs", c"mesh_vs", c"mesh_vs", c"mesh_vs"]
+    let paint: [std.ffi.CStr; 11] = [c"mesh_fs", c"edge_fs", c"crowd_fs", c"edge_fs", c"crowd_fs", c"surface_fs", c"glass_fs", c"wet_fs", c"patch_fs", c"surface_sun_fs", c"mesh_sun_fs"]
+    // The outline is the inside of a slightly larger shell, so it drops the faces towards the viewer.
+    let culls: [u32; 11] = [0, 1, 0, 1, 2, 0, 0, 0, 0, 0, 0]
+    let own = g.stage.kind
+    for i in 0..11u64 {
+        if g.stage.rasters[own].pipelines[i] != 0 { continue }
+        let made = g.pipeline(Recipe {
+            shader, corner: corners[i], paint: paint[i], inputs: if i > 1 && i < 5 { 2 } else { 1 }, cull: culls[i], samples: g.stage.samples
+            mix: if i == 6 || i == 8 { .Over } else { .Replace }, layout: g.stage.layout, pass: g.stage.rasters[own].passes[0]
+        })?
+        g.stage.rasters[own].pipelines[i] = made
     }
 }
 
 fn Gpu.drop_view(mut g: Gpu) needs { std.Unsafe, Driver } {
     if g.stage.frame != 0 { let _ = call(g.f.drop_frame, g.device, g.stage.frame, 0) }
-    for p in [g.stage.color, g.stage.depth, g.pictures[gfx.SCENE]] { if p.image != 0 { g.drop_picture(p) } }
+    if g.stage.shown_frame != 0 { let _ = call(g.f.drop_frame, g.device, g.stage.shown_frame, 0) }
+    for i in 0..g.stage.halves.len() { let one = g.stage.halves[i]; g.drop_half(one) }
+    let mirror = g.stage.mirror
+    g.drop_half(mirror)
+    for p in [g.stage.lit, g.stage.mirror_color, g.stage.mirror_depth, g.stage.color, g.stage.depth, g.pictures[gfx.SCENE]] { if p.image != 0 { g.drop_picture(p) } }
     if g.stage.deep.buffer != 0 { g.drop_block(g.stage.deep) }
     g.stage.deep = Block {}
     g.stage.frame = 0
+    g.stage.shown_frame = 0
+    g.stage.halves.clear()
+    g.stage.mirror = Half {}
+    g.stage.lit = Picture {}
+    g.stage.mirror_color = Picture {}
+    g.stage.mirror_depth = Picture {}
     g.stage.color = Picture {}
     g.stage.depth = Picture {}
     g.pictures[gfx.SCENE] = Picture {}
@@ -217,11 +316,14 @@ fn Gpu.drop_view(mut g: Gpu) needs { std.Unsafe, Driver } {
     g.stage.h = 0
 }
 
-fn Gpu.fit_stage(mut g: Gpu, w: u32, h: u32) needs { std.Unsafe, Driver } fails { Trouble } {
-    if g.stage.frame != 0 && g.pictures[gfx.SCENE].image != 0 && g.stage.w == w && g.stage.h == h { return }
+fn Gpu.fit_stage(mut g: Gpu, w: u32, h: u32, mirrors: bool) needs { std.Unsafe, Driver } fails { Trouble } {
+    if g.stage.frame != 0 && g.pictures[gfx.SCENE].image != 0 && g.stage.w == w && g.stage.h == h {
+        if mirrors && g.stage.mirror.frame == 0 { g.fit_mirror(w, h)? }
+        return
+    }
     g.drop_view()
     let direct = g.stage.samples == 1
-    if !direct { g.stage.color = g.picture(RGBA, w, h, 0x10, g.stage.samples)? }
+    if !direct { g.stage.color = g.picture(if g.stage.blooms { BRIGHT } else { RGBA }, w, h, 0x10, g.stage.samples)? }
     g.stage.depth = g.picture(DEPTH, w, h, 0x24, g.stage.samples, 2)?
     let (wide, high, all) = (w.to_u64(), h.to_u64(), 0u64)
     while wide > 1 || high > 1 || all == 0 { wide = (wide + 1) / 2; high = (high + 1) / 2; all += wide * high }
@@ -229,13 +331,39 @@ fn Gpu.fit_stage(mut g: Gpu, w: u32, h: u32) needs { std.Unsafe, Driver } fails 
     let shown = g.picture(RGBA, w, h, 0x14)?
     g.pictures[gfx.SCENE] = shown
     g.pictures[gfx.SCENE].set = g.picture_set(shown.view)?
-    let list = g.z.list([if direct { shown.view } else { g.stage.color.view }, g.stage.depth.view, shown.view])
-    let info = g.z.start(37)
-    g.z.u32(0); g.z.u64(g.stage.active.passes[0]); g.z.u32(if direct { 2 } else { 3 }); g.z.u64(list); g.z.u32(w); g.z.u32(h); g.z.u32(1)
-    g.stage.frame = g.make(g.f.frame, info)?
+    let end = shown.view
+    if g.stage.blooms {
+        let lit = g.picture(BRIGHT, w, h, 0x14)?
+        g.stage.lit = lit
+        g.stage.lit.set = g.picture_set(lit.view)?
+        end = lit.view
+        g.fit_spread(w, h)?
+        g.stage.shown_frame = g.frame(g.stage.spread.passes[2], [shown.view], w, h)?
+    }
+    g.stage.frame = g.scene_frame(g.stage.color.view, g.stage.depth.view, end, w, h)?
+    if mirrors { g.fit_mirror(w, h)? }
     g.stage.w = w
     g.stage.h = h
     g.z.used = 0
+}
+
+fn Gpu.frame(mut g: Gpu, pass: u64, views: [u64], w: u32, h: u32) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
+    let list = g.z.list(views)
+    let info = g.z.start(37)
+    g.z.u32(0); g.z.u64(pass); g.z.u32(views.len().to_u32()); g.z.u64(list); g.z.u32(w); g.z.u32(h); g.z.u32(1)
+    g.make(g.f.frame, info)?
+}
+/// At one sample there is no `color`, and the pass draws on `end` itself.
+fn Gpu.scene_frame(mut g: Gpu, color: u64, depth: u64, end: u64, w: u32, h: u32) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
+    let pass = g.stage.rasters[g.stage.kind].passes[0]
+    if g.stage.samples == 1 { g.frame(pass, [end, depth], w, h)? } else { g.frame(pass, [color, depth, end], w, h)? }
+}
+fn Gpu.fit_mirror(mut g: Gpu, w: u32, h: u32) needs { std.Unsafe, Driver } fails { Trouble } {
+    let (wide, high) = (std.num.max(w / 2, 1), std.num.max(h / 2, 1))
+    if g.stage.mirror_color.image == 0 && g.stage.samples > 1 { g.stage.mirror_color = g.picture(BRIGHT, wide, high, 0x10, g.stage.samples)? }
+    if g.stage.mirror_depth.image == 0 { g.stage.mirror_depth = g.picture(DEPTH, wide, high, 0x20, g.stage.samples, 2)? }
+    if g.stage.mirror.picture.image == 0 { g.stage.mirror = g.half(wide, high)? }
+    g.stage.mirror.frame = g.scene_frame(g.stage.mirror_color.view, g.stage.mirror_depth.view, g.stage.mirror.picture.view, wide, high)?
 }
 
 fn Gpu.picture_or_white(g: Gpu, slot: Option<u64>) -> u64 {
@@ -246,16 +374,25 @@ fn Gpu.picture_or_white(g: Gpu, slot: Option<u64>) -> u64 {
 fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
     g.samples = g.stage.samples
     let base = g.stage.lists.at
-    put<f32>(base, s.view_proj)
-    put<f32>(base + 64, s.sun)
+    put<f32>(base, s.block(s.view_proj))
+    put<f32>(base + AT_MIRROR, s.block(s.mirrored()))
     for i in 0..s.draws.len() { put<gfx.MeshInst>(base + AT_DRAWS + i * DRAW_STEP, [s.draws[i].inst]) }
     put<f32>(base + AT_POSES, s.joints())
-    if !g.stage.shapes.is_empty() {
+    if !g.skip_report && !g.stage.shapes.is_empty() {
         let (calls, triangles) = s.mesh_work { i => g.stage.shapes[i].count }
         g.stage.calls = calls
         g.stage.triangles = triangles
     }
     g.send_crowds(s)
+    g.draw_shade(s)
+    if g.mirrors(s) {
+        let (frame, w, h) = (g.stage.mirror.frame, g.stage.mirror.w, g.stage.mirror.h)
+        g.enter_scene(0, frame, w, h, s.background)
+        g.draw_models(s, .Mirror)
+        let _ = call(g.f.end_pass, g.commands)
+        g.mark("Mirror")
+    }
+    defer if g.stage.blooms { g.draw_spread(s) }
     if !g.hides(s) {
         g.pick_crowds(s, 2)
         g.mark("Picking")
@@ -269,69 +406,113 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
     g.sum_depth(s.w, s.h)
     g.mark("Depth")
     g.pick_crowds(s, 1)
+    g.hide_meshes()
     g.mark("Picking what was hidden")
     g.draw_pass(s, 2)
 }
 
-/// One of `Stage.passes`. The last only adds to the crowds.
-fn Gpu.draw_pass(mut g: Gpu, s: gfx.Scene, which: u64) needs { std.Unsafe, Driver } {
+fn Gpu.mirrors(g: Gpu, s: gfx.Scene) -> bool { g.stage.blooms && s.mirrors() }
+
+/// Begins one of `Raster.passes` on a frame of this size.
+fn Gpu.enter_scene(mut g: Gpu, which: u64, frame: u64, w: u32, h: u32, c: [f32; 4]) needs { std.Unsafe, Driver } {
+    let pass = g.stage.rasters[g.stage.kind].passes[which]
+    g.enter_whole(pass, frame, w, h, c)
+}
+fn Gpu.enter_whole(mut g: Gpu, pass: u64, frame: u64, w: u32, h: u32, c: [f32; 4]) needs { std.Unsafe, Driver } {
     let used = g.z.used
-    let c = s.background
     let clear = g.z.many([bits(c[0]), bits(c[1]), bits(c[2]), bits(c[3]), bits(1.0), 0, 0, 0])
     let info = g.z.start(43)
-    g.z.u64(g.stage.active.passes[which]); g.z.u64(g.stage.frame)
-    for v in [0u32, 0, s.w, s.h, 2] { g.z.u32(v) }
+    g.z.u64(pass); g.z.u64(frame)
+    for v in [0u32, 0, w, h, 2] { g.z.u32(v) }
     g.z.u64(clear)
     let _ = call(g.f.begin_pass, g.commands, info, 0)
-    let view = g.z.many([0, bits(s.h.to_f32()), bits(s.w.to_f32()), bits(-s.h.to_f32()), 0, bits(1.0)])
+    let view = g.z.many([0, bits(h.to_f32()), bits(w.to_f32()), bits(-h.to_f32()), 0, bits(1.0)])
     let _ = call(g.f.view_port, g.commands, 0, 1, view)
-    let crop = g.z.many([0, 0, s.w, s.h])
+    let crop = g.z.many([0, 0, w, h])
     let _ = call(g.f.crop, g.commands, 0, 1, crop)
-    let hand = g.z.zeros(24)
+    g.z.used = used
+}
+
+/// `Late` are the meshes that weren't seen last frame and show in this one.
+enum Part { Models, Late, Outlines, Glass, Mirror }
+/// Draws the models that belong in a part, in the order given.
+fn Gpu.draw_models(mut g: Gpu, s: gfx.Scene, part: Part) needs { std.Unsafe, Driver } {
+    if g.stage.shapes.is_empty() { return }
+    let used = g.z.used
+    let hand = g.z.zeros(32)
     let buffer = g.z.zeros(8)
     let start = g.z.zeros(8)
     let offset = g.z.zeros(8)
+    let mirrors = g.mirrors(s)
+    let set = if part is .Mirror { g.stage.mirror_set } else { g.stage.set }
+    let last = 99u64
+    let held: Option<u64> = .None
+    for i in 0..s.draws.len() {
+        let d = s.draws[i]
+        let shape = g.stage.shapes[d.mesh]
+        if shape.count == 0 { continue }
+        if part is .Outlines { if !d.outlined { continue } } else if d.look.is_blended() != (part is .Glass) { continue }
+        let asked: Option<u64> = if g.stage.hiding.asks && (part is .Models || part is .Late) { g.stage.hiding.places[i] } else { .None }
+        if part is .Late && asked.is_none() || part is .Models && asked.is_some() && !g.stage.hiding.was_seen[i] { continue }
+        if part is .Late && g.stage.hiding.was_seen[i] { continue }
+        // Nothing wet shows in the mirror, which lies in it.
+        if part is .Mirror && d.look == .Wet { continue }
+        let wet = d.look == .Wet && mirrors
+        let which: u64 = if part is .Outlines { 1 } else { match d.look { .Toon => 0, .Surface => 5, .Glass => 6, .Wet => if wet { 7 } else { 5 }, .Patch => 8 } }
+        if !(part is .Outlines) && s.is_shaded(d) { which = if d.look == .Toon { 10 } else { 9 } }
+        if which != last { let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.rasters[g.stage.kind].pipelines[which]) }
+        last = which
+        put<u64>(hand, [set, g.picture_or_white(d.picture), if wet { g.stage.mirror.picture.set } else { g.picture_or_white(d.second()) }, g.picture_or_white(d.light_picture)])
+        put<u32>(offset, [(i * DRAW_STEP).to_u32(), (d.block() * gfx.POSE_BYTES).to_u32()])
+        let _ = call(g.f.use_sets, g.commands, 0, g.stage.layout, 0, 4, hand, 2, offset)
+        if held != .Some(shape.shelf) {
+            held = .Some(shape.shelf)
+            let shelf = g.stage.shelves[shape.shelf].block.buffer
+            put<u64>(buffer, [shelf])
+            let _ = call(g.stage.f.vertices, g.commands, 0, 1, buffer, start)
+            let _ = call(g.stage.f.indices, g.commands, shelf, 0, 1)
+        }
+        if part is .Late { let _ = call(g.stage.c.draw, g.commands, g.stage.hiding.calls.buffer, (asked ?? 0) * CALL, 1, 0) }
+        else { let _ = call(g.stage.f.draw, g.commands, shape.count, 1, shape.indices_at / 4, shape.at / POINT, 0) }
+    }
+    g.z.used = used
+}
+
+/// One of `Raster.passes`. The last only adds what the first left out, and the glass comes after everything.
+fn Gpu.draw_pass(mut g: Gpu, s: gfx.Scene, which: u64) needs { std.Unsafe, Driver } {
+    let frame = g.stage.frame
+    g.enter_scene(which, frame, s.w, s.h, s.background)
     if !g.stage.shapes.is_empty() {
         for kind in 0..2u64 {
-            let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.active.pipelines[kind])
-            for i in 0..if which == 2 { 0 } else { s.draws.len() } {
-                let d = s.draws[i]
-                let shape = g.stage.shapes[d.mesh]
-                if shape.count == 0 || kind == 1 && !d.outlined { continue }
-                put<u64>(hand, [g.stage.set, g.picture_or_white(d.picture), g.picture_or_white(d.shade_picture)])
-                put<u64>(buffer, [shape.block.buffer])
-                put<u32>(offset, [(i * DRAW_STEP).to_u32(), (d.block() * gfx.POSE_BYTES).to_u32()])
-                let _ = call(g.f.use_sets, g.commands, 0, g.stage.layout, 0, 3, hand, 2, offset)
-                let _ = call(g.stage.f.vertices, g.commands, 0, 1, buffer, start)
-                let _ = call(g.stage.f.indices, g.commands, shape.block.buffer, shape.indices_at, 1)
-                let _ = call(g.stage.f.draw, g.commands, shape.count, 1, 0, 0, 0)
+            if which != 2 {
+                g.draw_models(s, if kind == 0 { .Models } else { .Outlines })
+                g.mark(if kind == 0 { "Models" } else { "Model outlines" })
             }
-            if which != 2 { g.mark(if kind == 0 { "Models" } else { "Model outlines" }) }
+            if which == 2 && kind == 0 && g.stage.hiding.asks { g.draw_models(s, .Late); g.mark("Models that came into view") }
             g.draw_crowds(s, kind)
             if !s.crowds.is_empty() { g.mark(if kind == 0 { "Crowds" } else { "Crowd outlines" }) }
         }
+        if which != 1 && s.draws.any({ d => d.look.is_blended() }) { g.draw_models(s, .Glass); g.mark("Glass") }
     }
     let _ = call(g.f.end_pass, g.commands)
     g.mark("Finishing")
-    g.z.used = used
 }
 
 fn Gpu.drop_stage(mut g: Gpu) needs { std.Unsafe, Driver } {
     if !g.pictures.is_empty() { g.drop_view() }
     if g.stage.white.image != 0 { g.drop_picture(g.stage.white) }
-    for i in 0..g.stage.shapes.len() { let s = g.stage.shapes[i]; if s.count != 0 { g.drop_block(s.block) } }
+    for i in 0..g.stage.shelves.len() { g.drop_block(g.stage.shelves[i].block) }
     for i in 0..g.stage.crowds.len() { g.drop_crowd(i) }
     for v in g.stage.pickers { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipeline"), g.device, v, 0) } }
     for v in [g.stage.pick_layout, g.stage.level_layout] { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipelineLayout"), g.device, v, 0) } }
     for v in [g.stage.pick_set, g.stage.level_set] { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyDescriptorSetLayout"), g.device, v, 0) } }
     if g.stage.counted.buffer != 0 { g.drop_block(g.stage.counted) }
+    g.drop_hiding()
+    g.drop_shade()
     if g.stage.lists.buffer != 0 { g.drop_block(g.stage.lists) }
-    for pipelines in [g.stage.active.pipelines, g.stage.other.pipelines] {
-        for v in pipelines { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipeline"), g.device, v, 0) } }
-    }
+    g.drop_spread()
+    for one in g.stage.rasters { for v in one.pipelines { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipeline"), g.device, v, 0) } } }
     if g.stage.layout != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyPipelineLayout"), g.device, g.stage.layout, 0) }
     if g.stage.set_layout != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyDescriptorSetLayout"), g.device, g.stage.set_layout, 0) }
-    for passes in [g.stage.active.passes, g.stage.other.passes] {
-        for v in passes { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyRenderPass"), g.device, v, 0) } }
-    }
+    for one in g.stage.rasters { for v in one.passes { if v != 0 { let _ = call(Driver.find(g.find, g.instance, c"vkDestroyRenderPass"), g.device, v, 0) } } }
 }

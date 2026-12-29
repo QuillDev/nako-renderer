@@ -1,0 +1,69 @@
+/// Pictures in 4 by 4 blocks, which graphics cards read without unpacking.
+namespace paint
+
+/// `Bc1` takes 8 bytes a block and `Bc3` 16, with smoother see-through parts.
+@derive(Copy, Eq, Show)
+pub enum Packing { Bc1, Bc3 }
+pub fn Packing.block(p: Packing) -> u64 { match p { .Bc1 => 8, .Bc3 => 16 } }
+
+/// The bytes of one copy this size.
+pub fn Packing.bytes(p: Packing, w: u64, h: u64) -> u64 { ((w + 3) / 4) * ((h + 3) / 4) * p.block() }
+/// The bytes of a picture with this many copies, each half as big as the one before.
+pub fn Packing.all_bytes(p: Packing, w: u64, h: u64, copies: u64) -> u64 {
+    let (n, x, y) = (0u64, w, h)
+    for _ in 0..copies { n += p.bytes(x, y); x = std.num.max(x / 2, 1); y = std.num.max(y / 2, 1) }
+    n
+}
+
+/// Whether the bytes are as many as its size needs.
+pub fn Bitmap.is_whole(b: Bitmap) -> bool {
+    if b.w == 0 || b.h == 0 || b.w > 16_384 || b.h > 16_384 { return false }
+    if b.packing is .Some(p) { b.copies > 0 && b.copies < 16 && b.px.len() == p.all_bytes(b.w, b.h, b.copies) } else { b.px.len() == b.w * b.h * 4 }
+}
+
+fn wide(c: u32) -> [u32; 3] { let (r, g, b) = (c >> 11, (c >> 5) & 63, c & 31); [(r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)] }
+fn two(px: [u8], at: u64) -> u32 { px[at].to_u32() | (px[at + 1].to_u32() << 8) }
+
+/// One pixel of the biggest copy: red, green, blue and how solid it is.
+pub fn Bitmap.at(b: Bitmap, x: u64, y: u64) -> [u8; 4] {
+    let .Some(p) = b.packing else { let i = (y * b.w + x) * 4; return [b.px[i], b.px[i + 1], b.px[i + 2], b.px[i + 3]] }
+    let start = (y / 4 * ((b.w + 3) / 4) + x / 4) * p.block()
+    let k = y % 4 * 4 + x % 4
+    let from = if p == .Bc3 { start + 8 } else { start }
+    let (c0, c1) = (two(b.px, from), two(b.px, from + 2))
+    let pick = (b.px[from + 4 + k / 4].to_u32() >> (k % 4 * 2).to_u32()) & 3
+    let (one, other) = (wide(c0), wide(c1))
+    let out: [u8; 4] = [0, 0, 0, 255]
+    let is_cut = p == .Bc1 && c0 <= c1
+    for c in 0..3u64 {
+        out[c] = (match pick { 0 => one[c], 1 => other[c], 2 => if is_cut { (one[c] + other[c]) / 2 } else { (one[c] * 2 + other[c]) / 3 }, _ => if is_cut { 0 } else { (one[c] + other[c] * 2) / 3 } }).to_u8()
+    }
+    if is_cut && pick == 3 { out[3] = 0 }
+    if p == .Bc3 {
+        let (a0, a1) = (b.px[start].to_u32(), b.px[start + 1].to_u32())
+        let all = 0u64
+        for i in 0..6u64 { all = all | (b.px[start + 2 + i].to_u64() << (i * 8).to_u32()) }
+        let n = ((all >> (k * 3).to_u32()) & 7).to_u32()
+        out[3] = (if n == 0 { a0 } else if n == 1 { a1 } else if a0 > a1 { (a0 * (8 - n) + a1 * (n - 1)) / 7 } else if n == 6 { 0 } else if n == 7 { 255 } else { (a0 * (6 - n) + a1 * (n - 1)) / 5 }).to_u8()
+    }
+    out
+}
+
+/// The biggest copy as plain pixels, for a renderer that can't read blocks.
+pub fn Bitmap.unpacked(b: Bitmap) -> Bitmap {
+    let px: Vec<u8> = Vec.with_capacity(b.w * b.h * 4)
+    for y in 0..b.h { for x in 0..b.w { for v in b.at(x, y) { px.push(v) } } }
+    Bitmap { w: b.w, h: b.h, px: move px }
+}
+
+fn word(d: [u8], at: u64) -> u64 { two(d, at).to_u64() | (two(d, at + 2).to_u64() << 16) }
+/// Reads a DDS file with `Bc1` or `Bc3` blocks. Nothing for any other.
+pub fn read_dds(d: [u8]) -> Option<Bitmap> {
+    if d.len() < 128 || word(d, 0) != 0x2053_4444 { return .None }
+    let packing: Packing = match word(d, 84) { 0x3154_5844 => .Bc1, 0x3554_5844 => .Bc3, _ => return .None }
+    let (w, h, copies) = (word(d, 16), word(d, 12), std.num.max(word(d, 28), 1))
+    if w == 0 || h == 0 || w > 16_384 || h > 16_384 || copies > 15 { return .None }
+    let size = packing.all_bytes(w, h, copies)
+    if d.len() < 128 + size { return .None }
+    .Some(Bitmap { w, h, px: d[128..128 + size].to_vec(), packing: .Some(packing), copies })
+}

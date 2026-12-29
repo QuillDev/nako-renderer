@@ -5,9 +5,15 @@ struct Region { origin: Origin, size: Size }
 @repr(C) @derive(Copy)
 struct Clear { red: f64, green: f64, blue: f64, alpha: f64 }
 
+@repr(C) @derive(Copy)
+struct Viewport { x: f64, y: f64, width: f64, height: f64, near: f64 = 0.0, far: f64 = 1.0 }
+
 const BGRA_SRGB: u64 = 81
+/// Room for light brighter than 1.
+const BRIGHT: u64 = 115
 const RGBA_SRGB: u64 = 71
 const R8: u64 = 10
+const SOURCE_ALPHA: u64 = 4
 const ONE_MINUS_SOURCE_ALPHA: u64 = 5
 const ONE_MINUS_SOURCE1_ALPHA: u64 = 18
 const ATLAS_SLOT: u64 = gfx.PICTURES + gfx.OUTSIDE
@@ -87,14 +93,22 @@ fn Draw.prepare(mut d: Draw, device: Object, frame: gfx.Frame) -> bool needs { M
 
 /// Never overwrite a texture referenced by a command still in flight.
 /// A committed command buffer retains the old one until it completes.
-fn Draw.replace(mut d: Draw, device: Object, slot: u64, w: u64, h: u64, data: [u8]) -> bool needs { Metal } {
+/// A `fine` picture gets every smaller copy too.
+fn Draw.replace(mut d: Draw, device: Object, slot: u64, w: u64, h: u64, data: [u8], fine: bool = false) -> bool needs { Metal } {
     let next: Option<Object> = .None
     if !data.is_empty() {
         let mask = slot == ATLAS_SLOT
-        let desc = Metal.two_d(Metal.texture_desc(), if mask { R8 } else { RGBA_SRGB }, w, h, 0)
+        let desc = Metal.two_d(Metal.texture_desc(), if mask { R8 } else { RGBA_SRGB }, w, h, if fine { 1 } else { 0 })
         let tex = Metal.allocate(device, desc) ?? return false
         let area = Region { origin: Origin {}, size: Size { width: w, height: h, depth: 1 } }
         Metal.replace(tex, area, 0, data, if mask { w } else { w * 4 })
+        if fine {
+            let own = paint.Bitmap { w, h, px: data.to_vec() }
+            for k in 1..gfx.copies(w, h).to_u64() {
+                own = gfx.smaller(own)
+                Metal.replace(tex, Region { origin: Origin {}, size: Size { width: own.w, height: own.h, depth: 1 } }, k, own.px, own.w * 4)
+            }
+        }
         next = .Some(tex)
     }
     if d.textures.is_empty() { d.textures = Vec.filled(ATLAS_SLOT + 1, .None) }
@@ -130,7 +144,8 @@ fn Presenter.begin(mut p: Presenter, f: gfx.Frame, w: u32, h: u32) -> bool needs
     p.open.pool = .Some(Metal.pool())
     errdefer p.stop()
     if p.draw.disabled || !p.draw.prepare(p.device, f) { p.draw.disabled = true; fail gfx.Lost {} }
-    if !p.uploads[p.next].begin(mut p.last, p.detailed) { fail gfx.Lost {} }
+    if !p.uploads[p.next].begin(mut p.last, p.detailed && !f.skip_report) { fail gfx.Lost {} }
+    p.uploads[p.next].work.skip_report = f.skip_report
     if p.layer.is_some() {
         let .Some((drawable, texture)) = p.acquire(w, h) else { p.stop(); return false }
         p.open.drawable = .Some(drawable)
@@ -153,10 +168,12 @@ fn Presenter.begin(mut p: Presenter, f: gfx.Frame, w: u32, h: u32) -> bool needs
 
 fn Presenter.scene(mut p: Presenter, s: gfx.Scene) needs { Metal } fails { gfx.Lost } {
     errdefer p.stop()
-    let (calls, triangles) = s.mesh_work { i => if p.draw.stage.shapes.is_empty() { 0 } else if p.draw.stage.shapes[i] is .Some(shape) { shape.count } else { 0 } }
-    p.uploads[p.next].work.calls = calls
-    p.uploads[p.next].work.triangles = triangles
-    p.uploads[p.next].work.samples = p.draw.stage.samples.to_u32()
+    if !p.uploads[p.next].work.skip_report {
+        let (calls, triangles) = s.mesh_work { i => if p.draw.stage.shapes.is_empty() { 0 } else if p.draw.stage.shapes[i] is .Some(shape) { shape.count } else { 0 } }
+        p.uploads[p.next].work.calls = calls
+        p.uploads[p.next].work.triangles = triangles
+        p.uploads[p.next].work.samples = p.draw.stage.samples.to_u32()
+    }
     let commands = p.open.commands ?? fail gfx.Lost {}
     if p.draw.textures.is_empty() {
         if !p.draw.stage.encode(p.device, p.queue, commands, mut p.uploads[p.next].work, s, Vec.filled<Option<Object>>(ATLAS_SLOT + 1, .None)) { fail gfx.Lost {} }

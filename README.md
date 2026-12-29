@@ -36,7 +36,11 @@ fn run() needs { gfx.Driver } {
 
 For measurements, `renderer.wait()` returns `Complete` when every submitted frame has finished, or `Lost` if the renderer needs replacing. On WebGPU it can return `Pending`: yield to the browser before checking again. Being ready to accept another frame does not mean the previous one finished.
 
-Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but prefers a high-performance card on Vulkan and Metal. Browser drivers keep the adapter the page opened. After a successful present, `renderer.readback(mut out)` returns `Ready(n)` for `n` bytes of tightly packed BGRA, top row first, or `Unavailable` for a short buffer or no readable frame. On `Pending`, yield to the browser and retry before presenting again. Frame completion and readback completion are separate. For `Target.Canvas`, start the read before returning to the browser. Native windows are not memory targets.
+Use `Target.Memory` for offscreen frames. `Target.Fastest` does the same but prefers a high-performance card on Vulkan and Metal. For windows, `provide { gfx.Driver.Performance }` around the window loop asks for the faster adapter without changing the target. Browser drivers keep the adapter the page opened. After a successful present, `renderer.readback(mut out)` returns `Ready(n)` for `n` bytes of tightly packed BGRA, top row first, or `Unavailable` for a short buffer or no readable frame. On `Pending`, yield to the browser and retry before presenting again. Frame completion and readback completion are separate. For `Target.Canvas`, start the read before returning to the browser. Native windows are not memory targets.
+
+On Vulkan and Metal, `renderer.report()` returns the latest `submitted` frame number and the `completed` frame number for the GPU time and draw counts. Match by number on the same renderer, not by when you read the report. Zero means unknown. Set `Frame.skip_report` when you don't need a result: native drivers skip timing and counting for that frame. The last completed report can still be visible.
+
+Ask for `renderer.report(true)` before drawing to collect details. Vulkan's `Report.waits` times CPU work inside driver calls for the current frame, including setup, resize, waits and submission. Its GPU time includes the final 2D `Composite` pass, but not offscreen readback. With multiple shadow views, the `Shadows` pass breaks down into `Pass.views` in scene order. A full redraw includes setup and clearing in the first view and ending the pass in the last. When some views are reused, only the redrawn ones run a pass. Don't add the views to the total a second time.
 
 ### Pixel artwork
 
@@ -68,6 +72,11 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | `Renderer.report`: card, GPU time and what was drawn | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Names the CPU only |
 | `Report.passes`: GPU time by part | Tested, software driver | Written | Written | Written, with `is_slowed` when passes split | Tested in Chrome, software driver | Not supported |
 | `gfx.Trace`: time by part on the CPU | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Written |
+| `Driver.Performance`: prefer the high-performance adapter | Written | Tested on two laptop GPUs offscreen and in a window | Written | Written | Keeps browser adapter | Not applicable |
+| `Report.waits`: CPU waits for the previous frame, image acquisition and presentation | Tested offscreen for the previous frame, software driver | Tested on a laptop GPU and under Wine | Written | Not reported | Not reported | Not reported |
+| `Report.submitted` and `Report.completed` | Tested offscreen, software driver | Tested on a laptop GPU and under Wine | Written | Written | Not reported | Not reported |
+| `Frame.skip_report` | Written | Tested under Wine, toggling reports | Written | Written | Not applicable | Not applicable |
+| Driver setup and submission times, `Composite` and individual shadow view times | Tested offscreen, software driver | Tested on a laptop GPU and under Wine | Written | Not reported | Not reported | Not reported |
 | `Report.is_rough`: GPU time without a GPU timer | Not needed | Not needed | Not needed | Not needed | Tested in Chrome with the timer hidden, software driver | Not supported |
 | `Driver.available` and `Renderer.pending` | Tested, software driver | Tested under Wine, software driver | Written | Written | Tested in Chrome, software driver | Tested on Linux and under Wine, immediate |
 | `Renderer.wait` | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver, including context loss | Tested on Linux, immediate |
@@ -75,6 +84,16 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | `Renderer.readback` on `Memory` and `Fastest` | Tested, software driver | Tested under Wine, software driver | Written | Written | Tested in Chrome, software driver, also on `Canvas` | Tested on Linux |
 | Skipping what is hidden in a crowd | Tested, software driver | Written | Written | Written, with view-only culling if depth is unavailable | Tested in Chrome, software driver, for boxes with `fills` | Not supported |
 | Leaving out the backs of `closed` crowds | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Draws them |
+| `Surface`, `Glass`, `Wet` and `Patch` looks | Tested, software driver | Written | Written | Tested on an M5 Pro | Tested in Chrome, software driver | Tested on Linux, with `Wet` drawn dry |
+| `bloom` | Tested, software driver | Written | Written | Tested on an M5 Pro | Tested in Chrome, software driver | Not supported |
+| `fine` pictures: smaller copies for far away | Tested, software driver | Written | Written | Tested on an M5 Pro | Tested in Chrome, software driver | Reads the full size only |
+| Edge glow and haze on `Toon` | Tested, software driver | Written | Written | Tested on an M5 Pro | Tested in Chrome, software driver | Tested on Linux |
+| `Scene.lamps` on `Toon` | Tested, software driver | Written | Written | Tested on an M5 Pro | Written | Tested on Linux |
+| `Scene.lamps` on sun-shadowed `Surface` meshes | Tested, software driver | Written | Written | Written | Written | Tested on Linux |
+| `Scene.suns`: shadows from the sun | Tested, software driver | Tested on an RTX 5070 | Written | Tested on an M5 Pro | Tested in Chrome, software driver | Tested on Linux, with coarser shadows |
+| Reuse unchanged sun shadow tiles and limit clears to moving meshes | Tested offscreen, software driver | Tested offscreen on a laptop GPU | Written | Redraws | Redraws | Redraws |
+| Skipping meshes hidden behind others, in scenes of 2048 or more | Tested, software driver | Tested on an RTX 5070 | Written | Draws them | Draws them | Draws them |
+| Pictures in `Bc1` and `Bc3` blocks | Tested, software driver | Tested on an RTX 5070 | Written, unpacked where the card can't read them | Written, unpacked first | Written, unpacked first | Written, unpacked first |
 
 | Browser renderer | WebGPU | Canvas 2D |
 |---|---|---|
@@ -83,14 +102,19 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | `gfx.show`, ordered quads, picture slot zero, glyph mask and scene background | Tested in Chromium, software driver | Tested in Chromium |
 | `transparent`: see-through fills over the page | Tested in Chromium, software driver | Tested in Chromium |
 | 3D meshes, joints, outlines and crowds | Tested in Chrome, software driver, including textured levels of detail | Only a single unskinned mesh tested in Chrome, CPU rasterization |
+| `Scene.suns`: shadows from the sun | Tested in Chrome, software driver | Not written |
+| Reuse unchanged sun shadow tiles and limit clears to moving meshes | Tested in Chrome, software driver | Not supported |
+| `Scene.lamps` on sun-shadowed `Surface` meshes | Written | Written, CPU rasterization |
 | Scenes without `smooth` | Tested in Chrome, software driver | Always rough |
 | Drawing a scene in one pass | Tested in Chrome, software driver; earlier version tested on a Mali-G715 phone | Not supported |
 | Drawing a scene straight on the canvas, where the browser smooths it right | Tested in Chrome, software driver, with direct placement forced | Not supported |
 | Skipping hidden spots when visible geometry outweighs the depth pass | Tested in Chrome, software driver, with dense and sparse crowds | Not supported |
 | `Report.passes`: GPU time by part, and `Report.is_slowed` | Tested in Chrome, software driver; earlier version tested on a Mali-G715 phone | Not supported |
+| `Report.submitted`, `Report.completed`, driver setup and individual shadow view times | Not reported | Not reported |
 | `Driver.available` and `Renderer.pending` | Tested in Chrome, software driver | Tested in Chrome, immediate |
 | `Renderer.wait` | Tested in Chrome, software driver: pending, complete and device loss | Tested in Chrome, immediate |
 | `Renderer.readback` on `Memory`, `Fastest` and `Canvas` | Tested in Chrome, software driver: pending then ready | Tested in Chrome, immediate |
+| `Surface`, `Glass`, `Wet` and `Patch` looks, `bloom`, `fine` pictures, edge glow, haze and `lamps` on `Toon` | Tested in Chrome, software driver | Not written |
 | Opening a lost card again | Tested in Chrome, software driver | Not needed |
 
 </details>

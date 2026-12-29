@@ -36,10 +36,12 @@ pub service Driver {
     /// Whether a renderer is available here, without taking ownership of a target.
     fn available(target: Target) -> bool;
     fn pending(state: u64, token: u64) -> u64;
-    fn open(target: Target) -> u64 fails { Lost };
+    /// Prefer a high-performance adapter when requested, but keep the target and its presentation requirements.
+    fn open(target: Target, fastest: bool) -> u64 fails { Lost };
     fn close(state: u64);
     /// An empty picture or mesh frees its slot.
-    fn picture(state: u64, slot: u64, b: paint.Bitmap) fails { Lost };
+    /// A `fine` one also needs every `smaller` copy.
+    fn picture(state: u64, slot: u64, b: paint.Bitmap, fine: bool) fails { Lost };
     fn mesh(state: u64, slot: u64, m: Mesh) fails { Lost };
     /// Replaces a crowd. An empty one frees its slot.
     fn crowd(state: u64, slot: u64, spots: [Spot]) fails { Lost };
@@ -63,10 +65,16 @@ pub service Driver {
     fn wait(state: u64) -> Completion;
 }
 
+/// Choose a high-performance GPU for this caller, including when a window recovers its device.
+pub layer Driver.Performance: Driver needs { Driver } {
+    fn open(target: Target, _fastest: bool) -> u64 fails { Lost } { Driver.open(target, true)? }
+    ..
+}
+
 /// An open renderer. Use it with the layer that opened it.
 pub linear struct Renderer { priv state: u64, priv fresh: bool = true }
 
-pub fn Renderer.open(target: Target) -> Renderer needs { Driver } fails { Lost } { Renderer { state: Driver.open(target)? } }
+pub fn Renderer.open(target: Target) -> Renderer needs { Driver } fails { Lost } { Renderer { state: Driver.open(target, target is .Fastest)? } }
 pub fn Renderer.close(move r: Renderer) needs { Driver } { let Renderer { state, .. } = r; Driver.close(state) }
 /// Copy the last memory frame in top-down BGRA order, four bytes per pixel, no padding.
 /// Canvas frames must be requested immediately after present, before returning to the browser.
@@ -87,7 +95,7 @@ pub fn Renderer.sync(mut r: Renderer, own: Resources) needs { Driver } fails { L
     let pictures = if r.fresh { own.pictures().len() } else { own.updates().len() }
     for n in 0..pictures {
         let i = if r.fresh { n } else { own.updates()[n] }
-        if !r.fresh || own.pictures()[i].w != 0 { Driver.picture(r.state, i, own.pictures()[i])? }
+        if !r.fresh || own.pictures()[i].w != 0 { Driver.picture(r.state, i, own.pictures()[i], own.is_fine(i))? }
     }
     let meshes = if r.fresh { own.meshes().len() } else { own.mesh_updates().len() }
     for n in 0..meshes {

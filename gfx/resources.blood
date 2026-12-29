@@ -9,6 +9,8 @@ const SLOTS: u64 = PICTURES + OUTSIDE
 /// Keep the CPU copy first. A fresh device never depends on an upload to a lost one.
 pub struct Resources {
     priv pictures: Vec<paint.Bitmap>
+    /// Which pictures also need smaller copies.
+    priv fine: Vec<bool>
     priv updates: Vec<u64> = []
     /// Counts uploads, so a changed picture or letter is drawn again.
     priv versions: Vec<u64>
@@ -26,7 +28,7 @@ pub struct Resources {
 @derive(Copy)
 pub struct CrowdUpdate { crowd: u64, from: u64 = 0, to: u64 = 0, whole: bool = false }
 pub fn Resources.new() -> Resources {
-    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, versions: Vec.filled(SLOTS, 0), edits: Vec.filled(SLOTS, Edit {}), meshes: Vec.from_fn<Mesh>(MESHES) { _ => Mesh {} }, crowds: Vec.from_fn<Vec<Spot>>(CROWDS) { _ => [] } }
+    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, fine: Vec.filled(SLOTS, false), versions: Vec.filled(SLOTS, 0), edits: Vec.filled(SLOTS, Edit {}), meshes: Vec.from_fn<Mesh>(MESHES) { _ => Mesh {} }, crowds: Vec.from_fn<Vec<Spot>>(CROWDS) { _ => [] } }
 }
 fn Resources.mark(mut r: Resources, slot: u64) {
     r.versions[slot] += 1
@@ -39,7 +41,7 @@ priv struct Edit { serial: u64 = 0, bounds: [u64; 4] = [0; 4] }
 /// The source is the complete canvas. Copy only the half-open rectangle, retaining
 /// a complete picture for fresh devices and drivers that upload whole textures.
 pub fn Resources.patch(mut r: Resources, slot: u64, rgba: [u8], w: u64, h: u64, bounds: [u64; 4]) -> bool {
-    if slot >= SLOTS || w != r.pictures[slot].w || h != r.pictures[slot].h || rgba.len() != w * h * 4 { return false }
+    if slot >= SLOTS || r.pictures[slot].packing.is_some() || w != r.pictures[slot].w || h != r.pictures[slot].h || rgba.len() != w * h * 4 { return false }
     let (x, y, right, bottom) = (bounds[0], bounds[1], bounds[2], bounds[3])
     if x >= right || y >= bottom || right > w || bottom > h { return false }
     for row in y..bottom {
@@ -52,13 +54,15 @@ pub fn Resources.patch(mut r: Resources, slot: u64, rgba: [u8], w: u64, h: u64, 
 }
 
 /// Replace a picture, returning its previous contents so a rejected upload can be undone.
-pub fn Resources.replace_picture(mut r: Resources, slot: u64, move b: paint.Bitmap) -> Option<paint.Bitmap> {
-    if slot >= SLOTS || b.w == 0 || b.h == 0 || b.w > 16_384 || b.h > 16_384 || b.px.len() != b.w * b.h * 4 { return .None }
+/// Packed pictures are for scenes only. A `fine` picture also gets smaller copies for far away, which take a third more memory, and repeats without a seam.
+pub fn Resources.replace_picture(mut r: Resources, slot: u64, move b: paint.Bitmap, fine: bool = false) -> Option<paint.Bitmap> {
+    if slot >= SLOTS || !b.is_whole() { return .None }
+    r.fine[slot] = fine
     r.mark(slot)
     .Some(std.mem.replace(mut r.pictures[slot], move b))
 }
-pub fn Resources.upload(mut r: Resources, slot: u64, move b: paint.Bitmap) -> bool {
-    r.replace_picture(slot, move b).is_some()
+pub fn Resources.upload(mut r: Resources, slot: u64, move b: paint.Bitmap, fine: bool = false) -> bool {
+    r.replace_picture(slot, move b, fine).is_some()
 }
 pub fn Resources.forget(mut r: Resources, slot: u64) -> bool {
     if slot >= SLOTS { return false }
@@ -117,6 +121,7 @@ pub fn Resources.draw(r: Resources, frame: Frame, mut surface: paint.Surface, wi
 /// Borrow retained pixels for a native renderer. Acknowledge only after all
 /// changes have been copied. A new device must always read the full set.
 pub fn Resources.pictures(r: Resources) -> [paint.Bitmap] { r.pictures.view_of() }
+pub fn Resources.is_fine(r: Resources, slot: u64) -> bool { r.fine[slot] }
 pub fn Resources.updates(r: Resources) -> [u64] { r.updates.view_of() }
 pub fn Resources.mask(r: Resources) -> [u8] { r.mask.view_of() }
 pub fn Resources.meshes(r: Resources) -> [Mesh] { r.meshes.view_of() }
@@ -135,3 +140,11 @@ pub fn Resources.uploaded(mut r: Resources, mask: bool) {
 pub fn Resources.synced(mut r: Resources) {
     r.uploaded(false)
 }
+
+/// Resources behind a number. A window that moves around takes this along, and not a copy of every picture.
+pub linear struct Shelf { priv at: u64 }
+pub fn Shelf.new() -> Shelf { Shelf { at: std.hot.box_new<Resources>(Resources.new()) } }
+pub fn Shelf.close(move s: Shelf) { let Shelf { at } = s; let _ = std.hot.box_into_inner<Resources>(at) }
+/// Take them for one call and put them back after it.
+pub fn Shelf.take(mut s: Shelf) -> Resources { std.hot.box_take<Resources>(s.at) }
+pub fn Shelf.put(mut s: Shelf, move own: Resources) { std.hot.box_put<Resources>(s.at, move own) }

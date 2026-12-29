@@ -1,0 +1,97 @@
+/// Damage to the shadow map since the previous scene.
+namespace gfx
+
+@derive(Copy)
+pub struct MeshBounds { ball: Ball = Ball {}, half: [f32; 4] = [0.0; 4], rigid: bool = false }
+
+pub fn Mesh.bounds(m: Mesh) -> MeshBounds {
+    MeshBounds { ball: m.ball(), half: m.half(true), rigid: !m.points.any({ p => p.weights != [0.0; 4] }) }
+}
+
+/// What was drawn into each tile. Mesh and picture slots can change in place,
+/// so replacing either invalidates the saved views.
+pub struct ShadowCache {
+    suns: Vec<[f32; 16]> = []
+    casters: Vec<Caster> = []
+}
+
+pub fn ShadowCache.clear(mut old: ShadowCache) { old.suns.clear() }
+
+/// Pixel bounds in one tile. A moving mesh uncovers its old shadow as well as
+/// casting a new one. Keep the viewport fixed and clear only their union.
+@derive(Copy, Eq)
+pub struct ShadowArea { low: [u32; 2], high: [u32; 2] }
+pub const SHADOW_TILE: ShadowArea = ShadowArea { low: [0; 2], high: [SUN_SIDE.to_u32(); 2] }
+pub const SHADOW_CLEAN: ShadowArea = ShadowArea { low: [SUN_SIDE.to_u32(); 2], high: [0; 2] }
+
+/// Carry the box through both affine transforms in shader order. Round out
+/// at each step using the magnitudes before cancellation, then pad a pixel.
+fn ShadowArea.include(mut a: ShadowArea, shape: MeshBounds, model: [f32; 16], view: [f32; 16]) {
+    let mid = shape.ball.at
+    let half = [shape.half[0], shape.half[1], shape.half[2]]
+    for m in [model, view] {
+        let (center, radius) = ([0.0f32; 3], [0.0f32; 3])
+        for i in 0..3u64 {
+            center[i] = m[12 + i]
+            let size = std.f32.abs(center[i])
+            for j in 0..3u64 {
+                let k = m[j * 4 + i]
+                center[i] += k * mid[j]
+                radius[i] += std.f32.abs(k) * half[j]
+                size += std.f32.abs(k * mid[j])
+            }
+            radius[i] += (size + radius[i] + 1.0) * 0.00001
+            if !std.f32.is_finite(std.f32.abs(center[i]) + radius[i]) { a = SHADOW_TILE; return }
+        }
+        mid = center
+        half = radius
+    }
+    let side = SUN_SIDE.to_f32()
+    let bounds = a
+    for i in 0..2u64 {
+        let at = 1.0 + if i == 0 { mid[i] } else { 0.0 - mid[i] }
+        let low = std.f32.clamp((at - half[i]) * (side * 0.5) - 1.0, 0.0, side).to_u32()
+        let high = std.f32.clamp((at + half[i]) * (side * 0.5) + 2.0, 0.0, side).to_u32()
+        if low >= high { return }
+        bounds.low[i] = std.num.min(a.low[i], low)
+        bounds.high[i] = std.num.max(a.high[i], high)
+    }
+    a = bounds
+}
+
+/// Casters for different views can be interleaved. A pose names mutable
+/// joints, so even the same pose number needs a fresh draw.
+fn ShadowCache.damage(old: ShadowCache, sun: u64, casters: [Caster], bounds: u64 -> MeshBounds) -> ShadowArea {
+    let (i, area) = (0u64, SHADOW_CLEAN)
+    let view = old.suns[sun]
+    for c in casters {
+        if c.sun != sun { continue }
+        while i < old.casters.len() && old.casters[i].sun != sun { i += 1 }
+        if i == old.casters.len() { return SHADOW_TILE }
+        let was = old.casters[i]
+        if was.mesh != c.mesh || was.picture != c.picture || was.pose.is_some() || c.pose.is_some() { return SHADOW_TILE }
+        if was.model != c.model {
+            let shape = bounds(c.mesh)
+            if !shape.rigid || view[3] != 0.0 || view[7] != 0.0 || view[11] != 0.0 || view[15] != 1.0 { return SHADOW_TILE }
+            area.include(shape, was.model, view)
+            area.include(shape, c.model, view)
+        }
+        i += 1
+    }
+    while i < old.casters.len() { if old.casters[i].sun == sun { return SHADOW_TILE }; i += 1 }
+    area
+}
+
+pub fn ShadowCache.redraw(mut old: ShadowCache, suns: Vec<[f32; 16]>, casters: Vec<Caster>, bounds: u64 -> MeshBounds) -> [ShadowArea; 4] {
+    let areas = [SHADOW_TILE; 4]
+    // At the shared transform limit, omitting one view could change what fits in another.
+    if casters.len() >= MOST_DRAWS { old.suns.clear(); return areas }
+    for i in 0..std.num.min(suns.len(), old.suns.len()) {
+        if old.suns[i] == suns[i] { areas[i] = old.damage(i, casters, bounds) }
+    }
+    old.suns.clear()
+    old.suns.append_copy(suns)
+    old.casters.clear()
+    old.casters.append_copy(casters)
+    areas
+}

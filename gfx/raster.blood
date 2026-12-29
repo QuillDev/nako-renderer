@@ -1,8 +1,8 @@
-/// Draws a scene without a graphics driver. The shading matches `mesh.wgsl`. Edges aren't smoothed.
+/// Draws a scene without a graphics driver. The shading matches `mesh.wgsl`. Edges aren't smoothed, nothing blooms, and wet ground is dry.
 namespace gfx
 
 @derive(Copy)
-struct Corner { at: [f32; 4], normal: [f32; 3], uv: [f32; 2], shift: f32 }
+struct Corner { at: [f32; 4], normal: [f32; 3], uv: [f32; 2], shift: f32, world: [f32; 3], light: [f32; 2] }
 
 fn blend(a: Corner, b: Corner, t: f32) -> Corner {
     let out = a
@@ -10,6 +10,8 @@ fn blend(a: Corner, b: Corner, t: f32) -> Corner {
     for i in 0..3u64 { out.normal[i] = a.normal[i] + (b.normal[i] - a.normal[i]) * t }
     for i in 0..2u64 { out.uv[i] = a.uv[i] + (b.uv[i] - a.uv[i]) * t }
     out.shift = a.shift + (b.shift - a.shift) * t
+    for i in 0..3u64 { out.world[i] = a.world[i] + (b.world[i] - a.world[i]) * t }
+    for i in 0..2u64 { out.light[i] = a.light[i] + (b.light[i] - a.light[i]) * t }
     out
 }
 
@@ -47,7 +49,7 @@ fn place(p: MeshPoint, m: [f32; 16], view: [f32; 16], grow: f32) -> Corner {
     for r in 0..3u64 { w[r] = m[r] * p.pos[0] + m[4 + r] * p.pos[1] + m[8 + r] * p.pos[2] + m[12 + r] + n[r] * grow }
     let at: [f32; 4] = [0.0; 4]
     for r in 0..4u64 { at[r] = view[r] * w[0] + view[4 + r] * w[1] + view[8 + r] * w[2] + view[12 + r] }
-    Corner { at, normal: n, uv: p.uv, shift: p.shift }
+    Corner { at, normal: n, uv: p.uv, shift: p.shift, world: w, light: [p.joints[0], p.joints[1]] }
 }
 
 /// Straight-alpha linear colour, smoothed between texels.
@@ -60,9 +62,9 @@ fn sample(b: paint.Bitmap, linear: [f32; 256], uv: [f32; 2]) -> [f32; 4] {
     let out: [f32; 4] = [0.0; 4]
     for (i, j, k) in [(x0, y0, (1.0 - fx) * (1.0 - fy)), (x1, y0, fx * (1.0 - fy)), (x0, y1, (1.0 - fx) * fy), (x1, y1, fx * fy)] {
         if k == 0.0 { continue }
-        let at = (j * b.w + i) * 4
-        for c in 0..3u64 { out[c] = out[c] + linear[b.px[at + c].to_u64()] * k }
-        out[3] = out[3] + b.px[at + 3].to_f32() / 255.0 * k
+        let own = b.at(i, j)
+        for c in 0..3u64 { out[c] = out[c] + linear[own[c].to_u64()] * k }
+        out[3] = out[3] + own[3].to_f32() / 255.0 * k
     }
     out
 }
@@ -72,7 +74,7 @@ fn stored(v: f32) -> u8 {
     std.f32.round((if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f32.pow(c, 0.41666667) - 0.055 }) * 255.0).to_u8()
 }
 
-struct Sheet { w: u64, h: u64, depth: Vec<f32>, out: paint.Bitmap, linear: [f32; 256] }
+struct Sheet { w: u64, h: u64, depth: Vec<f32>, out: paint.Bitmap, linear: [f32; 256], suns: Vec<Vec<f32>> = [] }
 
 /// The scene as an opaque picture. Meshes and pictures go by slot, and an empty one is skipped or white.
 pub fn Scene.raster(s: Scene, meshes: [Mesh], pictures: [paint.Bitmap], crowds: [Vec<Spot>]) -> paint.Bitmap {
@@ -83,9 +85,10 @@ pub fn Scene.raster(s: Scene, meshes: [Mesh], pictures: [paint.Bitmap], crowds: 
     let back = [stored(s.background[0]), stored(s.background[1]), stored(s.background[2]), 255u8]
     for _ in 0..w * h { for c in 0..4u64 { px.push(back[c]) } }
     let sheet = Sheet { w, h, depth: Vec.filled(w * h, 1.0), out: paint.Bitmap { w, h, px: move px }, linear }
+    sheet.cast(s, meshes, pictures)
     let sight = s.sight()
     for outline in [false, true] {
-        for d in s.draws { sheet.mesh(s, d, outline, meshes, pictures) }
+        for d in s.draws { if !d.look.is_blended() { sheet.mesh(s, d, outline, meshes, pictures) } }
         for c in s.crowds {
             if c.crowd >= crowds.len() || c.details[0].mesh >= meshes.len() || outline && !c.outlined { continue }
             let size = meshes[c.details[0].mesh].ball()
@@ -97,21 +100,24 @@ pub fn Scene.raster(s: Scene, meshes: [Mesh], pictures: [paint.Bitmap], crowds: 
             }
         }
     }
+    for d in s.draws { if d.look.is_blended() { sheet.mesh(s, d, false, meshes, pictures) } }
     let Sheet { out, .. } = sheet
     out
 }
 
 fn Sheet.mesh(mut t: Sheet, s: Scene, d: MeshDraw, outline: bool, meshes: [Mesh], pictures: [paint.Bitmap]) {
+    // Without dots it is there or it isn't.
+    if d.look == .Toon && d.inst.glow[3] > 0.5 { return }
     if d.mesh >= meshes.len() || outline && !d.outlined { return }
     let m = meshes[d.mesh]
     let corners = [place(if d.pose is .Some(i) { bent(p, s.poses[i]) } else { p }, d.inst.model, s.view_proj, if outline { p.edge } else { 0.0 }) for p in m.points]
     for i in 0..m.indices.len() / 3 {
-        t.clip([corners[m.indices[i * 3].to_u64()], corners[m.indices[i * 3 + 1].to_u64()], corners[m.indices[i * 3 + 2].to_u64()]], d, s.sun, outline, pictures)
+        t.clip([corners[m.indices[i * 3].to_u64()], corners[m.indices[i * 3 + 1].to_u64()], corners[m.indices[i * 3 + 2].to_u64()]], s, d, outline, pictures)
     }
 }
 
 /// Cuts away what is nearer than depth 0.
-fn Sheet.clip(mut t: Sheet, tri: [Corner; 3], d: MeshDraw, sun: [f32; 4], outline: bool, pictures: [paint.Bitmap]) {
+fn Sheet.clip(mut t: Sheet, tri: [Corner; 3], s: Scene, d: MeshDraw, outline: bool, pictures: [paint.Bitmap]) {
     let kept: [Corner; 4] = [tri[0]; 4]
     let n: u64 = 0
     for i in 0..3u64 {
@@ -119,8 +125,8 @@ fn Sheet.clip(mut t: Sheet, tri: [Corner; 3], d: MeshDraw, sun: [f32; 4], outlin
         if a.at[2] >= 0.0 { kept[n] = a; n += 1 }
         if (a.at[2] >= 0.0) != (b.at[2] >= 0.0) { kept[n] = blend(a, b, a.at[2] / (a.at[2] - b.at[2])); n += 1 }
     }
-    if n >= 3 { t.fill([kept[0], kept[1], kept[2]], d, sun, outline, pictures) }
-    if n == 4 { t.fill([kept[0], kept[2], kept[3]], d, sun, outline, pictures) }
+    if n >= 3 { t.fill([kept[0], kept[1], kept[2]], s, d, outline, pictures) }
+    if n == 4 { t.fill([kept[0], kept[2], kept[3]], s, d, outline, pictures) }
 }
 
 /// The whole pixels three points reach, inside the picture.
@@ -130,7 +136,7 @@ fn span(a: f32, b: f32, c: f32, most: u64) -> (u64, u64) {
     (std.f32.clamp(low, 0.0, most.to_f32()).to_u64(), std.f32.clamp(high, 0.0, most.to_f32()).to_u64())
 }
 
-fn Sheet.fill(mut t: Sheet, tri: [Corner; 3], d: MeshDraw, sun: [f32; 4], outline: bool, pictures: [paint.Bitmap]) {
+fn Sheet.fill(mut t: Sheet, tri: [Corner; 3], s: Scene, d: MeshDraw, outline: bool, pictures: [paint.Bitmap]) {
     let p: [[f32; 3]; 3] = [[0.0; 3]; 3]
     for i in 0..3u64 {
         let c = tri[i].at
@@ -154,38 +160,142 @@ fn Sheet.fill(mut t: Sheet, tri: [Corner; 3], d: MeshDraw, sun: [f32; 4], outlin
         let z = p[0][2] * k0 + p[1][2] * k1 + p[2][2] * k2
         let at = y * t.w + x
         if z < 0.0 || z >= t.depth[at] { continue }
-        let ink = if outline { Option.Some([d.inst.edge[0], d.inst.edge[1], d.inst.edge[2]]) } else {
-            let k = [k0 / tri[0].at[3], k1 / tri[1].at[3], k2 / tri[2].at[3]]
-            t.shade(tri, k, d, sun, front, pictures)
+        let k = [k0 / tri[0].at[3], k1 / tri[1].at[3], k2 / tri[2].at[3]]
+        // Its sum is one over the distance ahead of the viewer.
+        let ink: Option<[f32; 4]> = if outline { .Some(solid(toward([d.inst.edge[0], d.inst.edge[1], d.inst.edge[2]], [d.inst.air[0], d.inst.air[1], d.inst.air[2]], haze(d.inst.air[3], k[0] + k[1] + k[2])))) }
+            else { t.shade(join(tri, k), k[0] + k[1] + k[2], s, d, front, pictures) }
+        let .Some(c) = ink else { continue }
+        if d.look.is_blended() && !outline {
+            for i in 0..3u64 { t.out.px[at * 4 + i] = stored(c[i] * c[3] + t.linear[t.out.px[at * 4 + i].to_u64()] * (1.0 - c[3])) }
+            continue
         }
-        let .Some(rgb) = ink else { continue }
         t.depth[at] = z
-        for c in 0..3u64 { t.out.px[at * 4 + c] = stored(rgb[c]) }
+        for i in 0..3u64 { t.out.px[at * 4 + i] = stored(c[i]) }
     } }
 }
 
-/// Nothing where the picture is see-through. `k` holds each corner's share, before dividing by their sum.
-fn Sheet.shade(t: Sheet, tri: [Corner; 3], k: [f32; 3], d: MeshDraw, sun: [f32; 4], front: bool, pictures: [paint.Bitmap]) -> Option<[f32; 3]> {
+/// The surface under a pixel. `k` holds each corner's share, before dividing by their sum.
+fn join(tri: [Corner; 3], k: [f32; 3]) -> Corner {
     let all = k[0] + k[1] + k[2]
-    let n: [f32; 3] = [0.0; 3]
-    let uv: [f32; 2] = [0.0; 2]
-    let shift = 0.0f32
+    let out = Corner { at: [0.0; 4], normal: [0.0; 3], uv: [0.0; 2], shift: 0.0, world: [0.0; 3], light: [0.0; 2] }
     for i in 0..3u64 {
         let share = k[i] / all
-        for c in 0..3u64 { n[c] = n[c] + tri[i].normal[c] * share }
-        for c in 0..2u64 { uv[c] = uv[c] + tri[i].uv[c] * share }
-        shift += tri[i].shift * share
+        for c in 0..3u64 { out.normal[c] = out.normal[c] + tri[i].normal[c] * share; out.world[c] = out.world[c] + tri[i].world[c] * share }
+        for c in 0..2u64 { out.uv[c] = out.uv[c] + tri[i].uv[c] * share; out.light[c] = out.light[c] + tri[i].light[c] * share }
+        out.shift += tri[i].shift * share
     }
-    let lit = t.texel(d.picture, uv, pictures)
-    if lit[3] * d.inst.color[3] < 0.5 { return .None }
-    let dark = t.texel(d.shade_picture, uv, pictures)
-    n = unit(n)
-    let facing = (n[0] * sun[0] + n[1] * sun[1] + n[2] * sun[2]) * (if front { 1.0 } else { -1.0 })
-    let soft = std.f32.max(1.0 - d.inst.toon[1], 0.001)
-    let amount = std.f32.clamp((facing + d.inst.toon[0] + shift + soft) / (2.0 * soft), 0.0, 1.0)
+    out
+}
+fn solid(c: [f32; 3]) -> [f32; 4] { [c[0], c[1], c[2], 1.0] }
+fn toward(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] { [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t] }
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+fn grey(c: [f32; 3]) -> f32 { dot(c, [0.2126, 0.7152, 0.0722]) }
+fn smoothstep(low: f32, high: f32, v: f32) -> f32 { let t = std.f32.clamp((v - low) / (high - low), 0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+/// How much of the haze lies in front of something, given one over how far ahead it is.
+fn haze(thick: f32, near: f32) -> f32 { if thick == 0.0 { 0.0 } else { 1.0 - std.f32.exp(0.0 - thick / near) } }
+
+/// What the lamps add, as `lamplight` in `mesh.wgsl`.
+fn lamplight(s: Scene, d: MeshDraw, p: Corner, n: [f32; 3]) -> [f32; 3] {
+    let sum: [f32; 3] = [0.0; 3]
+    for l in s.lamps {
+        let way = [l.at[0] - p.world[0], l.at[1] - p.world[1], l.at[2] - p.world[2]]
+        let far = dot(way, way)
+        let long = std.f32.sqrt(std.f32.max(far, 0.0001))
+        let facing = dot(n, way) / long + p.shift
+        let band = 0.6 * smoothstep(0.0, 0.22, facing) + 0.4 * smoothstep(0.4, 0.75, facing)
+        let (thick, flat, open) = (d.inst.toon[3], std.f32.hypot(way[0], way[2]), 1.0f32)
+        if thick > 0.0 {
+            let out = ((p.world[0] - d.inst.model[12]) * way[0] + (p.world[2] - d.inst.model[14]) * way[2]) / std.f32.max(flat, 0.0001)
+            open = 1.0 + (smoothstep(0.0 - thick, 0.0 - thick * 0.385, out) - 1.0) * flat / long
+        }
+        for c in 0..3u64 { sum[c] = sum[c] + l.color[c] * band * open / (far + l.size * l.size) }
+    }
+    let most = std.f32.max(1.0, std.f32.max(sum[0], std.f32.max(sum[1], sum[2])) / 1.1)
+    [sum[0] / most, sum[1] / most, sum[2] / most]
+}
+
+/// As in `mesh.wgsl`, but with an edge instead of dots.
+fn Scene.dissolves(s: Scene, p: Corner, n: [f32; 3], front: bool) -> bool {
+    let .Some(t) = s.through else { return false }
+    let way = [t.to[0] - t.from[0], t.to[1] - t.from[1], t.to[2] - t.from[2]]
+    let to = [p.world[0] - t.from[0], p.world[1] - t.from[1], p.world[2] - t.from[2]]
+    let far = std.f32.max(std.f32.sqrt(dot(way, way)), 0.0001)
+    let along = dot(to, way) / far
+    if along > far - 0.35 { return false }
+    if n[1] < -0.5 || n[1] > 0.5 && p.world[1] < t.floor + 0.03 { return false }
+    let level = std.f32.max(std.f32.hypot(way[0], way[2]), 0.0001)
+    let faces = if n[1] >= 0.5 { 1.0f32 } else { smoothstep(0.28, 0.38, std.f32.abs(n[0] * way[0] + n[2] * way[2]) / level) }
+    if !front { return true }
+    t.amount * faces * (1.0 - smoothstep(0.5, 1.1, std.f32.abs(to[0] * way[2] - to[2] * way[0]) / level)) > 0.5
+}
+
+/// Straight-alpha colour, or nothing where the picture is see-through. `near` is one over the distance ahead of the viewer.
+fn Sheet.shade(t: Sheet, p: Corner, near: f32, s: Scene, d: MeshDraw, front: bool, pictures: [paint.Bitmap]) -> Option<[f32; 4]> {
+    let i = d.inst
+    if d.look == .Patch {
+        let (x, y) = (p.uv[0] - 0.5, p.uv[1] - 0.5)
+        let k = std.f32.max(1.0 - (x * x + y * y) * 4.0, 0.0)
+        return .Some([i.color[0], i.color[1], i.color[2], std.f32.min(i.color[3] * (k * k + 0.3 * std.f32.pow(k, 10.0)), 1.0)])
+    }
+    let n = unit(p.normal)
+    if !front { n = [0.0 - n[0], 0.0 - n[1], 0.0 - n[2]] }
+    let own = t.texel(d.picture, p.uv, pictures)
+    let alpha = own[3] * i.color[3]
+    if d.look != .Glass && alpha < 0.5 { return .None }
+    if d.look != .Toon && s.dissolves(p, n, front) { return .None }
+    let second = t.texel(d.second(), p.uv, pictures)
+    if d.look == .Toon {
+        let lit = [own[0] * i.color[0], own[1] * i.color[1], own[2] * i.color[2]]
+        let painted = [second[0] * i.shade[0], second[1] * i.shade[1], second[2] * i.shade[2]]
+        let k = grey(painted) / std.f32.max(grey(lit), 0.0001)
+        let dark = toward(painted, [lit[0] * k, lit[1] * k, lit[2] * k], i.toon[2])
+        let open = 1.0f32
+        if s.is_shaded(d) {
+            let by = i.rim[3]
+            open = t.sunshine(s, [p.world[0] + s.sun[0] * by, p.world[1] + s.sun[1] * by, p.world[2] + s.sun[2] * by], if by > 0.0 { [0.0f32, 0.0, 0.0] } else { n })
+        }
+        let soft = std.f32.max(1.0 - i.toon[1], 0.001)
+        let amount = std.f32.clamp((dot(n, [s.sun[0], s.sun[1], s.sun[2]]) + i.toon[0] + p.shift + soft) / (2.0 * soft), 0.0, 1.0)
+        let out = toward(dark, lit, amount * open)
+        if i.glow[0] + i.glow[1] + i.glow[2] > 0.0 {
+            let look = [s.view_proj[3], s.view_proj[7], s.view_proj[11]]
+            let wide = smoothstep(2.5, 7.0, 1.0 / near)
+            let turned = 1.0 - std.f32.abs(dot(n, look)) / std.f32.max(std.f32.sqrt(dot(look, look)), 0.000001)
+            let edge = smoothstep(0.62 - 0.2 * wide, 0.88 - 0.16 * wide, turned) * smoothstep(-0.45 * wide, 0.5 - 0.2 * wide, dot(n, [i.rim[0], i.rim[1], i.rim[2]]))
+            for c in 0..3u64 { out[c] = out[c] + i.glow[c] * edge }
+        }
+        if !s.lamps.is_empty() {
+            let (light, pale) = (lamplight(s, d, p, n), grey(lit))
+            for c in 0..3u64 { out[c] = out[c] + (lit[c] * 0.7 + pale * 0.3) * light[c] }
+        }
+        return .Some(solid(toward(out, [i.air[0], i.air[1], i.air[2]], haze(i.air[3], near))))
+    }
+    let facing = std.f32.max(dot(n, [i.toon[0], i.toon[1], i.toon[2]]), 0.0)
     let out: [f32; 3] = [0.0; 3]
-    for c in 0..3u64 { out[c] = dark[c] * d.inst.shade[c] * (1.0 - amount) + lit[c] * d.inst.color[c] * amount }
-    .Some(out)
+    if i.toon[3] > 0.0 {
+        let baked = t.texel(d.light_picture, [std.f32.clamp(p.light[0], 0.0, 0.99999), std.f32.clamp(p.light[1], 0.0, 0.99999)], pictures)
+        for c in 0..3u64 { out[c] = i.color[c] * baked[c] * baked[c] * i.toon[3] }
+    } else if s.is_shaded(d) {
+        let (below, above, warm) = ([0.62f32, 0.58, 0.55], [0.94f32, 1.0, 1.12], [1.06f32, 1.0, 0.88])
+        let sky = toward(below, above, n[1] * 0.5 + 0.5)
+        let open = facing * t.sunshine(s, p.world, n)
+        for c in 0..3u64 { out[c] = i.shade[c] * sky[c] + i.color[c] * warm[c] * open }
+        if i.rim[3] == 1.0 {
+            for l in s.lamps {
+                let way = [l.at[0] - p.world[0], l.at[1] - p.world[1], l.at[2] - p.world[2]]
+                let far = std.f32.max(dot(way, way), 0.000001)
+                let diffuse = std.f32.max(dot(n, way), 0.0) / std.f32.sqrt(far)
+                let strength = diffuse / (far + l.size * l.size)
+                for c in 0..3u64 { out[c] = out[c] + i.rim[c] * l.color[c] * strength }
+            }
+        }
+    } else { out = toward([i.shade[0], i.shade[1], i.shade[2]], [i.color[0], i.color[1], i.color[2]], facing) }
+    // Wet ground keeps its size and place in `glow`, not a light.
+    for c in 0..3u64 { out[c] = own[c] * out[c] + (if d.look == .Wet { 0.0 } else { second[c] * i.glow[c] }) }
+    let over = std.f32.max(std.f32.max(out[0], std.f32.max(out[1], out[2])) - 1.0, 0.0) * 0.22
+    for c in 0..3u64 { out[c] = out[c] + over }
+    out = toward(out, [i.edge[0], i.edge[1], i.edge[2]], haze(i.edge[3], near))
+    .Some([out[0], out[1], out[2], if d.look == .Glass { alpha } else { 1.0 }])
 }
 
 fn Sheet.texel(t: Sheet, slot: Option<u64>, uv: [f32; 2], pictures: [paint.Bitmap]) -> [f32; 4] {

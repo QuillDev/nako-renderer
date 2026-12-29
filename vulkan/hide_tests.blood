@@ -1,0 +1,10 @@
+namespace vulkan
+
+test "a mesh is known again only while it stands still" {
+    let known: Vec<u64> = Vec.filled(1024, 0)
+    let moved = gfx.STILL
+    moved[12] = 0.5
+    remember(mut known, name_of(3, gfx.STILL))
+    assert is_known(known, name_of(3, gfx.STILL))
+    assert !is_known(known, name_of(4, gfx.STILL)) && !is_known(known, name_of(3, moved))
+}

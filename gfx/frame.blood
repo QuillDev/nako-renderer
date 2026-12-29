@@ -9,7 +9,7 @@ pub const MOST_CLIPS: u64 = 16_384
 pub const MOST_STROKES: u64 = 4096
 pub const MOST_IMAGES: u64 = 1024
 /// Pictures the app uploads, then slots for outside ones.
-pub const PICTURES: u64 = 256
+pub const PICTURES: u64 = 1024
 pub const OUTSIDE: u64 = 64
 
 /// Linear colour for the render-pass clear.
@@ -81,6 +81,8 @@ pub struct Step { what: Kind, from: u64, to: u64, slot: u64 = 0 }
 
 /// Ordered commands shared by the driver and the CPU. A false append leaves the frame intact.
 pub struct Frame {
+    /// A native game that won't read this frame's report can skip GPU queries and counting.
+    pub skip_report: bool = false
     priv argb: u32 = 0
     priv w: u32, priv h: u32, priv scale: f32
     priv quads: Vec<QuadInst> = []

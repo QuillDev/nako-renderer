@@ -35,8 +35,8 @@ pub fn Renderer.close(move r: Renderer) needs { gfx.Driver, metal.Metal } {
     if move output is .Some(p) { gfx.Renderer.close(move p) }
 }
 
-pub fn Renderer.upload(mut r: Renderer, slot: u64, move picture: paint.Bitmap) -> bool {
-    r.resources.upload(slot, move picture)
+pub fn Renderer.upload(mut r: Renderer, slot: u64, move picture: paint.Bitmap, fine: bool = false) -> bool {
+    r.resources.upload(slot, move picture, fine)
 }
 
 pub fn Renderer.patch(mut r: Renderer, slot: u64, rgba: [u8], w: u64, h: u64, bounds: [u64; 4]) -> bool {

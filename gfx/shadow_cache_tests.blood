@@ -1,0 +1,39 @@
+namespace gfx
+
+test "only unchanged shadow tiles survive a moving caster, a removal and a new view" {
+    let cache = ShadowCache {}
+    let suns: Vec<[f32; 16]> = [STILL, STILL]
+    let a = Caster { mesh: 1, sun: 0, model: STILL }
+    let b = Caster { mesh: 2, sun: 1, model: STILL }
+    let c = Caster { mesh: 3, sun: 0, model: STILL }
+    let bounds = MeshBounds { rigid: true, half: [0.125, 0.25, 0.0, 0.0] }
+    c.model[12] = -0.5
+    assert cache.redraw(suns, [a, b, c], { _ => bounds }) == [SHADOW_TILE; 4]
+    assert cache.redraw(suns, [a, b, c], { _ => bounds }) == [SHADOW_CLEAN, SHADOW_CLEAN, SHADOW_TILE, SHADOW_TILE]
+    c.model[12] = 0.5
+    c.model[13] = 0.25
+    let changed = cache.redraw(suns, [a, b, c], { _ => bounds })
+    // Cover both footprints in the nearest tile without clearing its edges or the other tile.
+    assert changed[0].low[0] > 0 && changed[0].low[0] <= 384 && changed[0].high[0] >= 1664 && changed[0].high[0] < 2048
+    assert changed[0].low[1] > 0 && changed[0].low[1] <= 512 && changed[0].high[1] >= 1280 && changed[0].high[1] < 2048
+    assert changed[1] == SHADOW_CLEAN
+    assert cache.redraw(suns, [a, b], { _ => bounds }) == [SHADOW_TILE, SHADOW_CLEAN, SHADOW_TILE, SHADOW_TILE]
+    suns[1][14] = 0.5
+    assert cache.redraw(suns, [a, b], { _ => bounds }) == [SHADOW_CLEAN, SHADOW_TILE, SHADOW_TILE, SHADOW_TILE]
+}
+
+test "cutout changes and mutable joints require fresh shadows" {
+    let cache = ShadowCache {}
+    let suns: Vec<[f32; 16]> = [STILL]
+    let c = Caster { mesh: 2, sun: 0, model: STILL }
+    let bounds = MeshBounds { rigid: true }
+    let _ = cache.redraw(suns, [c], { _ => bounds })
+    c.picture = .Some(4)
+    assert cache.redraw(suns, [c], { _ => bounds })[0] == SHADOW_TILE
+    assert cache.redraw(suns, [c], { _ => bounds })[0] == SHADOW_CLEAN
+    c.pose = .Some(0)
+    assert cache.redraw(suns, [c], { _ => bounds })[0] == SHADOW_TILE
+    assert cache.redraw(suns, [c], { _ => bounds })[0] == SHADOW_TILE
+    c.pose = .None
+    assert cache.redraw(suns, [c], { _ => bounds })[0] == SHADOW_TILE
+}

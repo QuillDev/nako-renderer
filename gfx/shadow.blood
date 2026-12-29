@@ -1,0 +1,61 @@
+/// Shadows from the sun without a graphics driver.
+namespace gfx
+
+/// Each view is this wide without a graphics card.
+const CPU_SIDE: u64 = 1024
+
+/// Draws how far the sun gets in each view.
+fn Sheet.cast(mut t: Sheet, s: Scene, meshes: [Mesh], pictures: [paint.Bitmap]) {
+    for _ in s.suns { t.suns.push(Vec.filled(CPU_SIDE * CPU_SIDE, 1.0)) }
+    for c in s.casters {
+        if c.mesh >= meshes.len() { continue }
+        let m = meshes[c.mesh]
+        let corners = [place(if c.pose is .Some(i) { bent(p, s.poses[i]) } else { p }, c.model, s.suns[c.sun], 0.0) for p in m.points]
+        for i in 0..m.indices.len() / 3 { t.block(c, [corners[m.indices[i * 3].to_u64()], corners[m.indices[i * 3 + 1].to_u64()], corners[m.indices[i * 3 + 2].to_u64()]], pictures) }
+    }
+}
+/// A view from the sun is flat, so depth and pictures change evenly across it.
+fn Sheet.block(mut t: Sheet, c: Caster, tri: [Corner; 3], pictures: [paint.Bitmap]) {
+    let side = CPU_SIDE.to_f32()
+    let p: [[f32; 2]; 3] = [[0.0; 2]; 3]
+    for i in 0..3u64 { p[i] = [(tri[i].at[0] + 1.0) * 0.5 * side, (1.0 - tri[i].at[1]) * 0.5 * side] }
+    let area = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0])
+    if area == 0.0 || !std.f32.is_finite(area) { return }
+    let (x0, x1) = span(p[0][0], p[1][0], p[2][0], CPU_SIDE)
+    let (y0, y1) = span(p[0][1], p[1][1], p[2][1], CPU_SIDE)
+    for y in y0..y1 { for x in x0..x1 {
+        let (px, py) = (x.to_f32() + 0.5, y.to_f32() + 0.5)
+        let k0 = ((p[1][0] - px) * (p[2][1] - py) - (p[1][1] - py) * (p[2][0] - px)) / area
+        let k1 = ((p[2][0] - px) * (p[0][1] - py) - (p[2][1] - py) * (p[0][0] - px)) / area
+        let k2 = 1.0 - k0 - k1
+        if k0 < 0.0 || k1 < 0.0 || k2 < 0.0 { continue }
+        let z = tri[0].at[2] * k0 + tri[1].at[2] * k1 + tri[2].at[2] * k2
+        let at = y * CPU_SIDE + x
+        if z < 0.0 || z >= t.suns[c.sun][at] { continue }
+        if c.picture.is_some() {
+            let uv = [tri[0].uv[0] * k0 + tri[1].uv[0] * k1 + tri[2].uv[0] * k2, tri[0].uv[1] * k0 + tri[1].uv[1] * k1 + tri[2].uv[1] * k2]
+            if t.texel(c.picture, uv, pictures)[3] < 0.5 { continue }
+        }
+        t.suns[c.sun][at] = z
+    } }
+}
+/// How much of the sun reaches a place, from 0 to 1, as in `mesh.wgsl`.
+fn Sheet.sunshine(t: Sheet, s: Scene, world: [f32; 3], n: [f32; 3]) -> f32 {
+    for i in 0..t.suns.len() {
+        let m = s.suns[i]
+        // A little off the surface, or it would shade itself.
+        let by = 3.0 / (CPU_SIDE.to_f32() * std.f32.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]))
+        let w = [world[0] + n[0] * by, world[1] + n[1] * by, world[2] + n[2] * by]
+        let at: [f32; 3] = [0.0; 3]
+        for r in 0..3u64 { at[r] = m[r] * w[0] + m[4 + r] * w[1] + m[8 + r] * w[2] + m[12 + r] }
+        if std.f32.max(std.f32.abs(at[0]), std.f32.abs(at[1])) > 0.99 || at[2] >= 1.0 { continue }
+        let (x, y) = (((at[0] + 1.0) * 0.5 * CPU_SIDE.to_f32()).to_u64(), ((1.0 - at[1]) * 0.5 * CPU_SIDE.to_f32()).to_u64())
+        let open = 0u64
+        for k in 0..9u64 {
+            // The limit above keeps all nine inside.
+            if at[2] <= t.suns[i][(y + k / 3 - 1) * CPU_SIDE + x + k % 3 - 1] { open += 1 }
+        }
+        return open.to_f32() / 9.0
+    }
+    1.0
+}

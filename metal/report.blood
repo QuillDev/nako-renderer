@@ -4,6 +4,7 @@ namespace metal
 struct Work {
     samples: u32 = 1
     detailed: bool = false
+    skip_report: bool = false
     parts: Vec<(str, Object)> = []
     calls: u64 = 0
     triangles: u64 = 0
@@ -56,6 +57,7 @@ fn Work.submit(work: Work) needs { Metal } {
 fn Work.finish(mut work: Work, commands: Object, mut report: gfx.Report) -> bool needs { Metal } {
     Metal.wait(commands)
     let ok = Metal.status(commands) == COMPLETED
+    if work.skip_report { return ok }
     report.samples = work.samples
     report.passes.clear()
     report.is_slowed = !work.parts.is_empty()

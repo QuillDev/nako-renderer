@@ -172,7 +172,7 @@ fn Stage.sum_depth(s: Stage, commands: Object) -> bool needs { Metal } {
 
 fn Stage.draw_crowds(s: Stage, encoder: Object, scene: gfx.Scene, kind: u64, textures: [Option<Object>], white: Object) -> u64 needs { Metal } {
     if scene.crowds.is_empty() || s.crowds.is_empty() || s.shapes.is_empty() { return 0 }
-    let .Some(pipeline) = s.pipelines[2 + kind] else { return 0 }
+    let .Some(pipeline) = s.rasters[s.kind][2 + kind] else { return 0 }
     let calls = 0u64
     Metal.select_pipeline(encoder, pipeline)
     for d in scene.crowds {
@@ -183,8 +183,8 @@ fn Stage.draw_crowds(s: Stage, encoder: Object, scene: gfx.Scene, kind: u64, tex
         let size = std.mem.size_of<gfx.MeshInst>()
         Metal.vertex_inst(encoder, [d.inst], size, 1)
         Metal.fragment_inst(encoder, [d.inst], size, 1)
-        Metal.bind(encoder, if d.picture is .Some(i) { textures[i] ?? white } else { white }, 0)
-        Metal.bind(encoder, if d.shade_picture is .Some(i) { textures[i] ?? white } else { white }, 1)
+        s.hand(encoder, if d.picture is .Some(i) { textures[i] ?? white } else { white }, 0)
+        s.hand(encoder, if d.shade_picture is .Some(i) { textures[i] ?? white } else { white }, 1)
         Metal.verts(encoder, spots, 0, SPOTS_SLOT)
         Metal.vertex_bytes(encoder, [(count * std.mem.size_of<gfx.Spot>()).to_u32()], 4, SIZES_SLOT)
         for k in 0..d.details.len() {
