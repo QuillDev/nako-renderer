@@ -858,16 +858,16 @@ pub fn Surface.image(mut p: Surface, m: Image, b: Bitmap, clip: Clip) {
     let columns: Vec<(u64, u64, f32)> = []
     for i in x.0..x.1 {
         let tx = std.f32.clamp((uv[0] + (uv[2] - uv[0]) * ((i.to_f32() + 0.5) / v.kx - r[0]) / r[2]) * wide - 0.5, 0.0, wide - 1.0)
-        let x0 = tx.to_u64()
-        columns.push((x0, std.num.min(x0 + 1, b.w - 1), tx - x0.to_f32()))
+        let x0 = (if m.sharp { tx + 0.5 } else { tx }).to_u64()
+        columns.push((x0, std.num.min(x0 + 1, b.w - 1), if m.sharp { 0.0 } else { tx - x0.to_f32() }))
     }
     for j in y.0..y.1 {
         let whole = if !cut.any { x } else if j >= deep.0 && j < deep.1 { flat } else if j >= shallow.0 && j < shallow.1 { inner } else { (x.0, x.0) }
         let py = (j.to_f32() + 0.5) / v.ky
         let ty = std.f32.clamp((uv[1] + (uv[3] - uv[1]) * (py - r[1]) / r[3]) * tall - 0.5, 0.0, tall - 1.0)
-        let y0 = ty.to_u64()
+        let y0 = (if m.sharp { ty + 0.5 } else { ty }).to_u64()
         let y1 = std.num.min(y0 + 1, b.h - 1)
-        let fy = ty - y0.to_f32()
+        let fy = if m.sharp { 0.0 } else { ty - y0.to_f32() }
         for i in x.0..x.1 {
             let px = (i.to_f32() + 0.5) / v.kx
             let k = if i >= whole.0 && i < whole.1 { 1.0 } else { cut.cover(px, py, v.aa) }

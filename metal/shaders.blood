@@ -1126,7 +1126,10 @@ fragment float4 image_fs(
         discard_fragment();
     }
     constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
-    float4 c = tex.sample(s, in.uv);
+    // Bit 6 keeps pixels sharp: read the middle of one texel, where smoothing has nothing to mix.
+    float2 size = float2(tex.get_width(), tex.get_height());
+    float2 uv = (m.flags & 64u) != 0u ? (floor(in.uv * size) + 0.5f) / size : in.uv;
+    float4 c = tex.sample(s, uv);
     float4 pm = (texels & 1u) != 0u ? c : float4(c.rgb * c.a, c.a);
     float4 out_col = pm * float4(m.tint) * clip_cov;
     if (out_col.a <= 0.0005f) discard_fragment();

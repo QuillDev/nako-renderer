@@ -776,7 +776,10 @@ fn image_fs(in: ImageVOut) -> @location(0) vec4<f32> {
     } else if (clipped(m.clip, in.pt)) {
         discard;
     }
-    let c = textureSampleLevel(image_tex, image_samp, in.uv, 0.0);
+    // Bit 6 keeps pixels sharp: read the middle of one texel, where smoothing has nothing to mix.
+    let size = vec2<f32>(textureDimensions(image_tex));
+    let uv = select(in.uv, (floor(in.uv * size) + 0.5) / size, (m.flags & 64u) != 0u);
+    let c = textureSampleLevel(image_tex, image_samp, uv, 0.0);
     let out_col = vec4<f32>(c.rgb * c.a, c.a) * f16x4(m.tint) * clip_cov;
     if (out_col.a <= 0.0005) { discard; }
     return out_col;

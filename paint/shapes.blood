@@ -39,9 +39,9 @@ pub struct Stroke {
 /// Tightly packed, straight-alpha sRGB bytes, red first. With a `packing`, `px` holds blocks instead, the picture itself and then its smaller `copies`, all of them counted.
 pub struct Bitmap { w: u64 = 0, h: u64 = 0, px: Vec<u8> = [], packing: Option<Packing> = .None, copies: u64 = 1 }
 
-/// Sample from (u0,v0) to (u1,v1) in normalized coordinates.
+/// Sample from (u0,v0) to (u1,v1) in normalized coordinates. `sharp` keeps hard pixel edges when it is enlarged.
 @derive(Copy)
-pub struct Image { rect: simd<f32, 4>, uv: simd<f32, 4>, tint: simd<f16, 4> = std.simd.f16x4.splat(1.0) }
+pub struct Image { rect: simd<f32, 4>, uv: simd<f32, 4>, tint: simd<f16, 4> = std.simd.f16x4.splat(1.0), sharp: bool = false }
 
 /// A mask in a 2048-wide grayscale atlas. Position and size are pixels, origin is normalized.
 /// Polarity 0 is automatic, 1 is dark on light, 2 is light on dark. Feather is in 1/64 point.

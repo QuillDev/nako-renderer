@@ -167,7 +167,7 @@ pub fn Frame.image(mut f: Frame, m: paint.Image, slot: u64, clip: paint.Clip) ->
     if slot > SCENE || f.images.len() >= MOST_IMAGES { return false }
     let .Some(ix) = f.clip(clip) else { return false }
     f.append(.Image, f.images.len(), slot)
-    f.images.push(ImageInst { rect: m.rect, clip: clip.rect, uv: m.uv, tint: m.tint, image: slot.to_u32(), flags: clip_flags(ix) })
+    f.images.push(ImageInst { rect: m.rect, clip: clip.rect, uv: m.uv, tint: m.tint, image: slot.to_u32(), flags: clip_flags(ix) | (if m.sharp { 64 } else { 0 }) })
     true
 }
 
@@ -224,7 +224,7 @@ pub fn Frame.replay(f: Frame, mut p: paint.Surface, s: Step, pictures: [paint.Bi
             }
             .Image => {
                 let m = f.images[i]
-                let own = paint.Image { rect: m.rect, uv: m.uv, tint: m.tint }
+                let own = paint.Image { rect: m.rect, uv: m.uv, tint: m.tint, sharp: m.flags & 64 != 0 }
                 if s.slot == SCENE { p.image(own, scene, f.cut_flags(m.flags, m.clip)) }
                 else if s.slot < pictures.len() { p.image(own, pictures[s.slot], f.cut_flags(m.flags, m.clip)) }
             }

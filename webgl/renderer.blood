@@ -23,12 +23,15 @@ void main() {
 const IMAGE_FS: str = """
 #version 300 es
 precision highp float;
+uniform int sharp;
 uniform sampler2D picture;
 uniform vec4 tint;
 in vec2 uv;
 out vec4 ink;
 void main() {
-  vec4 c = texture(picture, uv);
+  // Sharp pixels: read the middle of one texel, where smoothing has nothing to mix.
+  vec2 size = vec2(textureSize(picture, 0));
+  vec4 c = texture(picture, sharp != 0 ? (floor(uv * size) + 0.5) / size : uv);
   c = vec4(c.rgb * c.a, c.a) * tint;
   vec3 plain = c.rgb / max(c.a, 0.0001);
   ink = vec4(mix(plain * 12.92, 1.055 * pow(max(plain, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, plain)) * c.a, c.a);
@@ -61,7 +64,7 @@ struct Canvas {
     frame: u32 = 0, color: u32 = 0
     sent: u64 = 0
     mesh: u32 = 0, coated: u32 = 0, wet: u32 = 0, patch: u32 = 0, glass: u32 = 0, edge: u32 = 0, crowd: u32 = 0, crowd_plain: u32 = 0, crowd_edge: u32 = 0, image: u32 = 0
-    rect: u32 = 0, part: u32 = 0, tint: u32 = 0
+    rect: u32 = 0, part: u32 = 0, tint: u32 = 0, sharp: u32 = 0
     empty: u32 = 0, uniforms: u32 = 0, poses: u32 = 0, white: u32 = 0, sheet: u32 = 0
     target: Target = Target {}
     /// What spreads light, made when a scene first asks: picking what is bright, down, up and showing it.
@@ -143,6 +146,7 @@ fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.rect = uniform(r.image, "rect")
     r.part = uniform(r.image, "part")
     r.tint = uniform(r.image, "tint")
+    r.sharp = uniform(r.image, "sharp")
     r.empty = Gl.create_vertex_array()
     r.uniforms = Gl.create_buffer()
     r.poses = Gl.create_buffer()
@@ -669,6 +673,7 @@ fn Canvas.images(mut r: Canvas, f: gfx.Frame, own: gfx.Resources, slot: u64, fro
         let b = std.simd.f32x4.to_array(m.rect)
         let u = std.simd.f32x4.to_array(m.uv)
         let k = std.simd.f16x4.to_array(m.tint)
+        Gl.uniform1i(r.sharp, if m.flags & 64 != 0 { 1 } else { 0 })
         r.place([b[0] / x, b[1] / y, b[2] / x, b[3] / y], u, [k[0].to_f32(), k[1].to_f32(), k[2].to_f32(), k[3].to_f32()])
     }
 }

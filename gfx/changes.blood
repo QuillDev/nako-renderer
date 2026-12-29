@@ -66,7 +66,7 @@ fn Frame.map(f: Frame, w: u32, h: u32, background: u32, versions: [u64], mask: u
             .Image => {
                 let m = f.images[i]
                 let r = std.simd.f32x4.to_array(m.rect)
-                let h = mix4h(mix4(mix4(mix(base, if s.slot < versions.len() { versions[s.slot] } else { 0 }), m.rect), m.uv), m.tint)
+                let h = mix4h(mix4(mix4(mix(mix(base, if s.slot < versions.len() { versions[s.slot] } else { 0 }), (m.flags & 64).to_u64()), m.rect), m.uv), m.tint)
                 g.touch(h, [r[0], r[1], r[0] + r[2], r[1] + r[3]], f.cut_flags(m.flags, m.clip))
             }
             .Stroke => {

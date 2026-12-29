@@ -70,3 +70,17 @@ test "an untinted picture preserves opaque sRGB bytes and blends neighbouring al
     p.image(image, b, Clip {})
     assert p.pixels() == [0xff12_3456u32, 0xffbc_00bb, 0xff00_00ff]
 }
+
+test "an enlarged sharp picture keeps hard edges, mirrored or not, while a plain one blends" {
+    let b = Bitmap { w: 2, h: 1, px: [255, 0, 0, 255, 0, 0, 255, 255] }
+    let rect = std.simd.f32x4.from_array([0.0, 0.0, 6.0, 1.0])
+    let (red, blue) = (0xffff_0000u32, 0xff00_00ffu32)
+    let p = Surface.new()
+    assert p.begin(6, 1, (6, 1), 1.0, 0)
+    p.image(Image { rect, uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]), sharp: true }, b, Clip {})
+    assert p.pixels() == [red, red, red, blue, blue, blue]
+    p.image(Image { rect, uv: std.simd.f32x4.from_array([1.0, 0.0, 0.0, 1.0]), sharp: true }, b, Clip {})
+    assert p.pixels() == [blue, blue, blue, red, red, red]
+    p.image(Image { rect, uv: std.simd.f32x4.from_array([0.0, 0.0, 1.0, 1.0]) }, b, Clip {})
+    assert p.pixels()[2] != red && p.pixels()[2] != blue
+}
