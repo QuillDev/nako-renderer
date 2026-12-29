@@ -59,7 +59,14 @@ fn picture(data: str, w: f32, h: f32, scale: f32) needs { Art } {
     for i in 0..parts.len() - 1 {
         let s = parts[i]
         if s.is_empty() { continue }
-        let ok = if s.starts_with("slice:") {
+        let ok = if s.starts_with("sheet:") {
+            let grid = s.split(":")
+            if grid.len() != 5 { return }
+            let columns = std.num.parse_u32(grid[1]) ?? return
+            let rows = std.num.parse_u32(grid[2]) ?? return
+            let frame = std.num.parse_u32(grid[3]) ?? return
+            layer(grid[4], w, h, pixels, .Sheet { columns, rows, frame }, 255, 0)
+        } else if s.starts_with("slice:") {
             let pair = s[6..s.len()].split_once(":") ?? return
             let d = std.num.parse_f32(pair.before) ?? return
             layer(pair.after, w, h, pixels, .Slice(d), 255, 0)

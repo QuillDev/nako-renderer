@@ -3,7 +3,7 @@ namespace gfx
 /// Pixel art is resolved at the destination resolution before upload. Each driver
 /// then samples the same straight-alpha picture one-to-one, without atlas limits.
 @derive(Copy)
-pub enum Sizing { Stretch, Fit, Cover, Slice(f32) }
+pub enum Sizing { Stretch, Fit, Cover, Slice(f32), Sheet { columns: u32, rows: u32, frame: u32 } }
 
 /// Source and destination in pixels. No empty patches even for a tiny destination.
 @derive(Copy)
@@ -15,6 +15,11 @@ pub fn patches(iw: f32, ih: f32, w: f32, h: f32, sizing: Sizing) -> Vec<Patch> {
     let dst = [0.0f32, 0.0, w, h]
     match sizing {
         .Stretch => [Patch { src, dst }]
+        .Sheet { columns, rows, frame } => {
+            if columns == 0 || rows == 0 || frame / columns >= rows { return [] }
+            let (sw, sh) = (iw / columns.to_f32(), ih / rows.to_f32())
+            [Patch { src: [(frame % columns).to_f32() * sw, (frame / columns).to_f32() * sh, sw, sh], dst }]
+        }
         .Fit => {
             let k = std.f32.min(w / iw, h / ih)
             [Patch { src, dst: [(w - iw * k) * 0.5, (h - ih * k) * 0.5, iw * k, ih * k] }]

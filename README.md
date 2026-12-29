@@ -44,11 +44,11 @@ Ask for `renderer.report(true)` before drawing to collect details. Vulkan's `Rep
 
 ### Pixel artwork
 
-Use `resources.pixels(w, h, [gfx.PixelLayer { slot: 0, sizing: .Cover }])` to sample a picture at physical resolution. `.Fit` leaves transparent bars, `.Cover` crops, `.Stretch` fills, and `.Slice(8.0)` keeps an eight-pixel border. Supply multiple layers with weights totalling at most 255 to mix them before drawing over the background. Upload the result to another slot and draw it one-to-one with `frame.image`. `resources.snapshot(frame, w, h)` replays a frame on the CPU and returns the same kind of straight-alpha bitmap.
+Use `resources.pixels(w, h, [gfx.PixelLayer { slot: 0, sizing: .Cover }])` to sample a picture at physical resolution. `.Fit` leaves transparent bars, `.Cover` crops, `.Stretch` fills, and `.Slice(8.0)` keeps an eight-pixel border. `.Sheet { columns: 4, rows: 2, frame: 5 }` stretches the sixth cell in row-major order. Supply multiple layers with weights totalling at most 255 to mix them before drawing over the background. Upload the result to another slot and draw it one-to-one with `frame.image`. `resources.snapshot(frame, w, h)` replays a frame on the CPU and returns the same kind of straight-alpha bitmap.
 
 `gfx.pixel_origin(rect, width, cap, align, scale)` returns the snapped left edge and baseline for a measured line. For SVG path data, opt into `paths` and call `paths.stroke(mut frame, data, pen, clip)`. It turns curves and optional dash pairs into ordinary strokes, so drivers and apps without paths do not need SVG.
 
-For single-line browser UI frames, `browser.artwork` uses the same patch layout and alignment. Export `native_artwork(runs: [browser.Run], text: [u8], scale: f32)` and call `browser.artwork(runs, text, scale, styles)` inside `provide { browser.Art }`. Pass `artwork: { wasm: () => exports }` to `openRenderer` and include `draw.artwork.imports` in the module environment. Picture keys accept `pixel:`, `fit:`, `cover:`, `slice:8:` or `mix:100:a|mix:155:b`. Unprefixed pictures stretch smoothly. `load(image, key)` can decode local handles; `resolve(key, width)` can return a snapshot, `null` while pending, or `undefined` for normal loading.
+For single-line browser UI frames, `browser.artwork` uses the same patch layout and alignment. Export `native_artwork(runs: [browser.Run], text: [u8], scale: f32)` and call `browser.artwork(runs, text, scale, styles)` inside `provide { browser.Art }`. Pass `artwork: { wasm: () => exports }` to `openRenderer` and include `draw.artwork.imports` in the module environment. Picture keys accept `pixel:`, `fit:`, `cover:`, `slice:8:`, `sheet:4:2:5:` or `mix:100:a|mix:155:b`. Unprefixed pictures stretch smoothly. `load(image, key)` can decode local handles; `resolve(key, width)` can return a snapshot, `null` while pending, or `undefined` for normal loading.
 
 ### What has been tested
 
@@ -61,7 +61,7 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 |---|---|---|---|---|---|---|
 | Shapes, strokes and text | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Written | Tested |
 | `Resources.atlas_rows` | Written | Tested under Wine, software driver | Written | Written | Written | Tested under Wine |
-| Pixel art, slices, isolated mixes, snapshots, paths and pixel origins | Written | Written | Written | Written | Written | Tested on Linux |
+| Pixel art, sprite sheets, slices, isolated mixes, snapshots, paths and pixel origins | Written | Written | Written | Written | Written | Tested on Linux |
 | `Resources.patch` and retained damage | Full texture sync | Full texture sync | Full texture sync | Full texture sync | Full texture sync | Tested on Linux |
 | Images | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Tested with the scene picture only | Tested |
 | Meshes, depth and pictures | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
@@ -97,6 +97,7 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 
 | Browser renderer | WebGPU | Canvas 2D |
 |---|---|---|
+| Sprite sheet cells | Written | Written |
 | Pixel UI images, slices, mixes, snapshots, paths and aligned labels | Tested in Chrome, software driver | Tested in Chrome |
 | UI frames, text, clipping and overlays | Tested in Chromium, software driver | Tested in Chromium and Firefox, including denied WebGPU in Chromium |
 | `gfx.show`, ordered quads, picture slot zero, glyph mask and scene background | Tested in Chromium, software driver | Tested in Chromium |
