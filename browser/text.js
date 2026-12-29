@@ -107,17 +107,18 @@ export function createText(pictures, paint = null) {
     g = { w: 0, h: 0 }
     if (part.trim() && w > 0 && h > 0) {
       ctx.clearRect(0, 0, w, h)
-      ctx.fillStyle = '#fff'
+      // Windows draws white letters heavier than black ones, which looks blurry once inked.
+      ctx.fillStyle = '#000'
       ctx.fillText(part, bin / 4 - left, top)
       const rgba = ctx.getImageData(0, 0, w, h).data
       let own = false
       // An emoji looks the same whatever the ink.
       if (EMOJI.test(part)) {
         ctx.clearRect(0, 0, w, h)
-        ctx.fillStyle = '#000'
+        ctx.fillStyle = '#fff'
         ctx.fillText(part, bin / 4 - left, top)
-        const black = ctx.getImageData(0, 0, w, h).data
-        own = rgba.some(Boolean) && rgba.every((v, i) => v === black[i])
+        const other = ctx.getImageData(0, 0, w, h).data
+        own = rgba.some(Boolean) && rgba.every((v, i) => v === other[i])
       }
       g = { ...pack(rgba, w, h, own), left, top }
     }
