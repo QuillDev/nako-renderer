@@ -23,12 +23,19 @@ pub struct Resources {
     priv mesh_updates: Vec<u64> = []
     priv crowds: Vec<Vec<Spot>>
     priv crowd_updates: Vec<CrowdUpdate> = []
+    /// Which crowds are replaced as a whole, and how long the list of updates gets before it is joined up.
+    priv crowd_whole: Vec<bool>
+    priv crowd_join: u64 = JOIN
 }
+/// Joining a shorter list isn't worth it.
+const JOIN: u64 = 64
+/// Two changes this close are sent as one, with the few spots between them.
+const NEAR: u64 = 8
 /// Spots a renderer still has to get. `whole` replaces the crowd, and its length may have changed.
 @derive(Copy)
 pub struct CrowdUpdate { crowd: u64, from: u64 = 0, to: u64 = 0, whole: bool = false }
 pub fn Resources.new() -> Resources {
-    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, fine: Vec.filled(SLOTS, false), versions: Vec.filled(SLOTS, 0), edits: Vec.filled(SLOTS, Edit {}), meshes: Vec.from_fn<Mesh>(MESHES) { _ => Mesh {} }, crowds: Vec.from_fn<Vec<Spot>>(CROWDS) { _ => [] } }
+    Resources { pictures: Vec.from_fn<paint.Bitmap>(SLOTS) { _ => paint.Bitmap {} }, fine: Vec.filled(SLOTS, false), versions: Vec.filled(SLOTS, 0), edits: Vec.filled(SLOTS, Edit {}), meshes: Vec.from_fn<Mesh>(MESHES) { _ => Mesh {} }, crowds: Vec.from_fn<Vec<Spot>>(CROWDS) { _ => [] }, crowd_whole: Vec.filled(CROWDS, false) }
 }
 fn Resources.mark(mut r: Resources, slot: u64) {
     r.versions[slot] += 1
@@ -83,6 +90,7 @@ pub fn Resources.crowd(mut r: Resources, slot: u64, move spots: Vec<Spot>) -> bo
     r.crowds[slot] = move spots
     r.crowd_updates.retain { u => u.crowd != slot }
     r.crowd_updates.push(CrowdUpdate { crowd: slot, whole: true })
+    r.crowd_whole[slot] = true
     true
 }
 /// Changes some of a crowd, starting at `from`. Only these are sent.
@@ -90,12 +98,32 @@ pub fn Resources.respot(mut r: Resources, slot: u64, from: u64, spots: [Spot]) -
     if slot >= CROWDS || from + spots.len() > r.crowds[slot].len() { return false }
     for i in 0..spots.len() { r.crowds[slot][from + i] = spots[i] }
     let to = from + spots.len()
+    if from == to || r.crowd_whole[slot] { return true }
     let n = r.crowd_updates.len()
-    for u in r.crowd_updates { if u.crowd == slot && (u.whole || u.from <= from && to <= u.to) { return true } }
     // Neighbours changed one after the other go together.
-    if n != 0 && r.crowd_updates[n - 1].crowd == slot && r.crowd_updates[n - 1].to == from { r.crowd_updates[n - 1].to = to }
-    else if from != to { r.crowd_updates.push(CrowdUpdate { crowd: slot, from, to }) }
+    if n != 0 && r.crowd_updates[n - 1].crowd == slot && r.crowd_updates[n - 1].from <= from && from <= r.crowd_updates[n - 1].to {
+        r.crowd_updates[n - 1].to = std.num.max(r.crowd_updates[n - 1].to, to)
+        return true
+    }
+    r.crowd_updates.push(CrowdUpdate { crowd: slot, from, to })
+    // Waiting until it has doubled keeps this cheap however many change, and the list short when nothing is drawn.
+    if n + 1 >= r.crowd_join {
+        r.join_updates()
+        r.crowd_join = std.num.max(r.crowd_updates.len() * 2, JOIN)
+    }
     true
+}
+/// Puts the updates in order and joins the ones that overlap or nearly touch.
+fn Resources.join_updates(mut r: Resources) {
+    let order = [(u.crowd, u.from, u.to, u.whole) for u in r.crowd_updates]
+    order.sort()
+    let out: Vec<CrowdUpdate> = []
+    for (crowd, from, to, whole) in order {
+        let n = out.len()
+        if n != 0 && out[n - 1].crowd == crowd && from <= out[n - 1].to + NEAR { out[n - 1].to = std.num.max(out[n - 1].to, to) }
+        else { out.push(CrowdUpdate { crowd, from, to, whole }) }
+    }
+    r.crowd_updates = move out
 }
 pub fn Resources.atlas(mut r: Resources, move mask: Vec<u8>) -> bool {
     if mask.len() != ATLAS * ATLAS { return false }
@@ -133,7 +161,9 @@ pub fn Resources.changed(r: Resources) -> bool { r.first_row < r.end_row }
 pub fn Resources.uploaded(mut r: Resources, mask: bool) {
     r.updates.clear()
     r.mesh_updates.clear()
+    for u in r.crowd_updates { r.crowd_whole[u.crowd] = false }
     r.crowd_updates.clear()
+    r.crowd_join = JOIN
     r.first_row = if mask { 0 } else { ATLAS }
     r.end_row = if mask { ATLAS } else { 0 }
 }

@@ -67,6 +67,31 @@ test "changing one thing sends only that one" {
     assert r.crowds()[3][11].at[1] == 9.0 && r.crowds()[3][12].at[1] == 0.0
 }
 
+test "scattered changes all reach the renderer, without the long stretches between them" {
+    let r = Resources.new()
+    assert r.crowd(3, Vec.filled(100_000, Spot { at: [0.0; 3] })) && r.crowd(5, Vec.filled(100_000, Spot { at: [0.0; 3] }))
+    r.synced()
+    // Backwards, in two crowds, in pairs a little apart, and over and over with nothing drawn.
+    let sent: [Vec<bool>; 2] = [Vec.filled(100_000, false), Vec.filled(100_000, false)]
+    for turn in 0..6u64 { for i in 0..500u64 { for slot in [3u64, 5] { for by in [0u64, 4] {
+        assert r.respot(slot, (499 - i) * 200 + slot + by, [Spot { at: [turn.to_f32(), 0.0, 0.0] }])
+    } } } }
+    let all = 0u64
+    for u in r.crowd_updates() {
+        assert !u.whole && u.to <= 100_000
+        all += u.to - u.from
+        for i in u.from..u.to { sent[(u.crowd - 3) / 2][i] = true }
+    }
+    for i in 0..500u64 { for by in [0u64, 4] { assert sent[0][i * 200 + 3 + by] && sent[1][i * 200 + 5 + by] } }
+    assert r.crowd_updates().len() < 4000 && all < 10_000
+    // A new crowd goes out whole, with later changes already in it.
+    assert r.crowd(3, [Spot { at: [0.0; 3] }]) && r.respot(3, 0, [Spot { at: [1.0, 0.0, 0.0] }])
+    let left = [u for u in r.crowd_updates() if u.crowd == 3]
+    assert left.len() == 1 && left[0].whole
+    r.synced()
+    assert r.respot(3, 0, [Spot { at: [2.0, 0.0, 0.0] }]) && r.crowd_updates().len() == 1 && !r.crowd_updates()[0].whole
+}
+
 test "a crowd drawn in groups shows everything in view, nearest first, and leaves out groups behind the viewer" {
     let spots = [Spot { at: [0.0, 0.0, if i < GROUP { 10.0 } else if i < GROUP * 2 { -90.0 } else { -10.0 }], size: [0.5, 0.5, 0.5] } for i in 0..GROUP * 2 + 5]
     let own = groups(spots, tile().ball())
