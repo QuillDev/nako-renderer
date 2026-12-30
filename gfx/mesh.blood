@@ -31,6 +31,7 @@ pub struct MeshInst {
     glow: [f32; 4] = [0.0; 4]
     /// On `Toon`, `glow` lights the edges that turn towards `rim`. Its own last number is how far the mesh has dissolved, from 0 to 1. The last of `rim` is how far towards the sun its shade is looked up, so it doesn't shade itself. `air` is the colour of the haze, then how much of it a metre adds.
     /// On a `Surface` that receives sun shadows, set `rim` to its unlit RGB tint followed by 1 to receive `Scene.lamps`.
+    /// `Glass` takes the same, from lamps on either side of it. They brighten it up to white and no further.
     rim: [f32; 4] = [0.0; 4]
     air: [f32; 4] = [0.0; 4]
 }
@@ -63,7 +64,7 @@ pub const SUN_SIDE: u64 = 2048
 pub struct Caster { mesh: u64, sun: u64, model: [f32; 16], picture: Option<u64> = .None, pose: Option<u64> = .None }
 
 pub const MOST_LAMPS: u64 = 4
-/// A light at a place, for `Toon` meshes and surfaces that receive lamps. A white wall `d` metres away that faces it shows `color / (d * d + size * size)`.
+/// A light at a place, for `Toon` meshes, and surfaces and glass that receive lamps. A white wall `d` metres away that faces it shows `color / (d * d + size * size)`.
 @derive(Copy)
 pub struct Lamp { at: [f32; 3], size: f32 = 0.1, color: [f32; 3] }
 

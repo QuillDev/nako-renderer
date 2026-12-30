@@ -116,9 +116,9 @@ Point place(
     metal::float3 pos = (bend * metal::float4(c_6.pos, 1.0)).xyz + (c_6.pos * rest);
     metal::float3 normal_1 = (bend * metal::float4(c_6.normal, 0.0)).xyz + (c_6.normal * rest);
     metal::float3 n_2 = metal::normalize(((m[0].xyz * (normal_1.x / metal::dot(m[0].xyz, m[0].xyz))) + (m[1].xyz * (normal_1.y / metal::dot(m[1].xyz, m[1].xyz)))) + (m[2].xyz * (normal_1.z / metal::dot(m[2].xyz, m[2].xyz))));
-    metal::float3 world_2 = (m * metal::float4(pos, 1.0)).xyz + (n_2 * grow);
+    metal::float3 world_3 = (m * metal::float4(pos, 1.0)).xyz + (n_2 * grow);
     metal::float4x4 _e105 = scene.view_proj;
-    return Point {_e105 * metal::float4(world_2, 1.0), n_2, c_6.uv, c_6.shift, {0, 0, 0, 0}, c_6.joints.xy, {0, 0, 0, 0, 0, 0, 0, 0}, world_2};
+    return Point {_e105 * metal::float4(world_3, 1.0), n_2, c_6.uv, c_6.shift, {0, 0, 0, 0}, c_6.joints.xy, {0, 0, 0, 0, 0, 0, 0, 0}, world_3};
 }
 
 int naga_mod(int lhs, int rhs) {
@@ -390,6 +390,7 @@ metal::float3 film(
 metal::float4 surface(
     Point p_12,
     bool front_10,
+    metal::float3 lamps,
     constant Draw& item,
     metal::texture2d<float, metal::access::sample> color_map,
     metal::sampler color_samp,
@@ -400,29 +401,32 @@ metal::float4 surface(
 ) {
     metal::float3 light = {};
     metal::float4 color = color_map.sample(color_samp, p_12.uv);
-    metal::float4 _e9 = shade_map.sample(shade_samp, p_12.uv);
-    metal::float4 _e13 = item.glow;
-    metal::float3 glow = _e9.xyz * _e13.xyz;
+    metal::float4 _e10 = shade_map.sample(shade_samp, p_12.uv);
+    metal::float4 _e14 = item.glow;
+    metal::float3 glow = _e10.xyz * _e14.xyz;
     metal::float3 n_6 = metal::normalize(p_12.normal) * (front_10 ? 1.0 : -1.0);
-    metal::float4 _e24 = item.shade;
-    metal::float4 _e28 = item.color;
-    metal::float4 _e32 = item.toon;
-    light = metal::mix(_e24.xyz, _e28.xyz, metal::max(metal::dot(n_6, _e32.xyz), 0.0));
-    metal::float4 _e43 = light_map.sample(light_samp, p_12.light, metal::level(0.0));
-    metal::float3 baked = _e43.xyz;
-    float _e48 = item.toon.w;
-    if (_e48 > 0.0) {
-        metal::float4 _e53 = item.color;
-        float _e60 = item.toon.w;
-        light = ((_e53.xyz * baked) * baked) * _e60;
+    metal::float4 _e25 = item.shade;
+    metal::float4 _e29 = item.color;
+    metal::float4 _e33 = item.toon;
+    light = metal::mix(_e25.xyz, _e29.xyz, metal::max(metal::dot(n_6, _e33.xyz), 0.0));
+    metal::float4 _e44 = light_map.sample(light_samp, p_12.light, metal::level(0.0));
+    metal::float3 baked = _e44.xyz;
+    float _e49 = item.toon.w;
+    if (_e49 > 0.0) {
+        metal::float4 _e54 = item.color;
+        float _e61 = item.toon.w;
+        light = ((_e54.xyz * baked) * baked) * _e61;
     }
-    float _e65 = item.edge.w;
-    float haze = 1.0 - metal::exp(-(_e65) / p_12.at.w);
-    metal::float3 _e74 = light;
-    metal::float3 _e77 = film((color.xyz * _e74) + glow);
-    metal::float4 _e80 = item.edge;
-    float _e87 = item.color.w;
-    return metal::float4(metal::mix(_e77, _e80.xyz, haze), color.w * _e87);
+    metal::float3 _e63 = light;
+    metal::float3 _e64 = light;
+    light = _e63 + (metal::max(metal::float3(1.0) - _e64, metal::float3(0.0)) * lamps);
+    float _e76 = item.edge.w;
+    float haze = 1.0 - metal::exp(-(_e76) / p_12.at.w);
+    metal::float3 _e85 = light;
+    metal::float3 _e88 = film((color.xyz * _e85) + glow);
+    metal::float4 _e91 = item.edge;
+    float _e98 = item.color.w;
+    return metal::float4(metal::mix(_e88, _e91.xyz, haze), color.w * _e98);
 }
 
 metal::int2 naga_f2i32(metal::float2 value) {
@@ -433,8 +437,8 @@ float spot(
     metal::float2 p_13
 ) {
     uint h = {};
-    metal::uint2 i_4 = static_cast<metal::uint2>(naga_f2i32(p_13));
-    h = (i_4.x * 1597334677u) ^ (i_4.y * 3812015801u);
+    metal::uint2 i_5 = static_cast<metal::uint2>(naga_f2i32(p_13));
+    h = (i_5.x * 1597334677u) ^ (i_5.y * 3812015801u);
     uint _e11 = h;
     uint _e12 = h;
     h = (_e11 ^ (_e12 >> 15u)) * 2246822519u;
@@ -449,14 +453,58 @@ float spot(
 float cloud(
     metal::float2 p_14
 ) {
-    metal::float2 i_5 = metal::floor(p_14);
+    metal::float2 i_6 = metal::floor(p_14);
     metal::float2 f = metal::fract(p_14);
     metal::float2 k_2 = (f * f) * (metal::float2(3.0) - (2.0 * f));
-    float _e10 = spot(i_5);
-    float _e15 = spot(i_5 + metal::float2(1.0, 0.0));
-    float _e22 = spot(i_5 + metal::float2(0.0, 1.0));
-    float _e26 = spot(i_5 + metal::float2(1.0));
+    float _e10 = spot(i_6);
+    float _e15 = spot(i_6 + metal::float2(1.0, 0.0));
+    float _e22 = spot(i_6 + metal::float2(0.0, 1.0));
+    float _e26 = spot(i_6 + metal::float2(1.0));
     return metal::mix(metal::mix(_e10, _e15, k_2.x), metal::mix(_e22, _e26, k_2.x), k_2.y);
+}
+
+metal::float3 lamps_through(
+    metal::float3 world_2,
+    constant Scene& scene,
+    constant Draw& item
+) {
+    metal::float3 sum_2 = metal::float3(0.0);
+    int i_4 = 0;
+    float _e7 = item.rim.w;
+    if (_e7 != 1.0) {
+        metal::float3 _e10 = sum_2;
+        return _e10;
+    }
+    uint2 loop_bound_3 = uint2(4294967295u);
+    bool loop_init_3 = true;
+    while(true) {
+        if (metal::all(loop_bound_3 == uint2(0u))) { break; }
+        loop_bound_3 -= uint2(loop_bound_3.y == 0u, 1u);
+        if (!loop_init_3) {
+            int _e49 = i_4;
+            i_4 = as_type<int>(as_type<uint>(_e49) + as_type<uint>(1));
+        }
+        loop_init_3 = false;
+        int _e13 = i_4;
+        float _e17 = scene.sun.w;
+        if (_e13 < naga_f2i32(_e17)) {
+        } else {
+            break;
+        }
+        {
+            int _e22 = i_4;
+            Lamp lamp_1 = scene.lamps.inner[_e22];
+            metal::float3 way_2 = lamp_1.at.xyz - world_2;
+            metal::float3 _e28 = sum_2;
+            metal::float4 _e31 = item.rim;
+            sum_2 = _e28 + ((_e31.xyz * lamp_1.color.xyz) / metal::float3(metal::max(metal::dot(way_2, way_2) + (lamp_1.at.w * lamp_1.at.w), 0.000001)));
+        }
+    }
+    metal::float3 _e51 = sum_2;
+    float _e53 = sum_2.x;
+    float _e55 = sum_2.y;
+    float _e57 = sum_2.z;
+    return _e51 / metal::float3(metal::max(1.0, metal::max(_e53, metal::max(_e55, _e57))));
 }
 
 metal::float3 turned(
@@ -483,11 +531,11 @@ Member join(
     metal::float3 _e7 = turned(s.turn, c_9.normal / s.size);
     metal::float3 n_7 = metal::normalize(_e7);
     metal::float3 _e14 = turned(s.turn, c_9.pos * s.size);
-    metal::float3 world_3 = (s.at + _e14) + (n_7 * grow_1);
+    metal::float3 world_4 = (s.at + _e14) + (n_7 * grow_1);
     metal::float4x4 _e20 = scene.view_proj;
     metal::float3 _e27 = linear(s.color);
     metal::float3 _e29 = linear(s.shade);
-    return Member {_e20 * metal::float4(world_3, 1.0), n_7, c_9.uv, c_9.shift, {0, 0, 0, 0}, _e27, _e29};
+    return Member {_e20 * metal::float4(world_4, 1.0), n_7, c_9.uv, c_9.shift, {0, 0, 0, 0}, _e27, _e29};
 }
 
 struct mesh_vsInput {
@@ -555,7 +603,7 @@ struct cut_fsInput {
     metal::float2 uv [[user(loc1), center_perspective]];
     float shift_2 [[user(loc2), center_perspective]];
     metal::float2 light_1 [[user(loc3), center_perspective]];
-    metal::float3 world_2 [[user(loc4), center_perspective]];
+    metal::float3 world_3 [[user(loc4), center_perspective]];
 };
 fragment void cut_fs(
   cut_fsInput varyings_2 [[stage_in]]
@@ -563,7 +611,7 @@ fragment void cut_fs(
 , metal::texture2d<float, metal::access::sample> color_map [[texture(0)]]
 , metal::sampler color_samp [[sampler(0)]]
 ) {
-    const Point p = { at_3, varyings_2.normal_1, varyings_2.uv, varyings_2.shift_2, {}, varyings_2.light_1, {}, varyings_2.world_2 };
+    const Point p = { at_3, varyings_2.normal_1, varyings_2.uv, varyings_2.shift_2, {}, varyings_2.light_1, {}, varyings_2.world_3 };
     metal::float4 _e4 = color_map.sample(color_samp, p.uv);
     if (_e4.w < 0.5) {
         metal::discard_fragment();
@@ -578,7 +626,7 @@ struct mesh_fsInput {
     metal::float2 uv [[user(loc1), center_perspective]];
     float shift_2 [[user(loc2), center_perspective]];
     metal::float2 light_1 [[user(loc3), center_perspective]];
-    metal::float3 world_2 [[user(loc4), center_perspective]];
+    metal::float3 world_3 [[user(loc4), center_perspective]];
 };
 struct mesh_fsOutput {
     metal::float4 member_3 [[color(0)]];
@@ -594,7 +642,7 @@ fragment mesh_fsOutput mesh_fs(
 , metal::texture2d<float, metal::access::sample> shade_map [[texture(1)]]
 , metal::sampler shade_samp [[sampler(1)]]
 ) {
-    const Point p_1 = { at_4, varyings_3.normal_1, varyings_3.uv, varyings_3.shift_2, {}, varyings_3.light_1, {}, varyings_3.world_2 };
+    const Point p_1 = { at_4, varyings_3.normal_1, varyings_3.uv, varyings_3.shift_2, {}, varyings_3.light_1, {}, varyings_3.world_3 };
     metal::float4 _e3 = drawn(p_1, front, 1.0, scene, item, color_map, color_samp, shade_map, shade_samp);
     return mesh_fsOutput { _e3 };
 }
@@ -605,7 +653,7 @@ struct mesh_sun_fsInput {
     metal::float2 uv [[user(loc1), center_perspective]];
     float shift_2 [[user(loc2), center_perspective]];
     metal::float2 light_1 [[user(loc3), center_perspective]];
-    metal::float3 world_2 [[user(loc4), center_perspective]];
+    metal::float3 world_3 [[user(loc4), center_perspective]];
 };
 struct mesh_sun_fsOutput {
     metal::float4 member_4 [[color(0)]];
@@ -624,7 +672,7 @@ fragment mesh_sun_fsOutput mesh_sun_fs(
 , metal::texture2d<float, metal::access::sample> shade_map [[texture(1)]]
 , metal::sampler shade_samp [[sampler(1)]]
 ) {
-    const Point p_2 = { at_5, varyings_4.normal_1, varyings_4.uv, varyings_4.shift_2, {}, varyings_4.light_1, {}, varyings_4.world_2 };
+    const Point p_2 = { at_5, varyings_4.normal_1, varyings_4.uv, varyings_4.shift_2, {}, varyings_4.light_1, {}, varyings_4.world_3 };
     metal::float3 n_8 = metal::normalize(p_2.normal) * (front_1 ? 1.0 : -1.0);
     metal::float4 _e11 = scene.sun;
     float _e16 = item.rim.w;
@@ -640,7 +688,7 @@ struct patch_fsInput {
     metal::float2 uv [[user(loc1), center_perspective]];
     float shift_2 [[user(loc2), center_perspective]];
     metal::float2 light_1 [[user(loc3), center_perspective]];
-    metal::float3 world_2 [[user(loc4), center_perspective]];
+    metal::float3 world_3 [[user(loc4), center_perspective]];
 };
 struct patch_fsOutput {
     metal::float4 member_5 [[color(0)]];
@@ -650,7 +698,7 @@ fragment patch_fsOutput patch_fs(
 , metal::float4 at_6 [[position]]
 , constant Draw& item [[buffer(1)]]
 ) {
-    const Point p_3 = { at_6, varyings_5.normal_1, varyings_5.uv, varyings_5.shift_2, {}, varyings_5.light_1, {}, varyings_5.world_2 };
+    const Point p_3 = { at_6, varyings_5.normal_1, varyings_5.uv, varyings_5.shift_2, {}, varyings_5.light_1, {}, varyings_5.world_3 };
     float far_2 = metal::length(p_3.uv - metal::float2(0.5)) * 2.0;
     float k_3 = metal::max(1.0 - (far_2 * far_2), 0.0);
     metal::float4 _e15 = item.color;
@@ -664,7 +712,7 @@ struct surface_fsInput {
     metal::float2 uv [[user(loc1), center_perspective]];
     float shift_2 [[user(loc2), center_perspective]];
     metal::float2 light_1 [[user(loc3), center_perspective]];
-    metal::float3 world_2 [[user(loc4), center_perspective]];
+    metal::float3 world_3 [[user(loc4), center_perspective]];
 };
 struct surface_fsOutput {
     metal::float4 member_6 [[color(0)]];
@@ -682,20 +730,20 @@ fragment surface_fsOutput surface_fs(
 , metal::texture2d<float, metal::access::sample> light_map [[texture(2)]]
 , metal::sampler light_samp [[sampler(2)]]
 ) {
-    const Point p_4 = { at_7, varyings_6.normal_1, varyings_6.uv, varyings_6.shift_2, {}, varyings_6.light_1, {}, varyings_6.world_2 };
+    const Point p_4 = { at_7, varyings_6.normal_1, varyings_6.uv, varyings_6.shift_2, {}, varyings_6.light_1, {}, varyings_6.world_3 };
     bool local = {};
-    metal::float4 _e2 = surface(p_4, front_2, item, color_map, color_samp, shade_map, shade_samp, light_map, light_samp);
-    if (!((_e2.w < 0.5))) {
-        bool _e9 = dissolves(p_4, front_2, scene);
-        local = _e9;
+    metal::float4 _e4 = surface(p_4, front_2, metal::float3(0.0), item, color_map, color_samp, shade_map, shade_samp, light_map, light_samp);
+    if (!((_e4.w < 0.5))) {
+        bool _e11 = dissolves(p_4, front_2, scene);
+        local = _e11;
     } else {
         local = true;
     }
-    bool _e11 = local;
-    if (_e11) {
+    bool _e13 = local;
+    if (_e13) {
         metal::discard_fragment();
     }
-    return surface_fsOutput { metal::float4(_e2.xyz, 1.0) };
+    return surface_fsOutput { metal::float4(_e4.xyz, 1.0) };
 }
 
 
@@ -704,7 +752,7 @@ struct surface_sun_fsInput {
     metal::float2 uv [[user(loc1), center_perspective]];
     float shift_2 [[user(loc2), center_perspective]];
     metal::float2 light_1 [[user(loc3), center_perspective]];
-    metal::float3 world_2 [[user(loc4), center_perspective]];
+    metal::float3 world_3 [[user(loc4), center_perspective]];
 };
 struct surface_sun_fsOutput {
     metal::float4 member_7 [[color(0)]];
@@ -723,7 +771,7 @@ fragment surface_sun_fsOutput surface_sun_fs(
 , metal::texture2d<float, metal::access::sample> shade_map [[texture(1)]]
 , metal::sampler shade_samp [[sampler(1)]]
 ) {
-    const Point p_5 = { at_8, varyings_7.normal_1, varyings_7.uv, varyings_7.shift_2, {}, varyings_7.light_1, {}, varyings_7.world_2 };
+    const Point p_5 = { at_8, varyings_7.normal_1, varyings_7.uv, varyings_7.shift_2, {}, varyings_7.light_1, {}, varyings_7.world_3 };
     bool local_1 = {};
     metal::float3 lighting = {};
     int index = 0;
@@ -752,16 +800,16 @@ fragment surface_sun_fsOutput surface_sun_fs(
     lighting = sky + ((_e64.xyz * metal::float3(1.06, 1.0, 0.88)) * (facing_1 * _e72));
     float _e80 = item.rim.w;
     if (_e80 == 1.0) {
-        uint2 loop_bound_3 = uint2(4294967295u);
-        bool loop_init_3 = true;
+        uint2 loop_bound_4 = uint2(4294967295u);
+        bool loop_init_4 = true;
         while(true) {
-            if (metal::all(loop_bound_3 == uint2(0u))) { break; }
-            loop_bound_3 -= uint2(loop_bound_3.y == 0u, 1u);
-            if (!loop_init_3) {
+            if (metal::all(loop_bound_4 == uint2(0u))) { break; }
+            loop_bound_4 -= uint2(loop_bound_4.y == 0u, 1u);
+            if (!loop_init_4) {
                 int _e127 = index;
                 index = as_type<int>(as_type<uint>(_e127) + as_type<uint>(1));
             }
-            loop_init_3 = false;
+            loop_init_4 = false;
             int _e85 = index;
             float _e89 = scene.sun.w;
             if (_e85 < naga_f2i32(_e89)) {
@@ -770,13 +818,13 @@ fragment surface_sun_fsOutput surface_sun_fs(
             }
             {
                 int _e94 = index;
-                Lamp lamp_1 = scene.lamps.inner[_e94];
-                metal::float3 way_2 = lamp_1.at.xyz - p_5.world;
-                float far_3 = metal::max(metal::dot(way_2, way_2), 0.000001);
-                float diffuse = metal::max(metal::dot(n_9, way_2), 0.0) / metal::sqrt(far_3);
+                Lamp lamp_2 = scene.lamps.inner[_e94];
+                metal::float3 way_3 = lamp_2.at.xyz - p_5.world;
+                float far_3 = metal::max(metal::dot(way_3, way_3), 0.000001);
+                float diffuse = metal::max(metal::dot(n_9, way_3), 0.0) / metal::sqrt(far_3);
                 metal::float3 _e109 = lighting;
                 metal::float4 _e112 = item.rim;
-                lighting = _e109 + ((_e112.xyz * lamp_1.color.xyz) * (diffuse / (far_3 + (lamp_1.at.w * lamp_1.at.w))));
+                lighting = _e109 + ((_e112.xyz * lamp_2.color.xyz) * (diffuse / (far_3 + (lamp_2.at.w * lamp_2.at.w))));
             }
         }
     }
@@ -794,7 +842,7 @@ struct wet_fsInput {
     metal::float2 uv [[user(loc1), center_perspective]];
     float shift_2 [[user(loc2), center_perspective]];
     metal::float2 light_1 [[user(loc3), center_perspective]];
-    metal::float3 world_2 [[user(loc4), center_perspective]];
+    metal::float3 world_3 [[user(loc4), center_perspective]];
 };
 struct wet_fsOutput {
     metal::float4 member_8 [[color(0)]];
@@ -810,7 +858,7 @@ fragment wet_fsOutput wet_fs(
 , metal::texture2d<float, metal::access::sample> light_map [[texture(2)]]
 , metal::sampler light_samp [[sampler(2)]]
 ) {
-    const Point p_6 = { at_9, varyings_8.normal_1, varyings_8.uv, varyings_8.shift_2, {}, varyings_8.light_1, {}, varyings_8.world_2 };
+    const Point p_6 = { at_9, varyings_8.normal_1, varyings_8.uv, varyings_8.shift_2, {}, varyings_8.light_1, {}, varyings_8.world_3 };
     metal::float3 seen = metal::float3(0.0);
     int k = 0;
     metal::float4 _e4 = color_map.sample(color_samp, p_6.uv);
@@ -831,16 +879,16 @@ fragment wet_fsOutput wet_fs(
     float smear = metal::mix(0.05, 0.0015, puddle);
     float _e71 = spot(metal::floor(p_6.at.xy));
     float shake = _e71 - 0.5;
-    uint2 loop_bound_4 = uint2(4294967295u);
-    bool loop_init_4 = true;
+    uint2 loop_bound_5 = uint2(4294967295u);
+    bool loop_init_5 = true;
     while(true) {
-        if (metal::all(loop_bound_4 == uint2(0u))) { break; }
-        loop_bound_4 -= uint2(loop_bound_4.y == 0u, 1u);
-        if (!loop_init_4) {
+        if (metal::all(loop_bound_5 == uint2(0u))) { break; }
+        loop_bound_5 -= uint2(loop_bound_5.y == 0u, 1u);
+        if (!loop_init_5) {
             int _e104 = k;
             k = as_type<int>(as_type<uint>(_e104) + as_type<uint>(1));
         }
-        loop_init_4 = false;
+        loop_init_5 = false;
         int _e79 = k;
         if (_e79 < 10) {
         } else {
@@ -876,7 +924,7 @@ struct glass_fsInput {
     metal::float2 uv [[user(loc1), center_perspective]];
     float shift_2 [[user(loc2), center_perspective]];
     metal::float2 light_1 [[user(loc3), center_perspective]];
-    metal::float3 world_2 [[user(loc4), center_perspective]];
+    metal::float3 world_3 [[user(loc4), center_perspective]];
 };
 struct glass_fsOutput {
     metal::float4 member_9 [[color(0)]];
@@ -894,13 +942,14 @@ fragment glass_fsOutput glass_fs(
 , metal::texture2d<float, metal::access::sample> light_map [[texture(2)]]
 , metal::sampler light_samp [[sampler(2)]]
 ) {
-    const Point p_7 = { at_11, varyings_9.normal_1, varyings_9.uv, varyings_9.shift_2, {}, varyings_9.light_1, {}, varyings_9.world_2 };
-    metal::float4 _e2 = surface(p_7, front_4, item, color_map, color_samp, shade_map, shade_samp, light_map, light_samp);
-    bool _e3 = dissolves(p_7, front_4, scene);
-    if (_e3) {
+    const Point p_7 = { at_11, varyings_9.normal_1, varyings_9.uv, varyings_9.shift_2, {}, varyings_9.light_1, {}, varyings_9.world_3 };
+    metal::float3 _e3 = lamps_through(p_7.world, scene, item);
+    metal::float4 _e4 = surface(p_7, front_4, _e3, item, color_map, color_samp, shade_map, shade_samp, light_map, light_samp);
+    bool _e5 = dissolves(p_7, front_4, scene);
+    if (_e5) {
         metal::discard_fragment();
     }
-    return glass_fsOutput { _e2 };
+    return glass_fsOutput { _e4 };
 }
 
 

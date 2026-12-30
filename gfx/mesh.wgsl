@@ -186,20 +186,21 @@ fn dissolves(p: Point, front: bool) -> bool {
 
 // Colours brighter than 1 turn paler, as on film. Up to 1 nothing changes.
 fn film(c: vec3<f32>) -> vec3<f32> { return c + max(max(c.r, max(c.g, c.b)) - 1.0, 0.0) * 0.22; }
-// The second picture is what glows. Its smaller copies are used far away.
-fn surface(p: Point, front: bool) -> vec4<f32> {
+// The second picture is what glows. Its smaller copies are used far away. `lamps` brighten it up to white and no further.
+fn surface(p: Point, front: bool, lamps: vec3<f32>) -> vec4<f32> {
     let color = textureSample(color_map, color_samp, p.uv);
     let glow = textureSample(shade_map, shade_samp, p.uv).rgb * item.glow.rgb;
     let n = normalize(p.normal) * select(-1.0, 1.0, front);
     var light = mix(item.shade.rgb, item.color.rgb, max(dot(n, item.toon.xyz), 0.0));
     let baked = textureSampleLevel(light_map, light_samp, p.light, 0.0).rgb;
     if (item.toon.w > 0.0) { light = item.color.rgb * baked * baked * item.toon.w; }
+    light += max(1.0 - light, vec3<f32>(0.0)) * lamps;
     // The last part of a pixel's place is one over its distance ahead of the viewer.
     let haze = 1.0 - exp(-item.edge.w / p.at.w);
     return vec4<f32>(mix(film(color.rgb * light + glow), item.edge.rgb, haze), color.a * item.color.a);
 }
 @fragment fn surface_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let c = surface(p, front);
+    let c = surface(p, front, vec3<f32>(0.0));
     if (c.a < 0.5 || dissolves(p, front)) { discard; }
     return vec4<f32>(c.rgb, 1.0);
 }
@@ -259,8 +260,19 @@ fn cloud(p: vec2<f32>) -> f32 {
     let dry = color * item.color.rgb * baked * baked * item.toon.w * mix(1.0, 0.4, puddle);
     return vec4<f32>(mix(mix(dry, seen, shine), item.edge.rgb, 1.0 - exp(-item.edge.w * far)), 1.0);
 }
+// Light passes through glass, so a lamp reaches it from either side.
+fn lamps_through(world: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    if (item.rim.w != 1.0) { return sum; }
+    for (var i = 0; i < i32(scene.sun.w); i++) {
+        let lamp = scene.lamps[i];
+        let way = lamp.at.xyz - world;
+        sum += item.rim.rgb * lamp.color.rgb / max(dot(way, way) + lamp.at.w * lamp.at.w, 0.000001);
+    }
+    return sum / max(1.0, max(sum.r, max(sum.g, sum.b)));
+}
 @fragment fn glass_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let c = surface(p, front);
+    let c = surface(p, front, lamps_through(p.world));
     if (dissolves(p, front)) { discard; }
     return c;
 }
