@@ -92,7 +92,7 @@ struct Painter { program: u32 = 0, uses: Vec<u32> = [] }
 @derive(Copy)
 struct Shade { frame: u32 = 0, map: u32 = 0, numbers: u32 = 0, solid: u32 = 0, cut: u32 = 0, mesh: u32 = 0, coated: u32 = 0 }
 @derive(Copy)
-struct Shape { array: u32 = 0, points: u32 = 0, indices: u32 = 0, count: u32 = 0, ball: gfx.Ball = gfx.Ball {}, half: [f32; 4] = [0.0; 4] }
+struct Shape { array: u32 = 0, points: u32 = 0, indices: u32 = 0, count: u32 = 0, bounds: gfx.MeshBounds = gfx.MeshBounds {} }
 /// `groups` were made for a mesh of the size `ball`, and `stale` are the spots changed since. `big` are the ones worth looking behind.
 struct Crowd { buffer: u32 = 0, count: u64 = 0, ball: gfx.Ball = gfx.Ball {}, groups: Vec<gfx.Group> = [], stale: Vec<(u64, u64)> = [], big: Vec<u32> = [] }
 @derive(Copy)
@@ -122,6 +122,7 @@ struct Canvas {
     /// The scene itself first, then each half.
     halves: Vec<Half> = []
     shade: Shade = Shade {}
+    shadows: gfx.ShadowCache = gfx.ShadowCache {}
     has_bright: bool = false
     textures: Vec<u32> = []
     shapes: Vec<Shape> = []
@@ -219,7 +220,7 @@ fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
 }
 
 fn shape(m: gfx.Mesh) -> Shape needs { Gl } {
-    let s = Shape { array: Gl.create_vertex_array(), points: Gl.create_buffer(), indices: Gl.create_buffer(), count: m.indices.len().to_u32(), ball: m.ball(), half: m.half(false) }
+    let s = Shape { array: Gl.create_vertex_array(), points: Gl.create_buffer(), indices: Gl.create_buffer(), count: m.indices.len().to_u32(), bounds: m.bounds() }
     let stride = std.mem.size_of<gfx.MeshPoint>()
     Gl.bind_vertex_array(s.array)
     Gl.bind_buffer(ARRAY, s.points)
@@ -235,6 +236,7 @@ fn Canvas.check(r: Canvas) needs { Gl } fails { gfx.Lost } { if Gl.ready() != r.
 
 fn Canvas.set_picture(mut r: Canvas, slot: u64, b: paint.Bitmap, fine: bool) needs { Gl } fails { gfx.Lost } {
     r.check()?
+    r.shadows.clear()
     Gl.delete_texture(r.textures[slot])
     r.textures[slot] = if b.w == 0 { 0 } else { texture(b.w.to_u32(), b.h.to_u32(), b.px, SRGB8_ALPHA8, fine) }
 }
@@ -246,6 +248,7 @@ fn Shape.drop(s: Shape) needs { Gl } {
 }
 fn Canvas.set_mesh(mut r: Canvas, slot: u64, m: gfx.Mesh) needs { Gl } fails { gfx.Lost } {
     r.check()?
+    r.shadows.clear()
     r.shapes[slot].drop()
     r.shapes[slot] = if m.points.is_empty() { Shape {} } else { shape(m) }
 }
@@ -446,9 +449,9 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], aroun
     let sight = s.sight()
     let runs: Vec<Vec<gfx.Run>> = []
     for c in s.crowds {
-        r.crowds[c.crowd].sort_out(crowds[c.crowd], r.shapes[c.details[0].mesh].ball)
+        r.crowds[c.crowd].sort_out(crowds[c.crowd], r.shapes[c.details[0].mesh].bounds.ball)
         let shape = r.shapes[c.details[0].mesh]
-        let shadows = if c.fills { sight.shadows(crowds[c.crowd], r.crowds[c.crowd].big, shape.ball, shape.half) } else { [] }
+        let shadows = if c.fills { sight.shadows(crowds[c.crowd], r.crowds[c.crowd].big, shape.bounds.ball, shape.bounds.half) } else { [] }
         let own = sight.runs(r.crowds[c.crowd].groups, r.crowds[c.crowd].count, c.details, shadows)
         let times: u64 = if c.outlined { 2 } else { 1 }
         for one in own {
@@ -550,8 +553,20 @@ fn Canvas.draw_shade(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
         Gl.attach_depth(own.map)
         if Gl.complete() == 0 { return false }
     }
-    // `Sun` takes two steps, then come its views as scenes and where the casters stand.
+    let shapes = r.shapes.view_of()
+    let areas = r.shadows.redraw(s.suns, s.casters) { i => shapes[i].bounds }
     let numbers = s.sun_block()
+    let dirty = false
+    for i in 0..s.suns.len() { if areas[i] != gfx.SHADOW_CLEAN { dirty = true } }
+    if !dirty {
+        // The last view may have gone away without changing the others.
+        Gl.bind_buffer(UNIFORMS, r.shade.numbers)
+        Gl.floats(UNIFORMS, numbers, (numbers.len() * 4).to_u32(), STREAM)
+        Gl.bind_buffer_range(UNIFORMS, 4, r.shade.numbers, 0, gfx.SUN_BYTES.to_u32())
+        Gl.bind_texture(3, r.shade.map)
+        return true
+    }
+    // `Sun` takes two steps, then come its views as scenes and where the casters stand.
     for v in s.suns { while numbers.len() % STEP != 0 { numbers.push(0.0) }; for n in s.block(v) { numbers.push(n) } }
     let (places, which) = s.stands()
     for model in places {
@@ -566,10 +581,18 @@ fn Canvas.draw_shade(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
     Gl.bind_framebuffer(FRAMEBUFFER, r.shade.frame)
     Gl.toggle(DEPTH_TEST, 1)
     Gl.toggle(CULL_FACE, 0)
-    Gl.clear(0.0, 0.0, 0.0, 0.0, DEPTH_BIT)
+    let whole = areas == [gfx.SHADOW_TILE; 4]
+    if whole { Gl.clear(0.0, 0.0, 0.0, 0.0, DEPTH_BIT) } else { Gl.toggle(SCISSOR_TEST, 1) }
     let used = 0u32
     for sun in 0..s.suns.len() {
-        Gl.viewport((sun % 2).to_i32() * side.to_i32(), (sun / 2).to_i32() * side.to_i32(), side, side)
+        let area = areas[sun]
+        if area == gfx.SHADOW_CLEAN { continue }
+        let (x, y) = ((sun % 2).to_u32() * side, (sun / 2).to_u32() * side)
+        Gl.viewport(x.to_i32(), y.to_i32(), side, side)
+        if !whole {
+            Gl.scissor((x + area.low[0]).to_i32(), (y + area.low[1]).to_i32(), area.high[0] - area.low[0], area.high[1] - area.low[1])
+            Gl.clear(0.0, 0.0, 0.0, 0.0, DEPTH_BIT)
+        }
         Gl.bind_buffer_range(UNIFORMS, 0, r.shade.numbers, ((2 + sun) * STEP * 4).to_u32(), gfx.SCENE_BYTES.to_u32())
         for i in 0..s.casters.len() {
             let c = s.casters[i]
@@ -586,6 +609,7 @@ fn Canvas.draw_shade(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
             r.triangles += own.count.to_u64() / 3
         }
     }
+    Gl.toggle(SCISSOR_TEST, 0)
     Gl.bind_texture(3, r.shade.map)
     Gl.bind_buffer_range(UNIFORMS, 0, r.uniforms, 0, gfx.SCENE_BYTES.to_u32())
     r.step("Shadow calls")
