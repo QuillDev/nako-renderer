@@ -11,9 +11,12 @@ struct Shade {
     sampler: Option<Object> = .None
     /// For solid things, and for those with holes.
     pipelines: [Option<Object>; 2] = [.None; 2]
+    /// Draws the farthest depth over part of the map, since a pass can only clear all of it.
+    clear: Option<Object> = .None
+    clear_state: Option<Object> = .None
 }
 
-fn Shade.release(own: Shade) needs { Metal } { for one in [own.map, own.sampler, own.pipelines[0], own.pipelines[1]] { drop(one) } }
+fn Shade.release(own: Shade) needs { Metal } { for one in [own.map, own.sampler, own.pipelines[0], own.pipelines[1], own.clear, own.clear_state] { drop(one) } }
 
 fn Shade.prepare(mut own: Shade, device: Object) -> bool needs { Metal } {
     if own.pipelines[1].is_some() { return true }
@@ -22,12 +25,27 @@ fn Shade.prepare(mut own: Shade, device: Object) -> bool needs { Metal } {
     if own.map.is_none() { own.map = target(device, DEPTH, side, side, 1) }
     if own.sampler.is_none() { own.sampler = sampler(device, .Shadow) }
     if own.map.is_none() || own.sampler.is_none() { return false }
+    if own.clear_state.is_none() { own.clear_state = depth_state(device, true, true) }
+    if own.clear.is_none() { own.clear = clear_pipeline(device) }
+    if own.clear.is_none() || own.clear_state.is_none() { return false }
     let library = compile(device, MESH_SOURCE) ?? return false
     defer Metal.release(library)
     if own.pipelines[0].is_none() { own.pipelines[0] = mesh_pipeline(device, library, "mesh", .None, 1, .None) }
     if own.pipelines[0].is_none() { return false }
     own.pipelines[1] = mesh_pipeline(device, library, "mesh", .Some("cut_fs"), 1, .None)
     own.pipelines[1].is_some()
+}
+
+fn clear_pipeline(device: Object) -> Option<Object> needs { Metal } {
+    let library = compile(device, BLOOM_SOURCE) ?? return .None
+    defer Metal.release(library)
+    let vs = Metal.function(library, text("whole_vs")) ?? return .None
+    defer Metal.release(vs)
+    let desc = Metal.make(Metal.pipeline_desc()) ?? return .None
+    defer Metal.release(desc)
+    Metal.vertex(desc, vs)
+    Metal.pipeline_depth(desc, DEPTH)
+    Metal.pipeline(device, desc, 0)
 }
 
 /// Gives a pass what the shaders look the sun up in.
@@ -37,12 +55,21 @@ fn Shade.hand(own: Shade, encoder: Object, scene: gfx.Scene) needs { Metal } {
     if own.sampler is .Some(one) { Metal.bind_sampler(encoder, one, SUN_MAP_SLOT) }
 }
 
-fn Stage.draw_shade(s: Stage, commands: Object, mut work: Work, scene: gfx.Scene, textures: [Option<Object>], poses: Object) -> bool needs { Metal } {
+/// Leaves views alone where nothing changed since the last frame.
+fn Stage.draw_shade(mut s: Stage, queue: Object, usual: Object, mut work: Work, scene: gfx.Scene, textures: [Option<Object>], poses: Object) -> bool needs { Metal } {
     let white = s.white ?? return false
+    let shapes = s.shapes.view_of()
+    let areas = s.shadows.redraw(scene.suns, scene.casters) { i => if i < shapes.len() && shapes[i] is .Some(shape) { shape.bounds } else { gfx.MeshBounds {} } }
+    let dirty = false
+    for i in 0..scene.suns.len() { if areas[i] != gfx.SHADOW_CLEAN { dirty = true } }
+    if !dirty { return true }
+    let whole = areas == [gfx.SHADOW_TILE; 4]
+    let commands = work.part(queue, usual, "Shadows") ?? return false
     let pass = Metal.pass(Metal.pass_desc())
     let depth = Metal.depth(pass)
     Metal.target(depth, s.shade.map ?? return false)
-    Metal.load(depth, 2)
+    // 1 loads and 2 clears.
+    Metal.load(depth, if whole { 2 } else { 1 })
     Metal.store(depth, 1)
     Metal.clear_depth(depth, 1.0)
     let state = s.depth_state ?? return false
@@ -53,7 +80,19 @@ fn Stage.draw_shade(s: Stage, commands: Object, mut work: Work, scene: gfx.Scene
     // The parts of a map share a place, so most need nothing but a draw.
     let (kind, stand): (Option<u64>, Option<u64>) = (.None, .None)
     for sun in 0..scene.suns.len() {
-        Metal.viewport(encoder, Viewport { x: (sun % 2).to_f64() * side, y: (sun / 2).to_f64() * side, width: side, height: side })
+        let area = areas[sun]
+        if area == gfx.SHADOW_CLEAN { continue }
+        let (x, y) = (sun % 2 * gfx.SUN_SIDE, sun / 2 * gfx.SUN_SIDE)
+        if !whole {
+            Metal.scissor(encoder, Scissor { x: x + area.low[0].to_u64(), y: y + area.low[1].to_u64(), width: (area.high[0] - area.low[0]).to_u64(), height: (area.high[1] - area.low[1]).to_u64() })
+            Metal.viewport(encoder, Viewport { x: x.to_f64(), y: y.to_f64(), width: side, height: side, near: 1.0 })
+            Metal.select_pipeline(encoder, s.shade.clear ?? { Metal.end(encoder); return false })
+            Metal.select_depth(encoder, s.shade.clear_state ?? { Metal.end(encoder); return false })
+            Metal.draw(encoder, 3, 0, 3, 1, 0)
+            Metal.select_depth(encoder, state)
+            kind = .None
+        }
+        Metal.viewport(encoder, Viewport { x: x.to_f64(), y: y.to_f64(), width: side, height: side })
         Metal.vertex_floats(encoder, scene.block(scene.suns[sun]), gfx.SCENE_BYTES, 0)
         for i in 0..scene.casters.len() {
             let c = scene.casters[i]
