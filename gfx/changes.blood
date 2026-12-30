@@ -19,11 +19,13 @@ fn mix(h: u64, v: u64) -> u64 { let x = (h ^ v).wrapping_mul(0x9e37_79b9_7f4a_7c
 fn mix4(h: u64, v: simd<f32, 4>) -> u64 { let a = std.simd.f32x4.to_array(v); let out = h; for i in 0..4u64 { out = mix(out, a[i].to_bits().to_u64()) }; out }
 fn mix4h(h: u64, v: simd<f16, 4>) -> u64 { mix4(h, v.to_f32()) }
 
-struct Grid { cells: Vec<u64>, across: u64, down: u64, kx: f32, ky: f32 }
+/// `reach` is the box of cells each command can touch, in draw order.
+struct Grid { cells: Vec<u64>, across: u64, down: u64, kx: f32, ky: f32, reach: Vec<[u64; 4]> = [] }
 /// Adds a command to every cell its box, in points, can reach inside its clip.
 fn Grid.touch(mut g: Grid, h: u64, box: [f32; 4], clip: paint.Clip) {
     let own = mix4(mix4(h, clip.rect), clip.radii)
     let cells = g.covered(box, clip)
+    g.reach.push(cells)
     for y in cells[1]..cells[3] { for x in cells[0]..cells[2] { let i = y * g.across + x; g.cells[i] = mix(g.cells[i], own) } }
 }
 
@@ -147,6 +149,22 @@ priv fn Resources.invalidate_edits(r: Resources, f: Frame, mut c: Changes, g: Gr
     }
 }
 
+/// Draws the commands that can touch one box of cells, in order.
+fn Resources.replay_near(r: Resources, f: Frame, mut p: paint.Surface, reach: [[u64; 4]], box: [u64; 4]) {
+    let n = 0u64
+    for s in f.steps {
+        let from = s.from
+        for i in s.from..s.to {
+            let own = reach[n]
+            n += 1
+            if own[0] < box[2] && box[0] < own[2] && own[1] < box[3] && box[1] < own[3] { continue }
+            if from < i { f.replay(mut p, Step { what: s.what, from, to: i, slot: s.slot }, r.pictures, r.mask, paint.Bitmap {}) }
+            from = i + 1
+        }
+        if from < s.to { f.replay(mut p, Step { what: s.what, from, to: s.to, slot: s.slot }, r.pictures, r.mask, paint.Bitmap {}) }
+    }
+}
+
 /// Bring the last picture in `p` up to date with this frame. Use one Changes for each surface.
 pub fn Resources.redraw(r: Resources, f: Frame, mut c: Changes, mut p: paint.Surface, w: u32, h: u32) -> bool {
     c.dirty.clear()
@@ -162,7 +180,7 @@ pub fn Resources.redraw(r: Resources, f: Frame, mut c: Changes, mut p: paint.Sur
         for b in boxes(c.cells, g.cells, g.across, g.down) {
             c.dirty.push([b[0] * CELL, b[1] * CELL, std.num.min(b[2] * CELL, full[2]), std.num.min(b[3] * CELL, full[3])])
             p.again((b[0] * CELL, b[2] * CELL), (b[1] * CELL, b[3] * CELL), f.argb)
-            for s in f.steps { f.replay(mut p, s, r.pictures, r.mask, paint.Bitmap {}) }
+            r.replay_near(f, mut p, g.reach, b)
         }
     }
     c.seen.clear()
