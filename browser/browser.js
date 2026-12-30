@@ -82,7 +82,7 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
       floats(p, 19).set([r.ms, r.calls, r.triangles, r.spots, Number(r.rough), Number(r.detailed), ...r.parts])
       return r.samples
     },
-    browser_atlas(p) { if (active) draw.atlas(new Uint8Array(memory().buffer, p >>> 0, ATLAS * ATLAS)) },
+    browser_atlas(p, from, to) { if (active) draw.atlas(bytes((p >>> 0) + from * ATLAS, (to - from) * ATLAS), from, to) },
     browser_begin(width, height, w, h, scale, clear) {
       if (!ready()) return 2
       if (draw.busy()) return 0

@@ -60,7 +60,7 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | Feature | Vulkan, Linux | Vulkan, Windows | Vulkan, Android | Metal, macOS | WebGL 2 | CPU |
 |---|---|---|---|---|---|---|
 | Shapes, strokes and text | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Tested in Edge on an RTX 5070. Plain boxes and holes are drawn on the card. Shadows, glass, glows, gradients, lines, triangles and letters are drawn on the CPU and laid over the scene | Tested |
-| `Resources.atlas_rows` | Written | Tested under Wine, software driver | Written | Written | Written | Tested under Wine |
+| `Resources.atlas_rows` | Written | Tested under Wine, software driver | Written | Tested offscreen on an M5 Pro | Written | Tested under Wine |
 | Pixel art, sprite sheets, slices, isolated mixes, snapshots, paths and pixel origins | Written | Written | Written | Written | Written | Tested on Linux |
 | `Resources.patch` and retained damage | Full texture sync | Full texture sync | Full texture sync | Full texture sync | Full texture sync | Tested on Linux |
 | Images | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Tested in Edge on an RTX 5070, with clips | Tested |

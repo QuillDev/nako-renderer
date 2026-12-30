@@ -12,7 +12,8 @@ pub extern service Canvas {
     fn submitted() -> u64 = "browser_submitted";
     fn completed() -> u64 = "browser_completed";
     fn picture(slot: u32, @ptr px: [u8], w: u32, h: u32, fine: u32) -> u32 = "browser_picture";
-    fn atlas(@ptr mask: [u8]) = "browser_atlas";
+    /// The mask is complete. Only rows [from, to) need copying.
+    fn atlas(@ptr mask: [u8], from: u32, to: u32) = "browser_atlas";
     fn mesh(slot: u32, @ptr points: [gfx.MeshPoint], np: u32, @ptr indices: [u32], ni: u32) = "browser_mesh";
     fn crowd(slot: u32, @ptr spots: [gfx.Spot], n: u32) = "browser_crowd";
     fn respot(slot: u32, from: u32, @ptr spots: [gfx.Spot], n: u32) = "browser_respot";
@@ -112,7 +113,7 @@ pub layer Renderer: gfx.Driver needs { Canvas } {
     }
     fn crowd(_state: u64, slot: u64, spots: [gfx.Spot]) { if on_card() { Canvas.crowd(slot.to_u32(), spots, spots.len().to_u32()) } }
     fn respot(_state: u64, slot: u64, from: u64, spots: [gfx.Spot]) { if on_card() { Canvas.respot(slot.to_u32(), from.to_u32(), spots, spots.len().to_u32()) } }
-    fn atlas(_state: u64, mask: [u8], _from: u64, _to: u64) { Canvas.atlas(mask) }
+    fn atlas(_state: u64, mask: [u8], from: u64, to: u64) { Canvas.atlas(mask, from.to_u32(), to.to_u32()) }
     fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } {
         let (x, y, scale) = f.viewport()
         let status = Canvas.begin(w, h, x, y, scale, f.clear_pixel())

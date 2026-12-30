@@ -127,11 +127,20 @@ fn Resources.join_updates(mut r: Resources) {
 }
 pub fn Resources.atlas(mut r: Resources, move mask: Vec<u8>) -> bool {
     if mask.len() != ATLAS * ATLAS { return false }
+    let (from, to) = if r.mask.is_empty() { (0u64, ATLAS) } else { changed_rows(r.mask, mask) }
+    if from >= to { return true }
     r.mask = move mask
     r.mask_version += 1
-    r.first_row = 0
-    r.end_row = ATLAS
+    r.first_row = std.num.min(r.first_row, from)
+    r.end_row = std.num.max(r.end_row, to)
     true
+}
+/// The first row that differs and the one after the last. Equal when none does.
+fn changed_rows(old: [u8], new: [u8]) -> (u64, u64) {
+    let (from, to) = (0u64, ATLAS)
+    while from < to && old[from * ATLAS..(from + 1) * ATLAS] == new[from * ATLAS..(from + 1) * ATLAS] { from += 1 }
+    while to > from && old[(to - 1) * ATLAS..to * ATLAS] == new[(to - 1) * ATLAS..to * ATLAS] { to -= 1 }
+    (from, to)
 }
 /// Copy changed rows from a complete glyph mask. A new mask always starts with all rows.
 pub fn Resources.atlas_rows(mut r: Resources, mask: [u8], from: u64, to: u64) -> bool {

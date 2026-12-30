@@ -120,6 +120,23 @@ fn Draw.replace(mut d: Draw, device: Object, slot: u64, w: u64, h: u64, data: [u
     true
 }
 
+/// Changes rows of the glyph mask. The queue does it after the frames already sent, so none of them sees it.
+fn Draw.letters(d: Draw, device: Object, queue: Object, mask: [u8], from: u64, to: u64) -> bool needs { Metal } {
+    let .Some(texture) = d.textures[ATLAS_SLOT] else { return false }
+    let pool = Metal.pool()
+    defer Metal.drain(pool)
+    let size = (to - from) * gfx.ATLAS
+    let rows = Metal.rows(device, mask[from * gfx.ATLAS..to * gfx.ATLAS], size, 0) ?? return false
+    // The commands keep it until they finish.
+    defer Metal.release(rows)
+    let commands = Metal.commands(queue) ?? return false
+    let encoder = Metal.encoder(commands) ?? return false
+    Metal.blit(encoder, rows, 0, gfx.ATLAS, 0, Size { width: gfx.ATLAS, height: to - from, depth: 1 }, texture, 0, 0, Origin { y: from })
+    Metal.end(encoder)
+    Metal.commit(commands)
+    true
+}
+
 /// One immutable buffer per nonempty list. The encoder retains the buffers,
 /// so the next frame can be submitted before this one completes.
 fn instances(device: Object, f: gfx.Frame, i: gfx.Kind) -> Option<Object> needs { Metal } {
