@@ -269,7 +269,7 @@ export function createWebGPU({ device, context, code, scenes: shaders, smooths, 
     submitted: () => submitted,
     completed: () => completed,
     busy: () => submitted - completed > 1,
-    atlas(mask) { device.queue.writeTexture({ texture: atlas }, mask, { bytesPerRow: ATLAS }, [ATLAS, ATLAS]) },
+    atlas(rows, from, to) { device.queue.writeTexture({ texture: atlas, origin: [0, from] }, rows, { bytesPerRow: ATLAS }, [ATLAS, to - from]) },
     close() { discard(); memory?.destroy(); context.unconfigure(); device.destroy() },
     image(id, bytes, w, h, fine) {
       if (!w || !h || w * h * 4 > bytes.length || Math.max(w, h) > device.limits.maxTextureDimension2D) return 0

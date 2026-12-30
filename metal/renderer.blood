@@ -47,8 +47,12 @@ pub layer Renderer: gfx.Driver needs { Metal } {
     fn respot(state: u64, slot: u64, from: u64, spots: [gfx.Spot]) fails { gfx.Lost } {
         if !with(state, { p => p.draw.stage.load_spots(p.device, slot, from, spots) }) { fail gfx.Lost {} }
     }
-    fn atlas(state: u64, mask: [u8], _from: u64, _to: u64) fails { gfx.Lost } {
-        if !with(state, { p => p.draw.replace(p.device, ATLAS_SLOT, gfx.ATLAS, gfx.ATLAS, mask) }) { fail gfx.Lost {} }
+    fn atlas(state: u64, mask: [u8], from: u64, to: u64) fails { gfx.Lost } {
+        let ok = with(state) { p =>
+            if p.letters().is_none() || to - from == gfx.ATLAS { p.draw.replace(p.device, ATLAS_SLOT, gfx.ATLAS, gfx.ATLAS, mask) }
+            else { p.draw.letters(p.device, p.queue, mask, from, to) }
+        }
+        if !ok { fail gfx.Lost {} }
     }
     fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { p => p.begin(f, w, h)? }? }
     fn scene(state: u64, s: gfx.Scene, _r: gfx.Resources) fails { gfx.Lost } { attempt<(), gfx.Lost>(state) { p => p.scene(s)? }? }

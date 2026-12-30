@@ -114,3 +114,18 @@ test "small edits repaint only the visible tiles and match a full draw at both s
     assert r.redraw(f, mut changes, mut kept, 512, 256)
     assert changes.damage().len() == 0
 }
+
+test "a new sheet of letters sends only the rows that differ, along with rows still waiting" {
+    let r = Resources.new()
+    let sheet: Vec<u8> = Vec.filled(ATLAS * ATLAS, 0)
+    assert r.atlas(sheet.clone()) && r.first_row == 0 && r.end_row == ATLAS
+    r.synced()
+    assert r.atlas(sheet.clone()) && !r.changed()
+    sheet[300 * ATLAS + 7] = 9
+    sheet[310 * ATLAS + ATLAS - 1] = 9
+    assert r.atlas(sheet.clone()) && r.first_row == 300 && r.end_row == 311
+    assert r.mask()[300 * ATLAS + 7] == 9 && r.mask()[310 * ATLAS + ATLAS - 1] == 9
+    // Nothing was drawn since, so the earlier rows still have to go.
+    sheet[ATLAS * ATLAS - 1] = 9
+    assert r.atlas(move sheet) && r.first_row == 300 && r.end_row == ATLAS
+}

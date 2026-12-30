@@ -35,12 +35,10 @@ function triangle(ctx, v, p) {
 }
 
 // Pre-shaped glyphs from gfx use a grayscale coverage atlas instead of browser fonts.
-function createMask(bytes) {
-  const mask = Object.assign(document.createElement('canvas'), { width: ATLAS, height: ATLAS })
-  const ctx = mask.getContext('2d'), pixels = ctx.createImageData(ATLAS, ATLAS)
+function drawMask(mask, bytes, from, to) {
+  const ctx = mask.getContext('2d'), pixels = ctx.createImageData(ATLAS, to - from)
   for (let i = 0; i < bytes.length; i++) pixels.data[i * 4 + 3] = bytes[i]
-  ctx.putImageData(pixels, 0, 0)
-  return mask
+  ctx.putImageData(pixels, 0, from)
 }
 
 export function createCanvas(canvas, pictures, transparent = false) {
@@ -94,7 +92,10 @@ export function createCanvas(canvas, pictures, transparent = false) {
       out.set(pixels)
       return -pixels.length
     },
-    atlas(bytes) { mask = createMask(bytes) },
+    atlas(rows, from, to) {
+      mask ??= Object.assign(document.createElement('canvas'), { width: ATLAS, height: ATLAS })
+      drawMask(mask, rows, from, to)
+    },
     image(id, bytes, w, h) {
       if (!w || !h || w * h * 4 > bytes.length) return 0
       const source = Object.assign(document.createElement('canvas'), { width: w, height: h })
