@@ -32,6 +32,26 @@ test "a see-through texel shows what is behind it" {
     assert at(b, 4, 4) == [0u8, 0, 0, 255]
 }
 
+test "a lamp behind see-through art lights it as one in front does, up to white, and only if it takes lamps" {
+    let own = draw(0, 0.0, 0.0)
+    own.look = .Glass
+    own.inst.color = [0.2, 0.2, 0.2, 1.0]
+    own.inst.shade = [0.2, 0.2, 0.2, 1.0]
+    own.inst.edge = [0.0; 4]
+    let bright: Vec<u8> = []
+    for (z, strength, takes) in [(-0.5f32, 0.5f32, 1.0f32), (1.5, 0.5, 1.0), (1.5, 90.0, 1.0), (1.5, 0.5, 0.0)] {
+        let one = own
+        one.inst.rim = [1.0, 1.0, 1.0, takes]
+        let s = view(-1.0, [one])
+        s.lamps = [Lamp { at: [0.0, 0.0, z], size: 0.0, color: [strength, 0.0, 0.0] }]
+        let c = at(s.raster([square(0.5, 0.9, 0.0)], [], []), 4, 4)
+        // Only red light falls on it, so the rest stays as dark as it was.
+        assert c[1] == c[2] && c[1] > 100 && c[1] < 150
+        bright.push(c[0])
+    }
+    assert bright[0] == bright[1] && bright[0] > 170 && bright[0] < 255 && bright[2] == 255 && bright[3] < 150
+}
+
 test "a mesh that crosses the front of the view is cut, not dropped" {
     let m = square(0.5, 0.9, 0.0)
     m.points[0].pos[2] = -0.5

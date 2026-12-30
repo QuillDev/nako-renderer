@@ -89,7 +89,8 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | `fine` pictures: smaller copies for far away | Tested, software driver | Written | Written | Tested on an M5 Pro | Tested in Chrome, software driver | Reads the full size only |
 | Edge glow and haze on `Toon` | Tested, software driver | Written | Written | Tested on an M5 Pro | Tested in Chrome, software driver | Tested on Linux |
 | `Scene.lamps` on `Toon` | Tested, software driver | Written | Written | Tested on an M5 Pro | Written | Tested on Linux |
-| `Scene.lamps` on sun-shadowed `Surface` meshes | Tested, software driver | Written | Written | Written | Written | Tested on Linux |
+| `Scene.lamps` on sun-shadowed `Surface` meshes | Tested, software driver | Tested offscreen on an RTX 5070 | Written | Written | Tested in Edge on an RTX 5070 | Tested on Linux |
+| `Scene.lamps` on `Glass` | Written | Tested offscreen on an RTX 5070 | Written | Written | Tested in Edge on an RTX 5070 | Tested on Linux |
 | `Scene.suns`: shadows from the sun | Tested, software driver | Tested on an RTX 5070 | Written | Tested on an M5 Pro | Tested in Chrome, software driver | Tested on Linux, with coarser shadows |
 | Reuse unchanged sun shadow tiles and limit clears to moving meshes | Tested offscreen, software driver | Tested offscreen on a laptop GPU | Written | Redraws | Redraws | Redraws |
 | Skipping meshes hidden behind others, in scenes of 2048 or more | Tested, software driver | Tested on an RTX 5070 | Written | Draws them | Draws them | Draws them |
@@ -106,6 +107,7 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | `Scene.suns`: shadows from the sun | Tested in Chrome, software driver | Not written |
 | Reuse unchanged sun shadow tiles and limit clears to moving meshes | Tested in Chrome, software driver | Not supported |
 | `Scene.lamps` on sun-shadowed `Surface` meshes | Written | Written, CPU rasterization |
+| `Scene.lamps` on `Glass` | Written | Not written |
 | Scenes without `smooth` | Tested in Chrome, software driver | Always rough |
 | Drawing a scene in one pass | Tested in Chrome, software driver; earlier version tested on a Mali-G715 phone | Not supported |
 | Drawing a scene straight on the canvas, where the browser smooths it right | Tested in Chrome, software driver, with direct placement forced | Not supported |

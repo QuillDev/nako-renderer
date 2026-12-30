@@ -214,6 +214,17 @@ fn lamplight(s: Scene, d: MeshDraw, p: Corner, n: [f32; 3]) -> [f32; 3] {
     [sum[0] / most, sum[1] / most, sum[2] / most]
 }
 
+/// What the lamps add to glass, as `lamps_through` in `mesh.wgsl`.
+fn lamps_through(s: Scene, i: MeshInst, world: [f32; 3]) -> [f32; 3] {
+    let sum: [f32; 3] = [0.0; 3]
+    for l in s.lamps {
+        let way = [l.at[0] - world[0], l.at[1] - world[1], l.at[2] - world[2]]
+        for c in 0..3u64 { sum[c] = sum[c] + i.rim[c] * l.color[c] / std.f32.max(dot(way, way) + l.size * l.size, 0.000001) }
+    }
+    let most = std.f32.max(1.0, std.f32.max(sum[0], std.f32.max(sum[1], sum[2])))
+    [sum[0] / most, sum[1] / most, sum[2] / most]
+}
+
 /// As in `mesh.wgsl`, but with an edge instead of dots.
 fn Scene.dissolves(s: Scene, p: Corner, n: [f32; 3], front: bool) -> bool {
     let .Some(t) = s.through else { return false }
@@ -290,6 +301,10 @@ fn Sheet.shade(t: Sheet, p: Corner, near: f32, s: Scene, d: MeshDraw, front: boo
             }
         }
     } else { out = toward([i.shade[0], i.shade[1], i.shade[2]], [i.color[0], i.color[1], i.color[2]], facing) }
+    if d.look == .Glass && i.rim[3] == 1.0 {
+        let light = lamps_through(s, i, p.world)
+        for c in 0..3u64 { out[c] = out[c] + std.f32.max(1.0 - out[c], 0.0) * light[c] }
+    }
     // Wet ground keeps its size and place in `glow`, not a light.
     for c in 0..3u64 { out[c] = own[c] * out[c] + (if d.look == .Wet { 0.0 } else { second[c] * i.glow[c] }) }
     let over = std.f32.max(std.f32.max(out[0], std.f32.max(out[1], out[2])) - 1.0, 0.0) * 0.22
