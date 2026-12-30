@@ -190,7 +190,10 @@ fn Gpu.make_stage(mut g: Gpu, count: u32, blooms: bool) needs { std.Unsafe, Driv
     if g.stage.counted.buffer == 0 { g.stage.counted = g.block(gfx.CROWDS * 2 * gfx.MOST_DETAILS * CALL, 2, 8)? }
     if g.stage.set == 0 { g.stage.set = g.view_set(0)? }
     if g.stage.mirror_set == 0 { g.stage.mirror_set = g.view_set(AT_MIRROR)? }
-    if g.stage.white.image == 0 { g.stage.white = g.load_picture([255, 255, 255, 255], 1, 1, 4, RGBA)? }
+    if g.stage.white.image == 0 {
+        g.stage.white = g.load_picture([255, 255, 255, 255], 1, 1, 4, RGBA)?
+        g.rest()?
+    }
     g.make_mesh_pipelines()?
     if blooms { g.make_spread()? }
     g.z.used = 0

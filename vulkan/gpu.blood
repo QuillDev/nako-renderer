@@ -40,6 +40,12 @@ struct Calls {
 struct Block { buffer: u64 = 0, memory: u64 = 0, at: u64 = 0, size: u64 = 0 }
 @derive(Copy)
 struct Picture { image: u64 = 0, memory: u64 = 0, view: u64 = 0, set: u64 = 0 }
+/// Pictures on their way to the card. They are recorded together, and the next `Gpu.rest` sends them.
+/// `old` are the ones they replace, which may be on their way themselves.
+struct Loads { open: bool = false, holds: Vec<Block> = [], old: Vec<Picture> = [], used: u64 = 0, bytes: u64 = 0 }
+/// The most bytes on their way at once, and the biggest block made for pictures to share.
+const MOST_LOADS: u64 = 67_108_864
+const MOST_SHARED: u64 = 1_048_576
 /// One of the window's images, ready to draw on.
 @derive(Copy)
 struct Page { view: u64, frame: u64, ready: u64 }
@@ -81,6 +87,7 @@ struct Gpu {
     /// Whether it reads pictures in blocks.
     blocks: bool = false
     pictures: Vec<Picture> = []
+    loads: Loads = Loads {}
     chain: u64 = 0
     pages: Vec<Page> = []
     arrived: u64 = 0
@@ -279,14 +286,20 @@ fn Gpu.make(mut g: Gpu, f: u64, info: u64) -> u64 needs { std.Unsafe, Driver } f
     peek64(out)
 }
 
-/// Waits for the last frame, then frees the struct memory.
+/// Sends the pictures on their way, waits for the card, then frees the struct memory.
 fn Gpu.rest(mut g: Gpu, timing: bool = false) needs { std.Unsafe, Driver } fails { Trouble } {
     g.z.used = 0
+    let loads = g.loads.open
+    if loads {
+        g.loads.open = false
+        g.send(0, 0)?
+        g.z.used = 0
+    }
     if g.busy {
         let one = g.z.list([g.fence])
         let start = if timing { std.perf.now_ns() } else { 0u64 }
         let done = call(g.f.wait, g.device, 1, one, 1, 5_000_000_000)
-        g.waited("Previous GPU frame", start)
+        g.waited(if loads { "Load pictures" } else { "Previous GPU frame" }, start)
         if done != 0 { fail .Vulkan }
         let reset = if timing { std.perf.now_ns() } else { 0u64 }
         good(call(g.f.reset, g.device, 1, one))?
@@ -297,6 +310,33 @@ fn Gpu.rest(mut g: Gpu, timing: bool = false) needs { std.Unsafe, Driver } fails
         g.tally()
         g.waited("Read GPU results", read)
     }
+    if loads { g.drop_loads() }
+}
+fn Gpu.drop_loads(mut g: Gpu) needs { std.Unsafe, Driver } {
+    let own = std.mem.replace(mut g.loads, Loads {})
+    for p in own.old { g.drop_picture(p) }
+    for b in own.holds { g.drop_block(b) }
+}
+/// Room for a picture on its way to the card: a block and where in it. Recording starts with the first.
+fn Gpu.hold(mut g: Gpu, size: u64) -> (Block, u64) needs { std.Unsafe, Driver } fails { Trouble } {
+    if !g.loads.open || g.loads.bytes + size > MOST_LOADS {
+        g.rest()?
+        g.record()?
+        g.loads.open = true
+    }
+    g.z.used = 0
+    let n = g.loads.holds.len()
+    // Blocks of a packed picture take 16 bytes and must start at a whole one.
+    let at = (g.loads.used + 15) / 16 * 16
+    if n == 0 || at + size > g.loads.holds[n - 1].size {
+        // The first and any big one get a block their size. Then each block is twice the last, so many small ones need few.
+        let room = if n == 0 { size } else { std.num.max(size, std.num.min(g.loads.holds[n - 1].size * 2, MOST_SHARED)) }
+        g.loads.holds.push(g.block(room, 1, 0)?)
+        at = 0
+    }
+    g.loads.used = at + size
+    g.loads.bytes += size
+    (g.loads.holds[g.loads.holds.len() - 1], at)
 }
 /// Reads what the frame that just finished took.
 fn Gpu.tally(mut g: Gpu) needs { std.Unsafe, Driver } {
@@ -615,19 +655,16 @@ fn Gpu.upload(mut g: Gpu, slot: u64, pixels: [u8], w: u32, h: u32, rows: u64, fo
 fn Gpu.upload_packed(mut g: Gpu, slot: u64, b: paint.Bitmap, fine: bool) needs { std.Unsafe, Driver } fails { Trouble } {
     let .Some(packing) = b.packing else { fail .Vulkan }
     if !g.blocks { let own = b.unpacked(); g.upload(slot, own.px, own.w.to_u32(), own.h.to_u32(), own.w * 4, RGBA, fine)?; return }
-    g.rest()?
-    let hold = g.block(b.px.len(), 1, 0)?
-    defer g.drop_block(hold)
-    let _ = Driver.copy_in(hold.at, b.px, b.px.len())
+    let (hold, start) = g.hold(b.px.len())?
+    let _ = Driver.copy_in(hold.at + start, b.px, b.px.len())
     let p = g.picture(if packing == .Bc1 { BC1 } else { BC3 }, b.w.to_u32(), b.h.to_u32(), 6, 1, 1, b.copies.to_u32())?
     errdefer {
         if g.busy { let _ = call(g.f.idle, g.device) }
         g.drop_picture(p)
     }
-    g.record()?
     g.turn(p.image, 0, 7, 0, 0x1000, 1, 0x1000)
     let areas = g.z.align(8)
-    let (at, w, h) = (0u64, b.w, b.h)
+    let (at, w, h) = (start, b.w, b.h)
     for k in 0..b.copies {
         g.z.u64(at)
         for v in [0u32, 0, 1, k.to_u32(), 0, 1, 0, 0, 0, w.to_u32(), h.to_u32(), 1] { g.z.u32(v) }
@@ -637,14 +674,11 @@ fn Gpu.upload_packed(mut g: Gpu, slot: u64, b: paint.Bitmap, fine: bool) needs {
     }
     let _ = call(g.f.copy_in, g.commands, hold.buffer, p.image, 7, b.copies, areas)
     g.turn(p.image, 7, 5, 0x1000, 0x20, 0x1000, 0x80)
-    g.send(0, 0)?
-    g.rest()?
     p.set = g.picture_set(p.view, fine)?
     g.replace_picture(slot, p)
 }
-/// A `fine` picture gets smaller copies too.
+/// A `fine` picture gets smaller copies too. It reaches the card with the next `Gpu.rest`.
 fn Gpu.load_picture(mut g: Gpu, pixels: [u8], w: u32, h: u32, rows: u64, format: u32, fine: bool = false) -> Picture needs { std.Unsafe, Driver } fails { Trouble } {
-    g.rest()?
     let small: Vec<paint.Bitmap> = []
     // The card can make the copies itself unless see-through pixels have to count for less.
     let blends = fine && is_solid(pixels, w, h, rows)
@@ -658,21 +692,19 @@ fn Gpu.load_picture(mut g: Gpu, pixels: [u8], w: u32, h: u32, rows: u64, format:
     let first = w.to_u64() * h.to_u64() * 4
     let size = first
     for b in small { size += b.px.len() }
-    let hold = g.block(size, 1, 0)?
-    defer g.drop_block(hold)
+    let (hold, start) = g.hold(size)?
     for y in 0..h.to_u64() {
         let from = y * rows
-        let _ = Driver.copy_in(hold.at + y * w.to_u64() * 4, pixels[from..from + w.to_u64() * 4], w.to_u64() * 4)
+        let _ = Driver.copy_in(hold.at + start + y * w.to_u64() * 4, pixels[from..from + w.to_u64() * 4], w.to_u64() * 4)
     }
     let p = g.picture(format, w, h, if blends { 7 } else { 6 }, 1, 1, std.num.max(copies, small.len().to_u32() + 1))?
     errdefer {
         if g.busy { let _ = call(g.f.idle, g.device) }
         g.drop_picture(p)
     }
-    g.record()?
     g.turn(p.image, 0, 7, 0, 0x1000, 1, 0x1000)
     let areas = g.z.align(8)
-    let at = 0u64
+    let at = start
     for k in 0..small.len() + 1 {
         let (wide, high) = if k == 0 { (w, h) } else { (small[k - 1].w.to_u32(), small[k - 1].h.to_u32()) }
         if k > 0 { let _ = Driver.copy_in(hold.at + at, small[k - 1].px, small[k - 1].px.len()) }
@@ -685,8 +717,6 @@ fn Gpu.load_picture(mut g: Gpu, pixels: [u8], w: u32, h: u32, rows: u64, format:
         g.halve(p.image, w, h, copies)?
         g.turn(p.image, 6, 5, 0x800, 0x20, 0x1000, 0x80)
     } else { g.turn(p.image, 7, 5, 0x1000, 0x20, 0x1000, 0x80) }
-    g.send(0, 0)?
-    g.rest()?
     p.set = g.picture_set(p.view, fine)?
     p
 }
@@ -719,14 +749,20 @@ fn Gpu.picture_set(mut g: Gpu, view: u64, fine: bool = false) -> u64 needs { std
     set
 }
 fn Gpu.forget(mut g: Gpu, slot: u64) needs { std.Unsafe, Driver } fails { Trouble } {
-    g.rest()?
+    // While others load, no frame is being drawn.
+    if !g.loads.open { g.rest()? }
     g.replace_picture(slot, Picture {})
 }
 fn Gpu.replace_picture(mut g: Gpu, slot: u64, p: Picture) needs { std.Unsafe, Driver } {
     let old = g.pictures[slot]
     g.pictures[slot] = p
     g.stage.shadows.clear()
-    if old.image != 0 { g.drop_picture(old) }
+    if old.image == 0 { return }
+    if !g.loads.open { g.drop_picture(old); return }
+    // Only frames use its set, and none is being drawn. The pool has no room for two sets a slot.
+    if old.set != 0 { let _ = call(g.f.drop_sets, g.device, g.pool, 1, g.z.list([old.set])) }
+    old.set = 0
+    g.loads.old.push(old)
 }
 
 fn Gpu.new_frame(mut g: Gpu, view: u64, w: u32, h: u32) -> u64 needs { std.Unsafe, Driver } fails { Trouble } {
@@ -1022,6 +1058,7 @@ fn Gpu.pending(g: Gpu, token: u64) -> u64 needs { Driver } {
 fn Gpu.drop_resources(mut g: Gpu) needs { std.Unsafe, Driver } {
     let _ = call(g.f.idle, g.device)
     g.z.used = 0
+    g.drop_loads()
     g.drop_pages()
     g.drop_stage()
     for i in 0..g.pictures.len() { let p = g.pictures[i]; if p.image != 0 { g.drop_picture(p) } }
