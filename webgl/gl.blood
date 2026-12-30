@@ -50,6 +50,7 @@ pub extern service Gl {
     fn bind_texture(unit: u32, texture: u32) = "webgl_bind_texture";
     fn tex_storage(levels: u32, format: u32, w: u32, h: u32) = "webgl_tex_storage";
     fn tex_sub_image(w: u32, h: u32, @ptr data: [u8], bytes: u32) = "webgl_tex_sub_image";
+    fn tex_sub_pixels(w: u32, h: u32, @ptr data: [u32], bytes: u32) = "webgl_tex_sub_image";
     /// Fills in the smaller copies, and keeps slanted surfaces sharp where the card can.
     fn tex_shrink() = "webgl_tex_shrink";
     /// Whether the card can draw light brighter than 1.
@@ -122,5 +123,6 @@ const FRONT: u32 = 0x404
 const BACK: u32 = 0x405
 const CLOCKWISE: u32 = 0x900
 const COUNTERCLOCKWISE: u32 = 0x901
+const ZERO: u32 = 0
 const ONE: u32 = 1
 const ONE_MINUS_ALPHA: u32 = 0x303

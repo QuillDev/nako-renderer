@@ -21,11 +21,12 @@ void main() {
 }
 """
 /// Starts both 2D fragment shaders. `view` is points for each pixel both ways, the height in points and half a pixel.
+/// `light` starts with 1 where the target takes linear colours and stores them as sRGB itself.
 /// `through` follows `clip_coverage` in the other renderers' shaders: all zeroes is no clip, and radii run clockwise from the top left.
 const FLAT_FS: str = """
 #version 300 es
 precision highp float;
-uniform vec4 view, crop, crop_radii;
+uniform vec4 view, crop, crop_radii, light;
 in vec2 uv;
 out vec4 ink;
 vec2 point() { return vec2(gl_FragCoord.x * view.x, view.z - gl_FragCoord.y * view.y); }
@@ -44,6 +45,7 @@ float through(vec2 p) {
   return covered(d);
 }
 vec4 shown(vec4 c) {
+  if (light.x > 0.5) return c;
   vec3 plain = c.rgb / max(c.a, 0.0001);
   return vec4(mix(plain * 12.92, 1.055 * pow(max(plain, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, plain)) * c.a, c.a);
 }
@@ -79,6 +81,16 @@ void main() {
   ink = shown((line + fill * max(cover - line.a, 0.0)) * through(at));
 }
 """
+/// What the CPU drew, pixel for pixel. Its colours are blue first and already multiplied by their alpha.
+const SHEET_FS: str = """
+uniform sampler2D picture;
+void main() { ink = texelFetch(picture, ivec2(gl_FragCoord.x, float(textureSize(picture, 0).y) - gl_FragCoord.y), 0).bgra; }
+"""
+/// The page, once everything is on it.
+const PAGE_FS: str = """
+uniform sampler2D picture;
+void main() { ink = shown(texelFetch(picture, ivec2(gl_FragCoord.xy), 0)); }
+"""
 /// Leaves only the depth.
 const SOLID_FS: str = """
 #version 300 es
@@ -101,7 +113,7 @@ struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 
 @derive(Copy)
 struct Half { frame: u32, texture: u32, w: u32, h: u32 }
 
-/// One canvas. Scenes, images and plain boxes use WebGL. A frame with anything else is drawn on the CPU and shown as one picture.
+/// One canvas. Scenes, images, holes and plain boxes use WebGL. The rest is drawn on the CPU and laid over them, a layer at a time.
 struct Canvas {
     /// The context everything here belongs to. Nothing made in a lost one can be used or deleted in the next.
     context: u32
@@ -109,8 +121,8 @@ struct Canvas {
     frame: u32 = 0, color: u32 = 0
     sent: u64 = 0
     mesh: u32 = 0, coated: u32 = 0, wet: u32 = 0, patch: u32 = 0, glass: u32 = 0, edge: u32 = 0, crowd: u32 = 0, crowd_plain: u32 = 0, crowd_edge: u32 = 0
-    image: Painter = Painter {}, quad: Painter = Painter {}
-    empty: u32 = 0, uniforms: u32 = 0, poses: u32 = 0, white: u32 = 0, sheet: u32 = 0
+    image: Painter = Painter {}, quad: Painter = Painter {}, layer: Painter = Painter {}, show: Painter = Painter {}
+    empty: u32 = 0, uniforms: u32 = 0, poses: u32 = 0, white: u32 = 0
     target: Target = Target {}
     /// What spreads light, made when a scene first asks: picking what is bright, down, up and showing it.
     spreads: [u32; 4] = [0; 4]
@@ -127,8 +139,12 @@ struct Canvas {
     shapes: Vec<Shape> = []
     crowds: Vec<Crowd> = []
     surface: paint.Surface
-    raster: paint.Bitmap = paint.Bitmap {}
-    on_cpu: bool = false
+    /// Whether this frame has layers from the CPU. It is then put together on `page`, which mixes colours in linear light as the CPU does.
+    layered: bool = false
+    page: Half = Half { frame: 0, texture: 0, w: 0, h: 0 }
+    /// Whether `surface` holds something that isn't on the page yet, and the picture it goes there by.
+    waits: bool = false
+    sheet: Half = Half { frame: 0, texture: 0, w: 0, h: 0 }
     /// How many samples the canvas has, and where in it this frame's scene goes when nothing else needs the scene as a picture.
     /// That lets a phone smooth the edges in its tile memory, where a separate picture takes several times as long.
     samples: u32 = 0
@@ -160,6 +176,11 @@ fn painter(fs: str, names: [str]) -> Painter needs { Gl } {
 fn Painter.place(p: Painter, values: [[f32; 4]]) needs { Gl } {
     for i in 0..values.len() { let v = values[i]; Gl.uniform4f(p.uses[i], v[0], v[1], v[2], v[3]) }
     Gl.draw_arrays(6)
+}
+/// Says whether it draws on the page, which takes linear colours. The place for that is the last of `uses`.
+fn Painter.light(p: Painter, linear: bool) needs { Gl } {
+    Gl.use_program(p.program)
+    Gl.uniform4f(p.uses[p.uses.len() - 1], if linear { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0)
 }
 fn mesh_program(vs: str, fs: str) -> u32 needs { Gl } {
     let p = program(vs, fs)
@@ -197,9 +218,11 @@ fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.crowd = mesh_program(CROWD_OWN_VS, CROWD_FS)
     r.crowd_plain = mesh_program(CROWD_OWN_VS, CROWD_PLAIN_FS)
     r.crowd_edge = mesh_program(CROWD_OWN_EDGE_VS, EDGE_FS)
-    r.image = painter(IMAGE_FS, ["rect", "view", "crop", "crop_radii", "part", "tint"])
-    r.quad = painter(QUAD_FS, ["rect", "view", "crop", "crop_radii", "box", "radii", "fill", "border", "edge"])
-    if r.mesh == 0 || r.coated == 0 || r.wet == 0 || r.patch == 0 || r.glass == 0 || r.edge == 0 || r.crowd == 0 || r.crowd_plain == 0 || r.crowd_edge == 0 || r.image.program == 0 || r.quad.program == 0 { return false }
+    r.image = painter(IMAGE_FS, ["rect", "view", "crop", "crop_radii", "part", "tint", "light"])
+    r.quad = painter(QUAD_FS, ["rect", "view", "crop", "crop_radii", "box", "radii", "fill", "border", "edge", "light"])
+    r.layer = painter(SHEET_FS, ["rect"])
+    r.show = painter(PAGE_FS, ["rect"])
+    if r.mesh == 0 || r.coated == 0 || r.wet == 0 || r.patch == 0 || r.glass == 0 || r.edge == 0 || r.crowd == 0 || r.crowd_plain == 0 || r.crowd_edge == 0 || r.image.program == 0 || r.quad.program == 0 || r.layer.program == 0 || r.show.program == 0 { return false }
     r.empty = Gl.create_vertex_array()
     r.uniforms = Gl.create_buffer()
     r.poses = Gl.create_buffer()
@@ -292,7 +315,8 @@ fn Target.drop(t: Target) needs { Gl } {
 fn Canvas.release(r: Canvas) needs { Gl } {
     if Gl.ready() != r.context { return }
     for t in r.textures { Gl.delete_texture(t) }
-    for t in [r.white, r.sheet] { Gl.delete_texture(t) }
+    for t in [r.white, r.sheet.texture, r.page.texture] { Gl.delete_texture(t) }
+    Gl.delete_framebuffer(r.page.frame)
     for s in r.shapes { s.drop() }
     for c in r.crowds { Gl.delete_buffer(c.buffer) }
     Gl.delete_framebuffer(r.frame)
@@ -312,7 +336,7 @@ fn Canvas.release(r: Canvas) needs { Gl } {
     Gl.delete_buffer(r.uniforms)
     Gl.delete_buffer(r.poses)
     Gl.delete_vertex_array(r.empty)
-    for p in [r.mesh, r.coated, r.wet, r.patch, r.glass, r.edge, r.crowd, r.crowd_plain, r.crowd_edge, r.image.program, r.quad.program] { Gl.delete_program(p) }
+    for p in [r.mesh, r.coated, r.wet, r.patch, r.glass, r.edge, r.crowd, r.crowd_plain, r.crowd_edge, r.image.program, r.quad.program, r.layer.program, r.show.program] { Gl.delete_program(p) }
 }
 
 fn Canvas.fit(mut r: Canvas, w: u32, h: u32, samples: u32, blooms: bool) -> bool needs { Gl } {
@@ -643,10 +667,10 @@ fn Canvas.draw_mesh(r: Canvas, d: gfx.MeshDraw, at: u64) needs { Gl } {
     Gl.draw_elements(own.count)
 }
 
-/// Clears the canvas and gets ready to draw pictures on it.
-fn Canvas.start(r: Canvas, color: [f32; 4]) needs { Gl } {
+/// Clears the canvas or the page and gets ready to draw pictures on it.
+fn Canvas.start(r: Canvas, frame: u32, color: [f32; 4]) needs { Gl } {
     Gl.time_pass(6)
-    Gl.bind_framebuffer(FRAMEBUFFER, r.frame)
+    Gl.bind_framebuffer(FRAMEBUFFER, frame)
     if !r.memory { Gl.size(r.w, r.h, 0) }
     Gl.viewport(0, 0, r.w, r.h)
     Gl.toggle(SCISSOR_TEST, 0)
@@ -658,7 +682,7 @@ fn Canvas.start(r: Canvas, color: [f32; 4]) needs { Gl } {
 
 /// Set on quads and images whose clip is one of the frame's. Its number is in the upper half.
 const CLIPPED: u32 = 32
-/// Whether WebGL draws this step. Shadows, glass, glows, gradients, holes, lines and letters still need the CPU.
+/// Whether WebGL draws this step by itself. Shadows, glass, glows, gradients, lines and letters need the CPU, and holes a page to cut through.
 fn is_drawn(f: gfx.Frame, s: gfx.Step) -> bool {
     if s.what == .Image { return true }
     if s.what != .Quad { return s.from == s.to }
@@ -706,30 +730,66 @@ fn Canvas.begin(mut r: Canvas, f: gfx.Frame, w: u32, h: u32) -> bool needs { Gl 
     Gl.time()
     r.w = w
     r.h = h
-    r.on_cpu = false
-    for s in f.steps() { if !is_drawn(f, s) { r.on_cpu = true } }
+    r.waits = false
+    r.layered = f.steps().any { s => !is_drawn(f, s) }
+    if r.layered && (r.page.w != w || r.page.h != h) {
+        Gl.delete_framebuffer(r.page.frame)
+        Gl.delete_texture(r.page.texture)
+        r.page = Half { frame: Gl.create_framebuffer(), texture: texture(w, h, []), w, h }
+        Gl.bind_framebuffer(FRAMEBUFFER, r.page.frame)
+        Gl.attach_texture(r.page.texture)
+        if Gl.complete() == 0 { fail gfx.Lost {} }
+    }
     let blooms = if f.scene_view() is .Some(s) { s.bloom > 0.0 && r.has_bright } else { false }
     r.direct = if r.samples > 1 && !blooms { straight(f, w, h) } else { .None }
     r.around = f.background().color
-    let (x, y, scale) = f.viewport()
-    !r.on_cpu || r.surface.begin(w, h, (x, y), scale, f.clear_pixel())
+    true
 }
 
 fn share(v: u32) -> f32 { (v & 255).to_f32() / 255.0 }
-fn Canvas.flat(r: Canvas, f: gfx.Frame) needs { Gl } {
-    if r.on_cpu || r.direct.is_some() { return }
+fn Canvas.flat(mut r: Canvas, f: gfx.Frame) needs { Gl } {
+    if r.direct.is_some() { return }
+    r.image.light(r.layered)
+    r.quad.light(r.layered)
+    if r.layered {
+        r.start(r.page.frame, f.background().color)
+        // Without a scene nothing is worth a second layer, so the CPU draws it all.
+        if f.scene_view().is_none() { r.wait_on(f, f.clear_pixel()) }
+        return
+    }
     let c = f.clear_pixel()
     let a = share(c >> 24)
-    r.start([share(c >> 16) * a, share(c >> 8) * a, share(c) * a, a])
+    r.start(r.frame, [share(c >> 16) * a, share(c >> 8) * a, share(c) * a, a])
 }
 
-fn Canvas.replay(mut r: Canvas, f: gfx.Frame, what: gfx.Kind, from: u64, to: u64, mask: [u8]) {
-    f.replay(mut r.surface, gfx.Step { what, from, to }, [], mask, r.raster)
+/// Starts a layer on the CPU.
+fn Canvas.wait_on(mut r: Canvas, f: gfx.Frame, background: u32) {
+    let (x, y, scale) = f.viewport()
+    r.waits = r.surface.begin(r.w, r.h, (x, y), scale, background)
+}
+/// Draws on the CPU, over what already waits there.
+fn Canvas.replay(mut r: Canvas, f: gfx.Frame, step: gfx.Step, pictures: [paint.Bitmap], mask: [u8]) {
+    if !r.waits { r.wait_on(f, 0) }
+    f.replay(mut r.surface, step, pictures, mask, paint.Bitmap {})
+}
+/// Puts what the CPU drew on the page, before something goes over it.
+fn Canvas.lay(mut r: Canvas) needs { Gl } {
+    if !r.waits { return }
+    r.waits = false
+    if r.sheet.w != r.w || r.sheet.h != r.h {
+        Gl.delete_texture(r.sheet.texture)
+        r.sheet = Half { frame: 0, texture: texture(r.w, r.h, []), w: r.w, h: r.h }
+    }
+    Gl.use_program(r.layer.program)
+    Gl.bind_texture(0, r.sheet.texture)
+    Gl.tex_sub_pixels(r.w, r.h, r.surface.pixels(), (r.surface.pixels().len() * 4).to_u32())
+    r.layer.place([[0.0, 0.0, 1.0, 1.0]])
 }
 
 fn Canvas.images(mut r: Canvas, f: gfx.Frame, own: gfx.Resources, slot: u64, from: u64, to: u64) needs { Gl } {
-    if r.on_cpu { f.replay(mut r.surface, gfx.Step { what: .Image, from, to, slot }, own.pictures(), [], r.raster); return }
     if r.direct.is_some() { return }
+    // One more layer costs more than a picture, so only the scene is worth it.
+    if slot == gfx.SCENE { r.lay() } else if r.waits { r.replay(f, gfx.Step { what: .Image, from, to, slot }, own.pictures(), []); return }
     let t = if slot == gfx.SCENE { r.target.texture } else { r.textures[slot] }
     if t == 0 { return }
     Gl.use_program(r.image.program)
@@ -741,15 +801,28 @@ fn Canvas.images(mut r: Canvas, f: gfx.Frame, own: gfx.Resources, slot: u64, fro
     }
 }
 fn Canvas.quads(mut r: Canvas, f: gfx.Frame, from: u64, to: u64) needs { Gl } {
-    if r.on_cpu { r.replay(f, .Quad, from, to, []); return }
+    let step = gfx.Step { what: .Quad, from, to }
+    if r.waits || !is_drawn(f, step) { r.replay(f, step, [], []); return }
+    r.boxes(f, from, to)
+}
+/// A hole takes away from everything under it.
+fn Canvas.holes(mut r: Canvas, f: gfx.Frame, from: u64, to: u64) needs { Gl } {
+    if f.scene_view().is_none() { r.replay(f, gfx.Step { what: .Hole, from, to }, [], []); return }
+    r.lay()
+    Gl.blend(ZERO, ONE_MINUS_ALPHA)
+    r.boxes(f, from, to)
+    Gl.blend(ONE, ONE_MINUS_ALPHA)
+}
+fn Canvas.boxes(r: Canvas, f: gfx.Frame, from: u64, to: u64) needs { Gl } {
     Gl.use_program(r.quad.program)
     for i in from..to {
         let q = f.quads()[i]
         let own = std.simd.f32x4.to_array(q.rect)
         // Its smoothed edge reaches a little past it.
         let (rect, view, crop, radii) = r.spot(f, [own[0] - 1.5, own[1] - 1.5, own[2] + 3.0, own[3] + 3.0], q.clip, q.flags)
-        let edge = [std.simd.f16x4.to_array(q.border)[0].to_f32(), (q.flags & 1).to_f32(), 0.0, 0.0]
-        r.quad.place([rect, view, crop, radii, own, std.simd.f32x4.to_array(q.radii.to_f32()), std.simd.f32x4.to_array(q.fill.to_f32()), std.simd.f32x4.to_array(q.second_ink.to_f32()), edge])
+        let hole = q.kind == 1
+        let edge = [if hole { 0.0 } else { std.simd.f16x4.to_array(q.border)[0].to_f32() }, (q.flags & 1).to_f32(), 0.0, 0.0]
+        r.quad.place([rect, view, crop, radii, own, std.simd.f32x4.to_array(q.radii.to_f32()), if hole { [0.0, 0.0, 0.0, 1.0] } else { std.simd.f32x4.to_array(q.fill.to_f32()) }, std.simd.f32x4.to_array(q.second_ink.to_f32()), edge])
     }
 }
 /// What every painter needs to know: the share of the canvas to cover, the size of a pixel, and the clip with its radii.
@@ -761,20 +834,12 @@ fn Canvas.spot(r: Canvas, f: gfx.Frame, at: [f32; 4], clip: simd<f32, 4>, flags:
 }
 
 fn Canvas.finish(mut r: Canvas) -> bool needs { Gl } fails { gfx.Lost } {
-    if r.on_cpu {
-        let px: Vec<u8> = Vec.with_capacity(r.surface.pixels().len() * 4)
-        for v in r.surface.pixels() {
-            // The surface holds premultiplied colour, and pictures straight.
-            let a = v >> 24
-            for shift in [16u32, 8, 0] { px.push(if a == 0 { 0 } else { std.num.min(255u32, (((v >> shift) & 255) * 255 + a / 2) / a).to_u8() }) }
-            px.push(a.to_u8())
-        }
-        Gl.delete_texture(r.sheet)
-        r.sheet = texture(r.w, r.h, px)
-        r.start([0.0; 4])
-        Gl.use_program(r.image.program)
-        Gl.bind_texture(0, r.sheet)
-        r.image.place([[0.0, 0.0, 1.0, 1.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0, 0.0, 1.0, 1.0], [1.0; 4]])
+    if r.layered {
+        r.lay()
+        r.start(r.frame, [0.0; 4])
+        Gl.use_program(r.show.program)
+        Gl.bind_texture(0, r.page.texture)
+        r.show.place([[0.0, 0.0, 1.0, 1.0]])
     }
     Gl.time_end()
     r.sent = Gl.sent()
@@ -850,14 +915,14 @@ pub layer Renderer: gfx.Driver needs { Gl } {
     fn atlas(_state: u64, _mask: [u8], _from: u64, _to: u64) {}
     fn begin(state: u64, f: gfx.Frame, w: u32, h: u32) -> bool fails { gfx.Lost } { attempt<bool, gfx.Lost>(state) { r => r.begin(f, w, h)? }? }
     fn scene(state: u64, s: gfx.Scene, own: gfx.Resources) fails { gfx.Lost } {
-        if !with<bool>(state, { r => if r.on_cpu { r.raster = s.raster(own.meshes(), own.pictures(), own.crowds()); true } else { let around = r.around; r.draw_scene(s, own.crowds(), around) } }) { fail gfx.Lost {} }
+        if !with<bool>(state, { r => let around = r.around; r.draw_scene(s, own.crowds(), around) }) { fail gfx.Lost {} }
     }
     fn flat(state: u64, f: gfx.Frame) { with<()>(state) { r => r.flat(f) } }
     fn quads(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.quads(f, from, to) } }
-    fn holes(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Hole, from, to, []) } }
-    fn triangles(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Tri, from, to, []) } }
-    fn strokes(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Stroke, from, to, []) } }
-    fn glyphs(state: u64, f: gfx.Frame, own: gfx.Resources, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Glyph, from, to, own.mask()) } }
+    fn holes(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.holes(f, from, to) } }
+    fn triangles(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, gfx.Step { what: .Tri, from, to }, [], []) } }
+    fn strokes(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, gfx.Step { what: .Stroke, from, to }, [], []) } }
+    fn glyphs(state: u64, f: gfx.Frame, own: gfx.Resources, from: u64, to: u64) { with<()>(state) { r => r.replay(f, gfx.Step { what: .Glyph, from, to }, [], own.mask()) } }
     fn images(state: u64, f: gfx.Frame, own: gfx.Resources, slot: u64, from: u64, to: u64) { with<()>(state) { r => r.images(f, own, slot, from, to) } }
     fn readback(state: u64, mut out: [u8]) -> gfx.Readback fails { gfx.Lost } {
         attempt<gfx.Readback, gfx.Lost>(state) { r => r.readback(mut out)? }?
