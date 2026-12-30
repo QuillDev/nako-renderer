@@ -7,6 +7,8 @@ struct Clear { red: f64, green: f64, blue: f64, alpha: f64 }
 
 @repr(C) @derive(Copy)
 struct Viewport { x: f64, y: f64, width: f64, height: f64, near: f64 = 0.0, far: f64 = 1.0 }
+@repr(C) @derive(Copy)
+struct Scissor { x: u64, y: u64, width: u64, height: u64 }
 
 const BGRA_SRGB: u64 = 81
 /// Room for light brighter than 1.
@@ -112,6 +114,7 @@ fn Draw.replace(mut d: Draw, device: Object, slot: u64, w: u64, h: u64, data: [u
         next = .Some(tex)
     }
     if d.textures.is_empty() { d.textures = Vec.filled(ATLAS_SLOT + 1, .None) }
+    if slot != ATLAS_SLOT { d.stage.shadows.clear() }
     if d.textures[slot] is .Some(old) { Metal.release(old) }
     d.textures[slot] = next
     true

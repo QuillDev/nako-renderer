@@ -115,6 +115,7 @@ pub extern service Metal {
     @objc("setCompareFunction:") priv fn sampler_compare(desc: Object, function: u64);
     @objc("mipmapLevelCount") priv fn copies(texture: Object) -> u64;
     @objc("setViewport:") priv fn viewport(encoder: Object, move area: Viewport);
+    @objc("setScissorRect:") priv fn scissor(encoder: Object, move area: Scissor);
     @objc("setTextureType:") priv fn texture_type(desc: Object, kind: u64);
     @objc("setSampleCount:") priv fn texture_samples(desc: Object, count: u64);
     @objc("setUsage:") priv fn usage(desc: Object, flags: u64);

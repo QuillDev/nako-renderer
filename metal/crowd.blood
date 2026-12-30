@@ -124,7 +124,7 @@ fn Stage.pick(mut s: Stage, device: Object, commands: Object, scene: gfx.Scene, 
         let (.Some(spots), .Some(picked)) = (s.crowds[d.crowd].spots, s.crowds[d.crowd].picked) else { continue }
         let .Some(seen) = s.crowds[d.crowd].seen else { continue }
         let count = s.crowds[d.crowd].count
-        let (ball, half) = if s.shapes[d.details[0].mesh] is .Some(shape) { (shape.ball, shape.half) } else { (gfx.Ball {}, [0.0f32, 0.0, 0.0, 0.0]) }
+        let (ball, half) = if s.shapes[d.details[0].mesh] is .Some(shape) { (shape.bounds.ball, shape.bounds.half) } else { (gfx.Ball {}, [0.0f32, 0.0, 0.0, 0.0]) }
         let look: Vec<u32> = []
         for p in sight.planes { for n in p { look.push(n.to_bits()) } }
         for n in sight.eye { look.push(n.to_bits()) }

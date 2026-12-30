@@ -7,7 +7,7 @@ const POSE_SLOT: u64 = 2
 const POINTS_SLOT: u64 = 3
 
 @derive(Copy)
-struct Shape { points: Object, indices: Object, count: u64, ball: gfx.Ball, half: [f32; 4] }
+struct Shape { points: Object, indices: Object, count: u64, bounds: gfx.MeshBounds }
 
 /// Everything the 3D pass keeps. Nothing is made until the first scene, apart from meshes.
 struct Stage {
@@ -20,6 +20,7 @@ struct Stage {
     kind: u64 = 0
     spread: Spread = Spread {}
     shade: Shade = Shade {}
+    shadows: gfx.ShadowCache = gfx.ShadowCache {}
     /// What picks, then what works out the depths, and where those go.
     pickers: [Option<Object>; 4] = [.None; 4]
     tried_depth: bool = false
@@ -118,10 +119,10 @@ fn target(device: Object, format: u64, w: u32, h: u32, samples: u64) -> Option<O
     Metal.allocate(device, desc)
 }
 
-fn depth_state(device: Object, writes: bool) -> Option<Object> needs { Metal } {
+fn depth_state(device: Object, writes: bool, always: bool = false) -> Option<Object> needs { Metal } {
     let desc = Metal.make(Metal.depth_desc()) ?? return .None
     defer Metal.release(desc)
-    Metal.depth_compare(desc, 1) // less
+    Metal.depth_compare(desc, if always { 7 } else { 1 }) // always or less
     Metal.depth_write(desc, if writes { 1 } else { 0 })
     Metal.depth_state(device, desc)
 }
@@ -206,8 +207,9 @@ fn Stage.load(mut s: Stage, device: Object, slot: u64, m: gfx.Mesh) -> bool need
     if !m.points.is_empty() {
         let points = Metal.points(device, m.points, m.points.len() * std.mem.size_of<gfx.MeshPoint>(), 0) ?? return false
         let indices = Metal.indices(device, m.indices, m.indices.len() * 4, 0) ?? { Metal.release(points); return false }
-        next = .Some(Shape { points, indices, count: m.indices.len(), ball: m.ball(), half: m.half(true) })
+        next = .Some(Shape { points, indices, count: m.indices.len(), bounds: m.bounds() })
     }
+    s.shadows.clear()
     drop_shape(s.shapes[slot])
     s.shapes[slot] = next
     true
@@ -219,7 +221,7 @@ fn Stage.encode(mut s: Stage, device: Object, queue: Object, commands: Object, m
     let poses = Metal.floats(device, joints, joints.len() * 4, 0) ?? return false
     // The commands keep it until they finish.
     defer Metal.release(poses)
-    if !scene.suns.is_empty() && !s.draw_shade(work.part(queue, commands, "Shadows") ?? return false, mut work, scene, textures, poses) { return false }
+    if !scene.suns.is_empty() && !s.draw_shade(queue, commands, mut work, scene, textures, poses) { return false }
     if s.mirrors(scene) {
         let to = Onto { color: s.mirror_color, depth: s.mirror_depth ?? return false, end: s.mirror ?? return false }
         let encoder = s.open_pass(work.part(queue, commands, "Mirror") ?? return false, scene, scene.mirrored(), to, true, true) ?? return false
