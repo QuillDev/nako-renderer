@@ -4,5 +4,5 @@ Workspace {
         "gfx", "paint", "paths", "presenter", "recovery",
         "vulkan", "metal", "metal_frame", "browser", "webgl",
     ]
-    toolchain: "0.0.24"
+    toolchain: "0.0.27"
 }
