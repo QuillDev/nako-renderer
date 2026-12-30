@@ -59,11 +59,11 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 
 | Feature | Vulkan, Linux | Vulkan, Windows | Vulkan, Android | Metal, macOS | WebGL 2 | CPU |
 |---|---|---|---|---|---|---|
-| Shapes, strokes and text | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Written | Tested |
+| Shapes, strokes and text | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Plain boxes tested in Edge on an RTX 5070. Anything else puts the whole frame on the CPU | Tested |
 | `Resources.atlas_rows` | Written | Tested under Wine, software driver | Written | Written | Written | Tested under Wine |
 | Pixel art, sprite sheets, slices, isolated mixes, snapshots, paths and pixel origins | Written | Written | Written | Written | Written | Tested on Linux |
 | `Resources.patch` and retained damage | Full texture sync | Full texture sync | Full texture sync | Full texture sync | Full texture sync | Tested on Linux |
-| Images | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Tested with the scene picture only | Tested |
+| Images | Tested, software driver | Tested under Wine, software driver | Tested before, in the emulator | Tested before | Tested in Edge on an RTX 5070, with clips | Tested |
 | Meshes, depth and pictures | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Cel shading and outlines | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |
 | Meshes bent by joints | Tested, software driver | Written | Written | Written | Tested in Chrome, software driver | Tested on Linux |

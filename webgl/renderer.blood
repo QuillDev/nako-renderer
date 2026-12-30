@@ -20,18 +20,63 @@ void main() {
   gl_Position = vec4((rect.xy + rect.zw * corner) * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
 }
 """
-const IMAGE_FS: str = """
+/// Starts both 2D fragment shaders. `view` is points for each pixel both ways, the height in points and half a pixel.
+/// `through` follows `clip_coverage` in the other renderers' shaders: all zeroes is no clip, and radii run clockwise from the top left.
+const FLAT_FS: str = """
 #version 300 es
 precision highp float;
-uniform sampler2D picture;
-uniform vec4 tint;
+uniform vec4 view, crop, crop_radii;
 in vec2 uv;
 out vec4 ink;
+vec2 point() { return vec2(gl_FragCoord.x * view.x, view.z - gl_FragCoord.y * view.y); }
+float covered(float d) { return clamp(0.5 - d / (2.0 * view.w), 0.0, 1.0); }
+float through(vec2 p) {
+  if (crop == vec4(0.0)) return 1.0;
+  vec2 a = p - crop.xy, b = crop.xy + crop.zw - p;
+  if (!(crop.z > 0.0 && crop.w > 0.0) || min(min(a.x, a.y), min(b.x, b.y)) < 0.0) return 0.0;
+  vec4 r = crop_radii;
+  if (max(max(r.x, r.y), max(r.z, r.w)) <= 0.01) return 1.0;
+  float d = -min(min(a.x, a.y), min(b.x, b.y));
+  if (a.x < r.x && a.y < r.x) d = max(d, length(r.x - a) - r.x);
+  if (b.x < r.y && a.y < r.y) d = max(d, length(r.y - vec2(b.x, a.y)) - r.y);
+  if (b.x < r.z && b.y < r.z) d = max(d, length(r.z - b) - r.z);
+  if (a.x < r.w && b.y < r.w) d = max(d, length(r.w - vec2(a.x, b.y)) - r.w);
+  return covered(d);
+}
+vec4 shown(vec4 c) {
+  vec3 plain = c.rgb / max(c.a, 0.0001);
+  return vec4(mix(plain * 12.92, 1.055 * pow(max(plain, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, plain)) * c.a, c.a);
+}
+"""
+const IMAGE_FS: str = """
+uniform sampler2D picture;
+uniform vec4 tint;
 void main() {
   vec4 c = texture(picture, uv);
-  c = vec4(c.rgb * c.a, c.a) * tint;
-  vec3 plain = c.rgb / max(c.a, 0.0001);
-  ink = vec4(mix(plain * 12.92, 1.055 * pow(max(plain, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, plain)) * c.a, c.a);
+  ink = shown(vec4(c.rgb * c.a, c.a) * tint * through(point()));
+}
+"""
+/// A plain box, as `quad_fs` in the other renderers' shaders draws kind 0. `edge` is the border's width, then 1 for squircle corners.
+const QUAD_FS: str = """
+uniform vec4 box, radii, fill, border, edge;
+float outside(vec2 p, vec2 size, float r) {
+  float least = min(size.x, size.y), rad = min(r, least);
+  vec2 q = abs(p) - (size - rad), o = max(q, vec2(0.0));
+  float away = length(o);
+  if (edge.y > 0.5 && rad > 1.5 && rad < least * 0.95 && o.x > 0.0 && o.y > 0.0) {
+    float k = mix(2.7, 2.0, smoothstep(0.55, 0.95, rad / max(least, 0.0001)));
+    away = pow(pow(o.x / rad, k) + pow(o.y / rad, k), 1.0 / k) * rad;
+  }
+  return away + min(max(q.x, q.y), 0.0) - rad;
+}
+void main() {
+  vec2 at = point(), size = box.zw * 0.5, p = at - box.xy - size;
+  vec2 pair = p.x > 0.0 ? radii.yz : radii.xw;
+  float d = outside(p, size, max(p.y > 0.0 ? pair.y : pair.x, 0.0));
+  float cover = covered(d);
+  if (max(max(radii.x, radii.y), max(radii.z, radii.w)) <= 0.01) cover = abs(p.x) <= size.x && abs(p.y) <= size.y ? 1.0 : 0.0;
+  vec4 line = edge.x > 0.01 ? border * clamp(cover - covered(d + edge.x), 0.0, 1.0) : vec4(0.0);
+  ink = shown((line + fill * max(cover - line.a, 0.0)) * through(at));
 }
 """
 /// Leaves only the depth.
@@ -39,6 +84,9 @@ const SOLID_FS: str = """
 #version 300 es
 void main() {}
 """
+
+/// Draws one rectangle of the canvas at a time. `uses` are where its numbers go, in the order `place` takes them.
+struct Painter { program: u32 = 0, uses: Vec<u32> = [] }
 
 /// What the sun reaches, made when a scene first has one. `solid` and `cut` draw the casters, and `mesh` and `coated` what they shade.
 @derive(Copy)
@@ -53,15 +101,15 @@ struct Target { frame: u32 = 0, color: u32 = 0, depth: u32 = 0, resolved: u32 = 
 @derive(Copy)
 struct Half { frame: u32, texture: u32, w: u32, h: u32 }
 
-/// One canvas. A frame with shapes or letters is drawn on the CPU and shown as one picture. Scenes and images use WebGL.
+/// One canvas. Scenes, images and plain boxes use WebGL. A frame with anything else is drawn on the CPU and shown as one picture.
 struct Canvas {
     /// The context everything here belongs to. Nothing made in a lost one can be used or deleted in the next.
     context: u32
     memory: bool
     frame: u32 = 0, color: u32 = 0
     sent: u64 = 0
-    mesh: u32 = 0, coated: u32 = 0, wet: u32 = 0, patch: u32 = 0, glass: u32 = 0, edge: u32 = 0, crowd: u32 = 0, crowd_plain: u32 = 0, crowd_edge: u32 = 0, image: u32 = 0
-    rect: u32 = 0, part: u32 = 0, tint: u32 = 0
+    mesh: u32 = 0, coated: u32 = 0, wet: u32 = 0, patch: u32 = 0, glass: u32 = 0, edge: u32 = 0, crowd: u32 = 0, crowd_plain: u32 = 0, crowd_edge: u32 = 0
+    image: Painter = Painter {}, quad: Painter = Painter {}
     empty: u32 = 0, uniforms: u32 = 0, poses: u32 = 0, white: u32 = 0, sheet: u32 = 0
     target: Target = Target {}
     /// What spreads light, made when a scene first asks: picking what is bright, down, up and showing it.
@@ -102,6 +150,17 @@ fn program(vs: str, fs: str) -> u32 needs { Gl } {
     Gl.program(v, v.len().to_u32(), f, f.len().to_u32())
 }
 fn uniform(p: u32, name: str) -> u32 needs { Gl } { let n = std.bytes.of_str(name); Gl.uniform(p, n, n.len().to_u32()) }
+fn painter(fs: str, names: [str]) -> Painter needs { Gl } {
+    let p = program(IMAGE_VS, "$FLAT_FS$fs")
+    if p == 0 { return Painter {} }
+    let uses: Vec<u32> = []
+    for name in names { uses.push(uniform(p, name)) }
+    Painter { program: p, uses: move uses }
+}
+fn Painter.place(p: Painter, values: [[f32; 4]]) needs { Gl } {
+    for i in 0..values.len() { let v = values[i]; Gl.uniform4f(p.uses[i], v[0], v[1], v[2], v[3]) }
+    Gl.draw_arrays(6)
+}
 fn mesh_program(vs: str, fs: str) -> u32 needs { Gl } {
     let p = program(vs, fs)
     if p == 0 { return 0 }
@@ -138,11 +197,9 @@ fn Canvas.prepare(mut r: Canvas) -> bool needs { Gl } {
     r.crowd = mesh_program(CROWD_OWN_VS, CROWD_FS)
     r.crowd_plain = mesh_program(CROWD_OWN_VS, CROWD_PLAIN_FS)
     r.crowd_edge = mesh_program(CROWD_OWN_EDGE_VS, EDGE_FS)
-    r.image = program(IMAGE_VS, IMAGE_FS)
-    if r.mesh == 0 || r.coated == 0 || r.wet == 0 || r.patch == 0 || r.glass == 0 || r.edge == 0 || r.crowd == 0 || r.crowd_plain == 0 || r.crowd_edge == 0 || r.image == 0 { return false }
-    r.rect = uniform(r.image, "rect")
-    r.part = uniform(r.image, "part")
-    r.tint = uniform(r.image, "tint")
+    r.image = painter(IMAGE_FS, ["rect", "view", "crop", "crop_radii", "part", "tint"])
+    r.quad = painter(QUAD_FS, ["rect", "view", "crop", "crop_radii", "box", "radii", "fill", "border", "edge"])
+    if r.mesh == 0 || r.coated == 0 || r.wet == 0 || r.patch == 0 || r.glass == 0 || r.edge == 0 || r.crowd == 0 || r.crowd_plain == 0 || r.crowd_edge == 0 || r.image.program == 0 || r.quad.program == 0 { return false }
     r.empty = Gl.create_vertex_array()
     r.uniforms = Gl.create_buffer()
     r.poses = Gl.create_buffer()
@@ -255,7 +312,7 @@ fn Canvas.release(r: Canvas) needs { Gl } {
     Gl.delete_buffer(r.uniforms)
     Gl.delete_buffer(r.poses)
     Gl.delete_vertex_array(r.empty)
-    for p in [r.mesh, r.coated, r.wet, r.patch, r.glass, r.edge, r.crowd, r.crowd_plain, r.crowd_edge, r.image] { Gl.delete_program(p) }
+    for p in [r.mesh, r.coated, r.wet, r.patch, r.glass, r.edge, r.crowd, r.crowd_plain, r.crowd_edge, r.image.program, r.quad.program] { Gl.delete_program(p) }
 }
 
 fn Canvas.fit(mut r: Canvas, w: u32, h: u32, samples: u32, blooms: bool) -> bool needs { Gl } {
@@ -595,9 +652,22 @@ fn Canvas.start(r: Canvas, color: [f32; 4]) needs { Gl } {
     Gl.toggle(SCISSOR_TEST, 0)
     Gl.toggle(BLEND, 1)
     Gl.blend(ONE, ONE_MINUS_ALPHA)
-    Gl.use_program(r.image)
     Gl.bind_vertex_array(r.empty)
     Gl.clear(color[0], color[1], color[2], color[3], COLOR_BIT)
+}
+
+/// Set on quads and images whose clip is one of the frame's. Its number is in the upper half.
+const CLIPPED: u32 = 32
+/// Whether WebGL draws this step. Shadows, glass, glows, gradients, holes, lines and letters still need the CPU.
+fn is_drawn(f: gfx.Frame, s: gfx.Step) -> bool {
+    if s.what == .Image { return true }
+    if s.what != .Quad { return s.from == s.to }
+    for i in s.from..s.to {
+        let q = f.quads()[i]
+        let shadow = std.simd.f16x4.to_array(q.shadow)
+        if q.kind != 0 || shadow[0].to_f32() > 0.01 && shadow[3].to_f32() > 0.001 { return false }
+    }
+    true
 }
 
 /// Where the scene goes from the canvas's bottom left corner, when showing it pixel for pixel is all the frame does.
@@ -607,6 +677,7 @@ fn straight(f: gfx.Frame, w: u32, h: u32) -> Option<(i32, i32)> {
     let one = f.steps()[0]
     if one.what != .Image || one.slot != gfx.SCENE || one.to != one.from + 1 { return .None }
     let m = f.images()[one.from]
+    if m.flags & CLIPPED != 0 || std.simd.f32x4.to_array(m.clip) != [0.0; 4] { return .None }
     let (at, part, tint) = (std.simd.f32x4.to_array(m.rect), std.simd.f32x4.to_array(m.uv), std.simd.f16x4.to_array(m.tint))
     if part != [0.0, 0.0, 1.0, 1.0] { return .None }
     for i in 0..4u64 { if tint[i].to_f32() != 1.0 { return .None } }
@@ -636,7 +707,7 @@ fn Canvas.begin(mut r: Canvas, f: gfx.Frame, w: u32, h: u32) -> bool needs { Gl 
     r.w = w
     r.h = h
     r.on_cpu = false
-    for s in f.steps() { if s.what != .Image && s.from < s.to { r.on_cpu = true } }
+    for s in f.steps() { if !is_drawn(f, s) { r.on_cpu = true } }
     let blooms = if f.scene_view() is .Some(s) { s.bloom > 0.0 && r.has_bright } else { false }
     r.direct = if r.samples > 1 && !blooms { straight(f, w, h) } else { .None }
     r.around = f.background().color
@@ -661,20 +732,32 @@ fn Canvas.images(mut r: Canvas, f: gfx.Frame, own: gfx.Resources, slot: u64, fro
     if r.direct.is_some() { return }
     let t = if slot == gfx.SCENE { r.target.texture } else { r.textures[slot] }
     if t == 0 { return }
-    let (fw, fh, _) = f.viewport()
-    let (x, y) = (fw.to_f32(), fh.to_f32())
+    Gl.use_program(r.image.program)
     Gl.bind_texture(0, t)
     for i in from..to {
         let m = f.images()[i]
-        let b = std.simd.f32x4.to_array(m.rect)
-        let u = std.simd.f32x4.to_array(m.uv)
-        let k = std.simd.f16x4.to_array(m.tint)
-        r.place([b[0] / x, b[1] / y, b[2] / x, b[3] / y], u, [k[0].to_f32(), k[1].to_f32(), k[2].to_f32(), k[3].to_f32()])
+        let (rect, view, crop, radii) = r.spot(f, std.simd.f32x4.to_array(m.rect), m.clip, m.flags)
+        r.image.place([rect, view, crop, radii, std.simd.f32x4.to_array(m.uv), std.simd.f32x4.to_array(m.tint.to_f32())])
     }
 }
-fn Canvas.place(r: Canvas, at: [f32; 4], part: [f32; 4], tint: [f32; 4]) needs { Gl } {
-    for (u, v) in [(r.rect, at), (r.part, part), (r.tint, tint)] { Gl.uniform4f(u, v[0], v[1], v[2], v[3]) }
-    Gl.draw_arrays(6)
+fn Canvas.quads(mut r: Canvas, f: gfx.Frame, from: u64, to: u64) needs { Gl } {
+    if r.on_cpu { r.replay(f, .Quad, from, to, []); return }
+    Gl.use_program(r.quad.program)
+    for i in from..to {
+        let q = f.quads()[i]
+        let own = std.simd.f32x4.to_array(q.rect)
+        // Its smoothed edge reaches a little past it.
+        let (rect, view, crop, radii) = r.spot(f, [own[0] - 1.5, own[1] - 1.5, own[2] + 3.0, own[3] + 3.0], q.clip, q.flags)
+        let edge = [std.simd.f16x4.to_array(q.border)[0].to_f32(), (q.flags & 1).to_f32(), 0.0, 0.0]
+        r.quad.place([rect, view, crop, radii, own, std.simd.f32x4.to_array(q.radii.to_f32()), std.simd.f32x4.to_array(q.fill.to_f32()), std.simd.f32x4.to_array(q.second_ink.to_f32()), edge])
+    }
+}
+/// What every painter needs to know: the share of the canvas to cover, the size of a pixel, and the clip with its radii.
+fn Canvas.spot(r: Canvas, f: gfx.Frame, at: [f32; 4], clip: simd<f32, 4>, flags: u32) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+    let (fw, fh, scale) = f.viewport()
+    let (x, y) = (fw.to_f32(), fh.to_f32())
+    let (crop, radii) = if flags & CLIPPED != 0 { let c = f.clips()[(flags >> 16).to_u64()]; (std.simd.f32x4.to_array(c.rect), std.simd.f32x4.to_array(c.radii)) } else { (std.simd.f32x4.to_array(clip), [0.0f32; 4]) }
+    ([at[0] / x, at[1] / y, at[2] / x, at[3] / y], [x / r.w.to_f32(), y / r.h.to_f32(), y, 0.5 / std.f32.max(scale, 1.0)], crop, radii)
 }
 
 fn Canvas.finish(mut r: Canvas) -> bool needs { Gl } fails { gfx.Lost } {
@@ -689,8 +772,9 @@ fn Canvas.finish(mut r: Canvas) -> bool needs { Gl } fails { gfx.Lost } {
         Gl.delete_texture(r.sheet)
         r.sheet = texture(r.w, r.h, px)
         r.start([0.0; 4])
+        Gl.use_program(r.image.program)
         Gl.bind_texture(0, r.sheet)
-        r.place([0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [1.0; 4])
+        r.image.place([[0.0, 0.0, 1.0, 1.0], [0.0; 4], [0.0; 4], [0.0; 4], [0.0, 0.0, 1.0, 1.0], [1.0; 4]])
     }
     Gl.time_end()
     r.sent = Gl.sent()
@@ -769,7 +853,7 @@ pub layer Renderer: gfx.Driver needs { Gl } {
         if !with<bool>(state, { r => if r.on_cpu { r.raster = s.raster(own.meshes(), own.pictures(), own.crowds()); true } else { let around = r.around; r.draw_scene(s, own.crowds(), around) } }) { fail gfx.Lost {} }
     }
     fn flat(state: u64, f: gfx.Frame) { with<()>(state) { r => r.flat(f) } }
-    fn quads(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Quad, from, to, []) } }
+    fn quads(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.quads(f, from, to) } }
     fn holes(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Hole, from, to, []) } }
     fn triangles(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Tri, from, to, []) } }
     fn strokes(state: u64, f: gfx.Frame, from: u64, to: u64) { with<()>(state) { r => r.replay(f, .Stroke, from, to, []) } }
