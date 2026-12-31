@@ -14,17 +14,6 @@ export function half(x) {
 }
 const linear = c => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 
-// The Windows text curve, the same one nako-native uses: light ink needs more of the edges filled in than dark ink.
-const CURVE = [[0, 0], [22.5, 0], [48, 0.143], [80, 0.148], [92, 0.177], [112, 0.107], [127.5, 0], [128.5, 0], [144, 0.078], [173.5, 0]]
-const inkShade = ([r, g, b]) => Math.round((0.2126 * r + 0.7152 * g + 0.0722 * b) * 15 / 255)
-function inkExponent(shade) {
-  const luma = shade * 17, e = 1.12 + (0.45 - 1.12) * luma / 255
-  const i = CURVE.findIndex(([x]) => luma <= x)
-  if (i < 1) return e
-  const [a, b] = CURVE[i - 1], [x, y] = CURVE[i]
-  return e + b + (y - b) * (luma - a) / (x - a)
-}
-
 export function createText(pictures, paint = null) {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = 256
@@ -77,14 +66,14 @@ export function createText(pictures, paint = null) {
     // FreeType rounds a face's height out to whole pixels.
     return { up: Math.ceil(m[0] * px - 0.01), down: Math.ceil(m[1] * px - 0.01), cap: m[2] * px }
   }
-  function pack(rgba, w, h, own, exponent = 1) {
+  function pack(rgba, w, h, own) {
     const s = own ? colors : inks
     if (s.x + w + 1 >= s.side) { s.x = 1; s.y += s.row + 1; s.row = 0 }
     if (s.y + h + 1 >= s.side) { full = true; return { w: 0 } }
     for (let r = 0; r < h; r++) {
       const to = (s.y + r) * s.side + s.x
       if (own) s.pixels.set(rgba.subarray(r * w * 4, (r + 1) * w * 4), to * 4)
-      else for (let c = 0; c < w; c++) s.pixels[to + c] = Math.round((rgba[(r * w + c) * 4 + 3] / 255) ** exponent * 255)
+      else for (let c = 0; c < w; c++) s.pixels[to + c] = rgba[(r * w + c) * 4 + 3]
     }
     const g = { x: s.x, y: s.y, w, h, own, side: s.side }
     s.x += w + 1; s.row = Math.max(s.row, h)
@@ -107,8 +96,8 @@ export function createText(pictures, paint = null) {
     tiles.set(key, g)
     return g
   }
-  function raster(face, px, part, bin, shade) {
-    const key = `${face} ${px} ${bin} ${shade} ${part}`
+  function raster(face, px, part, bin) {
+    const key = `${face} ${px} ${bin} ${part}`
     let g = glyphs.get(key)
     if (g) return g
     use(face, px)
@@ -131,7 +120,7 @@ export function createText(pictures, paint = null) {
         const other = ctx.getImageData(0, 0, w, h).data
         own = rgba.some(Boolean) && rgba.every((v, i) => v === other[i])
       }
-      g = { ...pack(rgba, w, h, own, inkExponent(shade)), left, top }
+      g = { ...pack(rgba, w, h, own), left, top }
     }
     glyphs.set(key, g)
     return g
@@ -179,7 +168,6 @@ export function createText(pictures, paint = null) {
       clips.push(...area, ...r)
       clip = (clip | (align & 0x10 ? 1 : align & 0x20 ? 2 : 0) << 30) >>> 0
       const rgb = [0, 1, 2].map(i => mem.getUint8(at + 44 + i))
-      const shade = inkShade(rgb)
       const css = `rgb(${rgb.join(' ')})`
       const said = decoder.decode(text.subarray(off, off + len))
       const picture = face === 15 && said.startsWith('\ue000')
@@ -205,7 +193,7 @@ export function createText(pictures, paint = null) {
       }
       const put = (part, gx, base) => {
         if (paint) { paint.fillText(part, gx, Math.round(base)); return }
-        const fl = Math.floor(gx), bin = Math.floor((gx - fl) * 4) & 3, g = raster(face, px, part, bin, shade)
+        const fl = Math.floor(gx), bin = Math.floor((gx - fl) * 4) & 3, g = raster(face, px, part, bin)
         if (!g.w) return
         const snap = Math.round(base)
         out(fl + g.left + sx * scale + loose * (gx - fl - bin / 4), snap - g.top + sy * scale + loose * (base - snap), g, ink, clip)
