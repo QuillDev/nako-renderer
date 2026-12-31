@@ -106,7 +106,7 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | `transparent`: see-through fills over the page | Tested in Chromium, software driver | Tested in Chromium |
 | 3D meshes, joints, outlines and crowds | Tested in Chrome, software driver, including textured levels of detail | Only a single unskinned mesh tested in Chrome, CPU rasterization |
 | `Scene.suns`: shadows from the sun | Tested in Chrome, software driver | Not written |
-| `Scene.shadow`: how dark, soft and tinted sun shadows are | Written | Not written |
+| `Scene.shadow`: how dark, soft and tinted sun shadows are | Tested in Edge on an RTX 5070 | Not written |
 | Reuse unchanged sun shadow tiles and limit clears to moving meshes | Tested in Chrome, software driver | Not supported |
 | `Scene.lamps` on sun-shadowed `Surface` meshes | Written | Written, CPU rasterization |
 | `Scene.lamps` on `Glass` | Written | Not written |

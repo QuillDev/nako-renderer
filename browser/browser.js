@@ -58,7 +58,7 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
         insts: bytes(insts, ni * 256), joints: floats(joints, nj), looks: bytes(looks, nl * 256), fresh: bytes(fresh, nc * 20),
         look: [wide, high], size, levels: bytes(levels, nz * 256) })
     },
-    browser_suns: (numbers, views, n, stands, ns) => draw.scenes.suns(floats(numbers, 68), floats(views, n * 60), bytes(stands, ns * 256)),
+    browser_suns: (numbers, views, n, stands, ns) => draw.scenes.suns(floats(numbers, 76), floats(views, n * 60), bytes(stands, ns * 256)),
     browser_shade: (part, whole) => draw.scenes.shade(part, whole),
     browser_sun: (i, x, y, w, h) => draw.scenes.sun(i, x, y, w, h),
     browser_cast: (mesh, at, pose, picture) => draw.scenes.cast(mesh, at, pose, picture),
