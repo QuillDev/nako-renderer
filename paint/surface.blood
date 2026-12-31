@@ -548,18 +548,34 @@ pub fn Surface.triangle(mut p: Surface, t: Triangle, clip: Clip) {
 
 /// Convert a normalized sRGB channel to linear light.
 pub fn from_srgb(c: f32) -> f32 { if c <= 0.04045 { c / 12.92 } else { std.f32.pow(big(c + 0.055, 0.09545) / 1.055, 2.4) } }
+/// Light ink needs more of the edges filled in than dark ink. This is the Windows text curve, for letters from every platform.
+fn ink_exponent(ink: f32) -> f32 {
+    let bumps: [(f32, f32); 10] = [
+        (0.0, 0.0), (22.5, 0.0), (48.0, 0.143), (80.0, 0.148), (92.0, 0.177)
+        (112.0, 0.107), (127.5, 0.0), (128.5, 0.0), (144.0, 0.078), (173.5, 0.0)
+    ]
+    let luma = ink * 255.0
+    let e = 1.12 - 0.67 * ink
+    for i in 1..bumps.len() {
+        let (a, b) = bumps[i - 1]
+        let (x, y) = bumps[i]
+        if luma > a && luma <= x { return e + b + (y - b) * (luma - a) / (x - a) }
+    }
+    e
+}
 /// Letter edges look right when mixed as stored colours, so this works out the cover that gives the same in linear light.
 @derive(Copy)
-struct TextMix { lin: f32, ink: f32, on: u32, weight: f32, light: f32, dark: f32 }
+struct TextMix { lin: f32, ink: f32, exponent: f32, on: u32, weight: f32, light: f32, dark: f32 }
 fn text_mix(lin: f32, on: u32) -> TextMix {
     let ink = if lin <= 0.0031308 { lin * 12.92 } else { 1.055 * std.f32.pow(lin, 1.0 / 2.4) - 0.055 }
-    TextMix { lin: lin, ink: ink, on: on, weight: std.f32.smoothstep(0.35, 0.65, ink), light: from_srgb(0.94), dark: from_srgb(0.06) }
+    TextMix { lin: lin, ink: ink, exponent: ink_exponent(ink), on: on, weight: std.f32.smoothstep(0.35, 0.65, ink), light: from_srgb(0.94), dark: from_srgb(0.06) }
 }
 fn TextMix.against(m: TextMix, a: f32, back: f32, b: f32) -> f32 {
     if std.f32.abs(m.lin - b) < 0.02 { return a }
     sat((from_srgb(back + (m.ink - back) * a) - b) / (m.lin - b))
 }
-fn TextMix.cover(m: TextMix, cover: f32) -> f32 {
+fn TextMix.cover(m: TextMix, mask: f32) -> f32 {
+    let cover = std.f32.pow(mask, m.exponent)
     if m.on == 2 { return m.against(cover, 0.06, m.dark) }
     let a = m.against(cover, 0.94, m.light)
     if m.on == 1 || m.weight == 0.0 { return a }

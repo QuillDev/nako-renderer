@@ -700,14 +700,28 @@ static inline float txb_srgb_cov(float a, float ink_lin, float ink_srgb, float b
     return saturate((target_lin - bg_lin) / denom);
 }
 
+// Light ink needs more of the edges filled in than dark ink. This is the Windows text curve, for letters from every platform.
+static inline float txb_ink_exponent(float ink_srgb) {
+    float luma = ink_srgb * 255.0f;
+    float e = 1.12f - 0.67f * ink_srgb;
+    if (luma > 22.5f && luma <= 48.0f) { e += mix(0.0f, 0.143f, (luma - 22.5f) / 25.5f); }
+    if (luma > 48.0f && luma <= 80.0f) { e += mix(0.143f, 0.148f, (luma - 48.0f) / 32.0f); }
+    if (luma > 80.0f && luma <= 92.0f) { e += mix(0.148f, 0.177f, (luma - 80.0f) / 12.0f); }
+    if (luma > 92.0f && luma <= 112.0f) { e += mix(0.177f, 0.107f, (luma - 92.0f) / 20.0f); }
+    if (luma > 112.0f && luma <= 127.5f) { e += mix(0.107f, 0.0f, (luma - 112.0f) / 15.5f); }
+    if (luma > 128.5f && luma <= 144.0f) { e += mix(0.0f, 0.078f, (luma - 128.5f) / 15.5f); }
+    if (luma > 144.0f && luma <= 173.5f) { e += mix(0.078f, 0.0f, (luma - 144.0f) / 29.5f); }
+    return e;
+}
+
 // Linear-light *_sRGB coverage transfer: analytically solves (1 - b) * bg_lin + b * ink_lin =
 // srgb_decode(mix(bg_srgb, ink_srgb, a)) so hardware linear blending matches CoreGraphics sRGB
 // stem weight on both light backdrops (pol == 1, bg_srgb = 0.94) and dark backdrops (pol == 2,
 // bg_srgb = 0.06), including shared mid-luminance inks (#73787F) and theme accents.
 static inline float txb_text_coverage(float cov, float luminance, uint pol) {
-    float a = saturate(cov);
     float ink_lin = saturate(luminance);
     float ink_srgb = txb_srgb_encode(ink_lin);
+    float a = pow(saturate(cov), txb_ink_exponent(ink_srgb));
     if (pol == 1u) return txb_srgb_cov(a, ink_lin, ink_srgb, 0.94f);
     if (pol == 2u) return txb_srgb_cov(a, ink_lin, ink_srgb, 0.06f);
     float t = smoothstep(0.35f, 0.65f, ink_srgb);

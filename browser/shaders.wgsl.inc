@@ -473,12 +473,26 @@ fn txb_srgb_cov(a: f32, ink_lin: f32, ink_srgb: f32, bg_srgb: f32) -> f32 {
     return clamp((target_lin - bg_lin) / denom, 0.0, 1.0);
 }
 
+// Light ink needs more of the edges filled in than dark ink. This is the Windows text curve, for letters from every platform.
+fn txb_ink_exponent(ink_srgb: f32) -> f32 {
+    let luma = ink_srgb * 255.0;
+    var e = 1.12 - 0.67 * ink_srgb;
+    if (luma > 22.5 && luma <= 48.0) { e += mix(0.0, 0.143, (luma - 22.5) / 25.5); }
+    if (luma > 48.0 && luma <= 80.0) { e += mix(0.143, 0.148, (luma - 48.0) / 32.0); }
+    if (luma > 80.0 && luma <= 92.0) { e += mix(0.148, 0.177, (luma - 80.0) / 12.0); }
+    if (luma > 92.0 && luma <= 112.0) { e += mix(0.177, 0.107, (luma - 92.0) / 20.0); }
+    if (luma > 112.0 && luma <= 127.5) { e += mix(0.107, 0.0, (luma - 112.0) / 15.5); }
+    if (luma > 128.5 && luma <= 144.0) { e += mix(0.0, 0.078, (luma - 128.5) / 15.5); }
+    if (luma > 144.0 && luma <= 173.5) { e += mix(0.078, 0.0, (luma - 144.0) / 29.5); }
+    return e;
+}
+
 // Linear-light *_sRGB coverage transfer (matches mac/shaders.metal.inc): analytical IEC 61966-2-1
 // sRGB-blend inverse across light backdrops (pol == 1) and dark backdrops (pol == 2).
 fn txb_text_coverage(cov: f32, luminance: f32, pol: u32) -> f32 {
-    let a = clamp(cov, 0.0, 1.0);
     let ink_lin = clamp(luminance, 0.0, 1.0);
     let ink_srgb = txb_srgb_encode(ink_lin);
+    let a = pow(clamp(cov, 0.0, 1.0), txb_ink_exponent(ink_srgb));
     if (pol == 1u) { return txb_srgb_cov(a, ink_lin, ink_srgb, 0.94); }
     if (pol == 2u) { return txb_srgb_cov(a, ink_lin, ink_srgb, 0.06); }
     let t = smoothstep(0.35, 0.65, ink_srgb);
