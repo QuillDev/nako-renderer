@@ -45,7 +45,7 @@ fn Gpu.fit_shade(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } fails { 
         g.stage.shade.sampler = g.make(g.find(c"vkCreateSampler")?, info)?
     }
     for set in [g.stage.set, g.stage.mirror_set] {
-        let numbers = g.z.list([g.stage.lists.buffer, AT_SUN, 272])
+        let numbers = g.z.list([g.stage.lists.buffer, AT_SUN, gfx.SUN_BYTES])
         g.point(set, 4, 6, numbers)
         let map = g.z.list([0, g.stage.shade.picture.view, 4])
         g.point(set, 5, 2, map)

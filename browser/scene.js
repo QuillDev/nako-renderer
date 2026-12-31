@@ -146,7 +146,7 @@ export function createScenes(device, format, stored, { mesh, cull, depth, bloom 
     })
     shade = {
       map: device.createTexture({ size, format: DEPTH, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }).createView(),
-      numbers: buffer(272, U.UNIFORM | U.COPY_DST), views: buffer(SUNS * STEP, U.UNIFORM | U.COPY_DST), groups: [],
+      numbers: buffer(304, U.UNIFORM | U.COPY_DST), views: buffer(SUNS * STEP, U.UNIFORM | U.COPY_DST), groups: [],
       sampler: device.createSampler({ magFilter: 'linear', minFilter: 'linear', compare: 'less-equal' }),
       clear: device.createRenderPipeline({
         layout: layout([]), vertex: { module: spreader, entryPoint: 'whole_vs' },

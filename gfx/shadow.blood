@@ -43,19 +43,19 @@ fn Sheet.block(mut t: Sheet, c: Caster, tri: [Corner; 3], pictures: [paint.Bitma
 fn Sheet.sunshine(t: Sheet, s: Scene, world: [f32; 3], n: [f32; 3]) -> f32 {
     for i in 0..t.suns.len() {
         let m = s.suns[i]
-        // A little off the surface, or it would shade itself.
-        let by = 3.0 / (CPU_SIDE.to_f32() * std.f32.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]))
+        // These views are half as sharp as a graphics card's. The limit below keeps every step inside.
+        let reach = if s.shadow.soft < 0.5 { 0u64 } else { std.f32.clamp(std.f32.round(s.shadow.soft * 0.5), 1.0, 4.0).to_u64() }
+        // A little off the surface, and more with a wide edge, or it would shade itself.
+        let by = 3.0 * std.f32.max(reach.to_f32(), 1.0) / (CPU_SIDE.to_f32() * std.f32.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]))
         let w = [world[0] + n[0] * by, world[1] + n[1] * by, world[2] + n[2] * by]
         let at: [f32; 3] = [0.0; 3]
         for r in 0..3u64 { at[r] = m[r] * w[0] + m[4 + r] * w[1] + m[8 + r] * w[2] + m[12 + r] }
         if std.f32.max(std.f32.abs(at[0]), std.f32.abs(at[1])) > 0.99 || at[2] >= 1.0 { continue }
         let (x, y) = (((at[0] + 1.0) * 0.5 * CPU_SIDE.to_f32()).to_u64(), ((1.0 - at[1]) * 0.5 * CPU_SIDE.to_f32()).to_u64())
+        let side = reach * 2 + 1
         let open = 0u64
-        for k in 0..9u64 {
-            // The limit above keeps all nine inside.
-            if at[2] <= t.suns[i][(y + k / 3 - 1) * CPU_SIDE + x + k % 3 - 1] { open += 1 }
-        }
-        return open.to_f32() / 9.0
+        for k in 0..side * side { if at[2] <= t.suns[i][(y + k / side - reach) * CPU_SIDE + x + k % side - reach] { open += 1 } }
+        return open.to_f32() / (side * side).to_f32()
     }
     1.0
 }
