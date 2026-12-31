@@ -264,6 +264,7 @@ fn Sheet.shade(t: Sheet, p: Corner, near: f32, s: Scene, d: MeshDraw, front: boo
         if s.is_shaded(d) {
             let by = i.rim[3]
             open = t.sunshine(s, [p.world[0] + s.sun[0] * by, p.world[1] + s.sun[1] * by, p.world[2] + s.sun[2] * by], if by > 0.0 { [0.0f32, 0.0, 0.0] } else { n })
+            open = s.shadow.sun_left(open)
         }
         let soft = std.f32.max(1.0 - i.toon[1], 0.001)
         let amount = std.f32.clamp((dot(n, [s.sun[0], s.sun[1], s.sun[2]]) + i.toon[0] + p.shift + soft) / (2.0 * soft), 0.0, 1.0)
@@ -289,8 +290,9 @@ fn Sheet.shade(t: Sheet, p: Corner, near: f32, s: Scene, d: MeshDraw, front: boo
     } else if s.is_shaded(d) {
         let (below, above, warm) = ([0.62f32, 0.58, 0.55], [0.94f32, 1.0, 1.12], [1.06f32, 1.0, 0.88])
         let sky = toward(below, above, n[1] * 0.5 + 0.5)
-        let open = facing * t.sunshine(s, p.world, n)
-        for c in 0..3u64 { out[c] = i.shade[c] * sky[c] + i.color[c] * warm[c] * open }
+        let open = t.sunshine(s, p.world, n)
+        let (left, sun) = (s.shadow.sky_left(open), facing * s.shadow.sun_left(open))
+        for c in 0..3u64 { out[c] = i.shade[c] * sky[c] * left[c] + i.color[c] * warm[c] * sun }
         if i.rim[3] == 1.0 {
             for l in s.lamps {
                 let way = [l.at[0] - p.world[0], l.at[1] - p.world[1], l.at[2] - p.world[2]]

@@ -92,6 +92,7 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | `Scene.lamps` on sun-shadowed `Surface` meshes | Tested, software driver | Tested offscreen on an RTX 5070 | Written | Written | Tested in Edge on an RTX 5070 | Tested on Linux |
 | `Scene.lamps` on `Glass` | Written | Tested offscreen on an RTX 5070 | Written | Written | Tested in Edge on an RTX 5070 | Tested on Linux |
 | `Scene.suns`: shadows from the sun | Tested, software driver | Tested on an RTX 5070 | Written | Tested on an M5 Pro | Tested in Chrome, software driver | Tested on Linux, with coarser shadows |
+| `Scene.shadow`: how dark, soft and tinted sun shadows are | Written | Tested offscreen on an RTX 5070 | Written | Written | Written | Tested on Linux, with coarser edges |
 | Reuse unchanged sun shadow tiles and limit clears to moving meshes | Tested offscreen, software driver | Tested offscreen on a laptop GPU | Written | Tested offscreen on an M5 Pro | Tested in Edge on an RTX 5070 | Redraws |
 | Skipping meshes hidden behind others, in scenes of 2048 or more | Tested, software driver | Tested on an RTX 5070 | Written | Draws them | Draws them | Draws them |
 | Pictures in `Bc1` and `Bc3` blocks | Tested, software driver | Tested on an RTX 5070 | Written, unpacked where the card can't read them | Written, unpacked first | Written, unpacked first | Written, unpacked first |
@@ -105,6 +106,7 @@ For single-line browser UI frames, `browser.artwork` uses the same patch layout 
 | `transparent`: see-through fills over the page | Tested in Chromium, software driver | Tested in Chromium |
 | 3D meshes, joints, outlines and crowds | Tested in Chrome, software driver, including textured levels of detail | Only a single unskinned mesh tested in Chrome, CPU rasterization |
 | `Scene.suns`: shadows from the sun | Tested in Chrome, software driver | Not written |
+| `Scene.shadow`: how dark, soft and tinted sun shadows are | Written | Not written |
 | Reuse unchanged sun shadow tiles and limit clears to moving meshes | Tested in Chrome, software driver | Not supported |
 | `Scene.lamps` on sun-shadowed `Surface` meshes | Written | Written, CPU rasterization |
 | `Scene.lamps` on `Glass` | Written | Not written |

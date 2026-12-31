@@ -72,11 +72,21 @@ pub struct Lamp { at: [f32; 3], size: f32 = 0.1, color: [f32; 3] }
 @derive(Copy)
 pub struct Through { from: [f32; 3], to: [f32; 3], floor: f32, amount: f32 = 1.0 }
 
+/// How the sun's shadows look. At `dark` 1 they get no sun, at 0 they don't show, and towards 2 they lose the light of the sky as well.
+/// `soft` is how far their edges reach, in pixels of a view from the sun, up to 8. The light of the sky in them is multiplied by `tint`.
+@derive(Copy)
+pub struct ShadowLook { dark: f32 = 1.0, soft: f32 = 1.0, tint: [f32; 3] = [1.0; 3] }
+fn ShadowLook.sun_left(s: ShadowLook, open: f32) -> f32 { 1.0 - (1.0 - open) * std.f32.clamp(s.dark, 0.0, 1.0) }
+fn ShadowLook.sky_left(s: ShadowLook, open: f32) -> [f32; 3] {
+    let left = 1.0 - std.f32.clamp(s.dark - 1.0, 0.0, 1.0)
+    toward([1.0; 3], [s.tint[0] * left, s.tint[1] * left, s.tint[2] * left], (1.0 - open) * std.f32.clamp(s.dark, 0.0, 1.0))
+}
+
 /// `view_proj` maps to depth 0..1 with Y up. `sun` points towards the light and has length one. Size is in pixels.
 /// `bloom` is how much of what is brighter than 1 spreads around it. At 0 nothing does, and colours stop at 1.
 /// `suns` are views from the sun, the closest around the viewer first. With any, a `Surface` without a `light_picture` and a `Toon` mesh are in the shade of the `casters`.
 /// Without `smooth`, a renderer that can leaves the edges rough. `Report.samples` says what it did.
-pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [], crowds: Vec<CrowdDraw> = [], smooth: bool = true, bloom: f32 = 0.0, lamps: Vec<Lamp> = [], suns: Vec<[f32; 16]> = [], casters: Vec<Caster> = [], through: Option<Through> = .None }
+pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [], crowds: Vec<CrowdDraw> = [], smooth: bool = true, bloom: f32 = 0.0, lamps: Vec<Lamp> = [], suns: Vec<[f32; 16]> = [], casters: Vec<Caster> = [], shadow: ShadowLook = ShadowLook {}, through: Option<Through> = .None }
 
 /// How many bytes `Scene.block` fills.
 pub const SCENE_BYTES: u64 = 112 + MOST_LAMPS * 32
@@ -93,13 +103,14 @@ pub fn Scene.block(s: Scene, view: [f32; 16]) -> Vec<f32> {
 }
 
 /// What the shaders in `mesh.wgsl` read as `Sun`.
-pub const SUN_BYTES: u64 = MOST_SUNS * 68
+pub const SUN_BYTES: u64 = MOST_SUNS * 68 + 32
 pub fn Scene.sun_block(s: Scene) -> Vec<f32> {
     let out: Vec<f32> = Vec.with_capacity(SUN_BYTES / 4)
     for i in 0..MOST_SUNS { for n in if i < s.suns.len() { s.suns[i] } else { STILL } { out.push(n) } }
     for i in 0..MOST_SUNS {
         out.push(if i < s.suns.len() { let m = s.suns[i]; 2.0 / (SUN_SIDE.to_f32() * std.f32.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8])) } else { 0.0 })
     }
+    for n in [std.f32.clamp(s.shadow.dark, 0.0, 2.0), std.f32.clamp(s.shadow.soft, 0.0, 8.0), 0.0, 0.0, s.shadow.tint[0], s.shadow.tint[1], s.shadow.tint[2], 0.0] { out.push(n) }
     out
 }
 /// Where the casters stand, and which of those places each has. The parts of a map share one.

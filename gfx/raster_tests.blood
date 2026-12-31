@@ -52,6 +52,53 @@ test "a lamp behind see-through art lights it as one in front does, up to white,
     assert bright[0] == bright[1] && bright[0] > 170 && bright[0] < 255 && bright[2] == 255 && bright[3] < 150
 }
 
+test "a shadow can be left out, darker than the sky allows, soft at its edge or tinted" {
+    // The caster ends two steps past the middle of pixel 5, so only a soft edge lets light in there.
+    let meshes = [square(0.8, 0.95, 0.0), square(0.3, 0.379, 0.0)]
+    let ground = draw(0, 0.0, 0.0)
+    ground.look = .Surface
+    ground.inst = MeshInst { model: FLAT, color: [0.5, 0.5, 0.5, 1.0], shade: [0.2, 0.2, 0.2, 1.0], edge: [0.0; 4], toon: [0.0, 0.0, -1.0, 0.0] }
+    let shades: Vec<(u8, u8)> = []
+    let blues: Vec<u8> = []
+    for (dark, soft, red) in [(1.0f32, 1.0f32, 1.0f32), (0.0, 1.0, 1.0), (1.5, 1.0, 1.0), (2.0, 1.0, 1.0), (1.0, 8.0, 1.0), (1.0, 1.0, 0.5), (0.0, 1.0, 0.5)] {
+        let s = view(-1.0, [ground])
+        s.suns = [FLAT]
+        s.casters = [Caster { mesh: 1, sun: 0, model: FLAT }]
+        s.shadow = ShadowLook { dark, soft, tint: [red, 1.0, 1.0] }
+        let b = s.raster(meshes, [], [])
+        shades.push((at(b, 5, 4)[0], at(b, 7, 4)[0]))
+        blues.push(at(b, 5, 4)[2])
+    }
+    let (usual, open) = shades[0]
+    assert usual > 0 && usual < open
+    for (_, away) in shades { assert away == open }
+    assert shades[1].0 == open && shades[2].0 < usual && shades[2].0 > 0 && shades[3].0 == 0
+    assert shades[4].0 > usual && shades[4].0 < open
+    // A tint only reaches what is in the shadow, and nothing once shadows are left out.
+    assert shades[5].0 < usual && shades[5].0 > 0 && blues[5] == blues[0] && shades[6].0 == open
+}
+
+test "open ground in slanted sun stays fully lit however soft shadows are" {
+    let ground = draw(0, 0.0, 0.0)
+    ground.look = .Surface
+    ground.inst = MeshInst { model: FLAT, color: [0.5, 0.5, 0.5, 1.0], shade: [0.2, 0.2, 0.2, 1.0], edge: [0.0; 4], toon: [0.0, 0.0, -1.0, 0.0] }
+    // Depth grows with x, as it does where the sun comes in from the side.
+    let slant = FLAT
+    slant[2] = 0.9
+    slant[14] = 0.5
+    let seen: Vec<u8> = []
+    for soft in [1.0f32, 3.0, 8.0] {
+        let s = view(-1.0, [ground])
+        s.suns = [slant]
+        s.casters = [Caster { mesh: 0, sun: 0, model: FLAT }]
+        s.shadow = ShadowLook { soft }
+        seen.push(at(s.raster([square(0.1, 0.4, 0.0)], [], []), 4, 4)[0])
+        s.casters = []
+        seen.push(at(s.raster([square(0.1, 0.4, 0.0)], [], []), 4, 4)[0])
+    }
+    for one in seen { assert one == seen[0] }
+}
+
 test "a mesh that crosses the front of the view is cut, not dropped" {
     let m = square(0.5, 0.9, 0.0)
     m.points[0].pos[2] = -0.5

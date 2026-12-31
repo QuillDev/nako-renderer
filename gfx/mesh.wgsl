@@ -32,7 +32,8 @@ struct Pose { joints: array<mat4x4<f32>, 256> }
 @group(0) @binding(2) var<uniform> pose: Pose;
 @group(0) @binding(3) var<storage, read> spots: array<Spot>;
 // Four views from the sun, side by side in one picture, and how wide a pixel of each is in the world. 0 is for one that isn't there.
-struct Sun { views: array<mat4x4<f32>, 4>, texels: vec4<f32> }
+// `look` is how dark its shadows are and how many pixels their edges reach, and `tint` what they do to the light of the sky, as in `gfx.ShadowLook`.
+struct Sun { views: array<mat4x4<f32>, 4>, texels: vec4<f32>, look: vec4<f32>, tint: vec4<f32> }
 @group(0) @binding(4) var<uniform> sun: Sun;
 @group(0) @binding(5) var sun_map: texture_depth_2d;
 @group(0) @binding(6) var sun_samp: sampler_comparison;
@@ -87,20 +88,32 @@ fn sunshine(world: vec3<f32>, n: vec3<f32>) -> f32 {
     for (var i = 0u; i < 4u; i++) {
         let wide = sun.texels[i];
         if (wide == 0.0) { break; }
-        // A little off the surface, or it would shade itself.
-        let at = (sun.views[i] * vec4<f32>(world + n * wide * 1.5, 1.0)).xyz;
+        // A little off the surface, and more with a wide edge, or it would shade itself.
+        let at = (sun.views[i] * vec4<f32>(world + n * wide * 1.5 * max(sun.look.y, 1.0), 1.0)).xyz;
         if (max(abs(at.x), abs(at.y)) > 0.99 || at.z >= 1.0) { continue; }
         let tile = vec2<f32>(f32(i & 1u), f32(i >> 1u));
         let uv = (vec2<f32>(at.x, -at.y) * 0.5 + 0.5 + tile) * 0.5;
         var sum = 0.0;
-        for (var k = 0; k < 9; k++) {
-            let by = vec2<f32>(f32(k % 3 - 1), f32(k / 3 - 1));
-            sum += textureSampleCompareLevel(sun_map, sun_samp, uv + by * (1.0 / 4096.0), at.z);
+        let reach = sun.look.y / 4096.0;
+        if (sun.look.y <= 1.0) {
+            for (var k = 0; k < 9; k++) {
+                let by = vec2<f32>(f32(k % 3 - 1), f32(k / 3 - 1));
+                sum += textureSampleCompareLevel(sun_map, sun_samp, uv + by * reach, at.z);
+            }
+            return sum / 9.0;
         }
-        return sum / 9.0;
+        // A wide edge needs more steps, or it shows as stripes.
+        for (var k = 0; k < 25; k++) {
+            let by = vec2<f32>(f32(k % 5 - 2), f32(k / 5 - 2)) * 0.5;
+            sum += textureSampleCompareLevel(sun_map, sun_samp, uv + by * reach, at.z);
+        }
+        return sum / 25.0;
     }
     return 1.0;
 }
+// What a shadow leaves of the sun, and of the sky.
+fn sun_left(open: f32) -> f32 { return 1.0 - (1.0 - open) * min(sun.look.x, 1.0); }
+fn sky_left(open: f32) -> vec3<f32> { return mix(vec3<f32>(1.0), sun.tint.rgb * (1.0 - max(sun.look.x - 1.0, 0.0)), (1.0 - open) * min(sun.look.x, 1.0)); }
 @fragment fn cut_fs(p: Point) { if (textureSample(color_map, color_samp, p.uv).a < 0.5) { discard; } }
 
 fn toon(normal: vec3<f32>, front: bool, shift: f32, dark: vec3<f32>, lit: vec3<f32>, open: f32) -> vec3<f32> {
@@ -133,7 +146,7 @@ fn lamplight(world: vec3<f32>, n: vec3<f32>, shift: f32) -> vec3<f32> {
 // Looked up `rim.w` towards the sun, so a thing with thin parts can be shaded by others and not by itself.
 @fragment fn mesh_sun_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let n = normalize(p.normal) * select(-1.0, 1.0, front);
-    return drawn(p, front, sunshine(p.world + scene.sun.xyz * item.rim.w, select(n, vec3<f32>(0.0), item.rim.w > 0.0)));
+    return drawn(p, front, sun_left(sunshine(p.world + scene.sun.xyz * item.rim.w, select(n, vec3<f32>(0.0), item.rim.w > 0.0))));
 }
 // A pattern to leave pixels out by, from 0 to 1.
 fn dots(at: vec4<f32>) -> f32 { return fract(52.9829189 * fract(dot(floor(at.xy), vec2<f32>(0.06711056, 0.00583715)))) * 0.98 + 0.01; }
@@ -211,8 +224,9 @@ fn surface(p: Point, front: bool, lamps: vec3<f32>) -> vec4<f32> {
     let glow = textureSample(shade_map, shade_samp, p.uv).rgb * item.glow.rgb;
     let n = normalize(p.normal) * select(-1.0, 1.0, front);
     let facing = max(dot(n, item.toon.xyz), 0.0);
-    let sky = item.shade.rgb * mix(vec3<f32>(0.62, 0.58, 0.55), vec3<f32>(0.94, 1.0, 1.12), n.y * 0.5 + 0.5);
-    var lighting = sky + item.color.rgb * vec3<f32>(1.06, 1.0, 0.88) * (facing * sunshine(p.world, n));
+    let open = sunshine(p.world, n);
+    let sky = item.shade.rgb * mix(vec3<f32>(0.62, 0.58, 0.55), vec3<f32>(0.94, 1.0, 1.12), n.y * 0.5 + 0.5) * sky_left(open);
+    var lighting = sky + item.color.rgb * vec3<f32>(1.06, 1.0, 0.88) * (facing * sun_left(open));
     if (item.rim.w == 1.0) {
         for (var index = 0; index < i32(scene.sun.w); index++) {
             let lamp = scene.lamps[index];
