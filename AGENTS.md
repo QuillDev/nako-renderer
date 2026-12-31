@@ -2,6 +2,7 @@
 
 This is one drawing API over every graphics API, written in Blood. An app describes what to draw with `gfx` and never names what draws it.
 
+- Only drawing belongs here, chosen by the hardware available. Windows, input and other operating system services go in Nako Platform, and the app API in Nako Native.
 - `gfx` holds frames, scenes, meshes, pictures and shaders. It must not depend on a renderer or a window package.
 - `gfx.Driver` (`gfx/driver.blood`) is the only way to a graphics API. `vulkan.Renderer`, `metal.Renderer`, `browser.Renderer`, `webgl.Renderer` and `gfx.Driver.Cpu` are its layers, and none depends on another. The build fails when a layer misses an operation.
 - Call `gfx.present` or `gfx.show` and let the program's entry point provide the layer. Code between the two needs `gfx.Driver` and names no renderer.
