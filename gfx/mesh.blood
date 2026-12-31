@@ -56,24 +56,30 @@ pub struct MeshDraw { mesh: u64, inst: MeshInst, picture: Option<u64> = .None, s
 /// The picture beside the first one: what is in the shade, or what glows.
 pub fn MeshDraw.second(d: MeshDraw) -> Option<u64> { if d.look == .Toon { d.shade_picture } else { d.glow_picture } }
 
-/// How many views the sun can have, and how many pixels each is wide and high.
+/// How many views the sun and the lamps can have between them, and how many pixels each is wide and high.
 pub const MOST_SUNS: u64 = 4
 pub const SUN_SIDE: u64 = 2048
-/// Something that keeps the sun off in one of the scene's `suns`. It needn't be in view itself. `picture` is only for one with holes.
+/// Something that keeps the light off in one of the scene's `suns`. It needn't be in view itself. `picture` is only for one with holes.
 @derive(Copy)
 pub struct Caster { mesh: u64, sun: u64, model: [f32; 16], picture: Option<u64> = .None, pose: Option<u64> = .None }
 
 pub const MOST_LAMPS: u64 = 4
 /// A light at a place, for `Toon` meshes, and surfaces and glass that receive lamps. A white wall `d` metres away that faces it shows `color / (d * d + size * size)`.
+/// `sun` is the place in the scene's `suns` of a view from this lamp, as `lamp_view` makes. What its casters keep the lamp off loses `dark` of its light, from 0 to 1. Only a `Surface` that the sun can shade shows it.
 @derive(Copy)
-pub struct Lamp { at: [f32; 3], size: f32 = 0.1, color: [f32; 3] }
+pub struct Lamp { at: [f32; 3], size: f32 = 0.1, color: [f32; 3], sun: Option<u64> = .None, dark: f32 = 1.0 }
+/// What a lamp at `at` sees below it, `wide` metres to each side for every metre down, from `near` to `far` metres down.
+pub fn lamp_view(at: [f32; 3], wide: f32, near: f32, far: f32) -> [f32; 16] {
+    let (k, deep) = (1.0 / wide, far / (far - near))
+    [k, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 - deep, -1.0, 0.0, 0.0 - k, 0.0, 0.0, 0.0 - at[0] * k, at[2] * k, (at[1] - near) * deep, at[1]]
+}
 
 /// The way from a viewer to someone who has to stay in sight. A `Surface` or `Glass` in between dissolves around it, but not the ground at height `floor` or a ceiling. `amount` goes from 0 to 1 as it fades.
 @derive(Copy)
 pub struct Through { from: [f32; 3], to: [f32; 3], floor: f32, amount: f32 = 1.0 }
 
 /// How the sun's shadows look. At `dark` 1 they get no sun, at 0 they don't show, and towards 2 they lose the light of the sky as well.
-/// `soft` is how far their edges reach, in pixels of a view from the sun, up to 8. The light of the sky in them is multiplied by `tint`.
+/// `soft` is how far their edges reach, in pixels of the first of the scene's `suns`, up to 8. They reach as far in the others and under lamps, but at least a pixel. The light of the sky in them is multiplied by `tint`.
 @derive(Copy)
 pub struct ShadowLook { dark: f32 = 1.0, soft: f32 = 1.0, tint: [f32; 3] = [1.0; 3] }
 fn ShadowLook.sun_left(s: ShadowLook, open: f32) -> f32 { 1.0 - (1.0 - open) * std.f32.clamp(s.dark, 0.0, 1.0) }
@@ -84,7 +90,7 @@ fn ShadowLook.sky_left(s: ShadowLook, open: f32) -> [f32; 3] {
 
 /// `view_proj` maps to depth 0..1 with Y up. `sun` points towards the light and has length one. Size is in pixels.
 /// `bloom` is how much of what is brighter than 1 spreads around it. At 0 nothing does, and colours stop at 1.
-/// `suns` are views from the sun, the closest around the viewer first. With any, a `Surface` without a `light_picture` and a `Toon` mesh are in the shade of the `casters`.
+/// `suns` are views from the sun, the closest around the viewer first, then those from lamps. With any, a `Surface` without a `light_picture` and a `Toon` mesh are in the shade of the `casters`.
 /// Without `smooth`, a renderer that can leaves the edges rough. `Report.samples` says what it did.
 pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [], crowds: Vec<CrowdDraw> = [], smooth: bool = true, bloom: f32 = 0.0, lamps: Vec<Lamp> = [], suns: Vec<[f32; 16]> = [], casters: Vec<Caster> = [], shadow: ShadowLook = ShadowLook {}, through: Option<Through> = .None }
 
@@ -95,7 +101,7 @@ pub fn Scene.block(s: Scene, view: [f32; 16]) -> Vec<f32> {
     let out: Vec<f32> = Vec.with_capacity(SCENE_BYTES / 4)
     for n in view { out.push(n) }
     for n in [s.sun[0], s.sun[1], s.sun[2], s.lamps.len().to_f32()] { out.push(n) }
-    for l in s.lamps { for n in [l.at[0], l.at[1], l.at[2], l.size, l.color[0], l.color[1], l.color[2], 0.0] { out.push(n) } }
+    for l in s.lamps { for n in [l.at[0], l.at[1], l.at[2], l.size, l.color[0], l.color[1], l.color[2], (l.sun ?? 0).to_f32()] { out.push(n) } }
     while out.len() < SCENE_BYTES / 4 - 8 { out.push(0.0) }
     if s.through is .Some(t) { for n in [t.from[0], t.from[1], t.from[2], t.amount, t.to[0], t.to[1], t.to[2], t.floor] { out.push(n) } }
     else { for _ in 0..8u64 { out.push(0.0) } }
@@ -103,14 +109,21 @@ pub fn Scene.block(s: Scene, view: [f32; 16]) -> Vec<f32> {
 }
 
 /// What the shaders in `mesh.wgsl` read as `Sun`.
-pub const SUN_BYTES: u64 = MOST_SUNS * 68 + 32
+pub const SUN_BYTES: u64 = MOST_SUNS * 68 + 32 + MOST_LAMPS * 4
+/// How many of the views are the sun's own.
+fn Scene.own_suns(s: Scene) -> u64 {
+    let n = s.suns.len()
+    for l in s.lamps { if l.sun is .Some(i) { n = std.num.min(n, i) } }
+    n
+}
 pub fn Scene.sun_block(s: Scene) -> Vec<f32> {
     let out: Vec<f32> = Vec.with_capacity(SUN_BYTES / 4)
     for i in 0..MOST_SUNS { for n in if i < s.suns.len() { s.suns[i] } else { STILL } { out.push(n) } }
     for i in 0..MOST_SUNS {
         out.push(if i < s.suns.len() { let m = s.suns[i]; 2.0 / (SUN_SIDE.to_f32() * std.f32.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8])) } else { 0.0 })
     }
-    for n in [std.f32.clamp(s.shadow.dark, 0.0, 2.0), std.f32.clamp(s.shadow.soft, 0.0, 8.0), 0.0, 0.0, s.shadow.tint[0], s.shadow.tint[1], s.shadow.tint[2], 0.0] { out.push(n) }
+    for n in [std.f32.clamp(s.shadow.dark, 0.0, 2.0), std.f32.clamp(s.shadow.soft, 0.0, 8.0), s.own_suns().to_f32(), 0.0, s.shadow.tint[0], s.shadow.tint[1], s.shadow.tint[2], 0.0] { out.push(n) }
+    for i in 0..MOST_LAMPS { out.push(if i < s.lamps.len() && s.lamps[i].sun.is_some() { std.f32.clamp(s.lamps[i].dark, 0.0, 1.0) } else { 0.0 }) }
     out
 }
 /// Where the casters stand, and which of those places each has. The parts of a map share one.
@@ -145,6 +158,7 @@ pub fn Frame.scene(mut f: Frame, move s: Scene) -> bool {
         if d.pose is .Some(i) && i >= s.poses.len() { return false }
         if d.mesh >= MESHES || (d.picture ?? 0) >= SCENE || (d.shade_picture ?? 0) >= SCENE || (d.glow_picture ?? 0) >= SCENE || (d.light_picture ?? 0) >= SCENE { return false }
     }
+    for l in s.lamps { if l.sun is .Some(i) && i >= s.suns.len() { return false } }
     for c in s.casters { if c.sun >= s.suns.len() || c.mesh >= MESHES || (c.picture ?? 0) >= SCENE || c.pose is .Some(i) && i >= s.poses.len() { return false } }
     let seen: Vec<bool> = Vec.filled(CROWDS, false)
     for c in s.crowds {
