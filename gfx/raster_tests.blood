@@ -99,6 +99,49 @@ test "open ground in slanted sun stays fully lit however soft shadows are" {
     for one in seen { assert one == seen[0] }
 }
 
+priv fn upward(x: f32, y: f32, z: f32) -> MeshPoint { MeshPoint { pos: [x, y, z], normal: [0.0, 1.0, 0.0] } }
+/// Level ground or a cover above it, facing up.
+priv fn level(y: f32, size: f32) -> Mesh {
+    Mesh { points: [upward(-size, y, size), upward(size, y, size), upward(size, y, -size), upward(-size, y, -size)], indices: [0, 1, 2, 0, 2, 3] }
+}
+
+test "what stands under a lamp keeps its light off the ground behind, and nothing else" {
+    let ground = draw(0, 0.0, 0.0)
+    ground.look = .Surface
+    ground.inst = MeshInst { model: FLAT, color: [0.1, 0.1, 0.1, 1.0], shade: [0.1, 0.1, 0.1, 1.0], edge: [0.0; 4], toon: [0.0, 1.0, 0.0, 0.0], rim: [1.0; 4] }
+    // From the left lamp the cover's shadow lies from 0.2 to 0.6, over the middle of pixel 5.
+    let (left, right) = ([-0.4f32, 0.8, 0.0], [0.9f32, 0.8, 0.0])
+    let looks: Vec<(u8, u8)> = []
+    for (dark, strong, other) in [(0.0f32, 0.3f32, 0.0f32), (1.0, 0.3, 0.0), (0.5, 0.3, 0.0), (0.0, 0.0, 0.0), (1.0, 0.3, 0.2), (0.0, 0.0, 0.2)] {
+        let s = view(-1.0, [ground])
+        // Looking straight down, with far things up.
+        s.view_proj = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.1, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0]
+        s.suns = [lamp_view(left, 2.0, 0.05, 10.0)]
+        s.casters = [Caster { mesh: 0, sun: 0, model: FLAT }, Caster { mesh: 1, sun: 0, model: FLAT }]
+        s.lamps = [Lamp { at: left, color: [strong; 3], sun: .Some(0), dark }, Lamp { at: right, color: [other; 3] }]
+        let b = s.raster([level(0.0, 0.95), level(0.4, 0.1)], [], [])
+        looks.push((at(b, 5, 4)[0], at(b, 2, 4)[0]))
+    }
+    let (open, away) = looks[0]
+    let unlit = looks[3].0
+    // Without lamps the ground is even, since the sun has no view of its own here.
+    assert looks[3].1 == unlit
+    assert unlit > 0 && unlit < open
+    assert looks[1] == (unlit, away)
+    assert looks[2].0 > unlit && looks[2].0 < open && looks[2].1 == away
+    // Another lamp still lights the shadow.
+    assert looks[4].0 == looks[5].0 && looks[4].0 > unlit
+    // What a lamp sees never keeps the sun off, even where the sun has no view. A metre below a lamp the two are easiest to mix up.
+    let sunny = view(-1.0, [ground])
+    sunny.view_proj = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.1, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0]
+    sunny.draws[0].inst.color = [0.5, 0.5, 0.5, 1.0]
+    sunny.suns = [lamp_view([-0.4, 1.04, 0.0], 2.0, 0.05, 10.0)]
+    sunny.casters = [Caster { mesh: 0, sun: 0, model: FLAT }, Caster { mesh: 1, sun: 0, model: FLAT }]
+    sunny.lamps = [Lamp { at: [-0.4, 1.04, 0.0], color: [0.0; 3], sun: .Some(0) }]
+    let b = sunny.raster([level(0.0, 0.95), level(0.4, 0.1)], [], [])
+    assert at(b, 5, 4) == at(b, 2, 4) && at(b, 5, 4)[0] > unlit
+}
+
 test "a mesh that crosses the front of the view is cut, not dropped" {
     let m = square(0.5, 0.9, 0.0)
     m.points[0].pos[2] = -0.5

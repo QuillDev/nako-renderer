@@ -6,6 +6,8 @@ const STEP = 256, INST = 176, ABOUT = 240
 const BRIGHT = 'rgba16float', SPREADS = 6
 // The sun's four views lie side by side in one picture.
 const SUNS = 4, SUN_SIDE = 2048
+// `gfx.SUN_BYTES`.
+export const SUN = 320
 const POSE = 16384, SPOT = 48, LOOK = 256, DETAILS = 4, CALL = 20, CALLS = DETAILS * CALL
 // The indirect draws come first in `picked`, then a list of places in the crowd for each detail.
 const SHOWN = 256
@@ -146,7 +148,7 @@ export function createScenes(device, format, stored, { mesh, cull, depth, bloom 
     })
     shade = {
       map: device.createTexture({ size, format: DEPTH, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }).createView(),
-      numbers: buffer(304, U.UNIFORM | U.COPY_DST), views: buffer(SUNS * STEP, U.UNIFORM | U.COPY_DST), groups: [],
+      numbers: buffer(SUN, U.UNIFORM | U.COPY_DST), views: buffer(SUNS * STEP, U.UNIFORM | U.COPY_DST), groups: [],
       sampler: device.createSampler({ magFilter: 'linear', minFilter: 'linear', compare: 'less-equal' }),
       clear: device.createRenderPipeline({
         layout: layout([]), vertex: { module: spreader, entryPoint: 'whole_vs' },

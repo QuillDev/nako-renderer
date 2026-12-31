@@ -116,8 +116,8 @@ fn Sheet.mesh(mut t: Sheet, s: Scene, d: MeshDraw, outline: bool, meshes: [Mesh]
     }
 }
 
-/// Cuts away what is nearer than depth 0.
-fn Sheet.clip(mut t: Sheet, tri: [Corner; 3], s: Scene, d: MeshDraw, outline: bool, pictures: [paint.Bitmap]) {
+/// Cuts away what is nearer than depth 0, and says how many corners are left.
+fn cut_near(tri: [Corner; 3]) -> ([Corner; 4], u64) {
     let kept: [Corner; 4] = [tri[0]; 4]
     let n: u64 = 0
     for i in 0..3u64 {
@@ -125,6 +125,10 @@ fn Sheet.clip(mut t: Sheet, tri: [Corner; 3], s: Scene, d: MeshDraw, outline: bo
         if a.at[2] >= 0.0 { kept[n] = a; n += 1 }
         if (a.at[2] >= 0.0) != (b.at[2] >= 0.0) { kept[n] = blend(a, b, a.at[2] / (a.at[2] - b.at[2])); n += 1 }
     }
+    (kept, n)
+}
+fn Sheet.clip(mut t: Sheet, tri: [Corner; 3], s: Scene, d: MeshDraw, outline: bool, pictures: [paint.Bitmap]) {
+    let (kept, n) = cut_near(tri)
     if n >= 3 { t.fill([kept[0], kept[1], kept[2]], s, d, outline, pictures) }
     if n == 4 { t.fill([kept[0], kept[2], kept[3]], s, d, outline, pictures) }
 }
@@ -298,7 +302,7 @@ fn Sheet.shade(t: Sheet, p: Corner, near: f32, s: Scene, d: MeshDraw, front: boo
                 let way = [l.at[0] - p.world[0], l.at[1] - p.world[1], l.at[2] - p.world[2]]
                 let far = std.f32.max(dot(way, way), 0.000001)
                 let diffuse = std.f32.max(dot(n, way), 0.0) / std.f32.sqrt(far)
-                let strength = diffuse / (far + l.size * l.size)
+                let strength = diffuse * t.lamp_left(s, l, p.world, n) / (far + l.size * l.size)
                 for c in 0..3u64 { out[c] = out[c] + i.rim[c] * l.color[c] * strength }
             }
         }

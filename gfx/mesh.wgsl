@@ -1,4 +1,4 @@
-// A place and size, then a colour.
+// A place and size, then a colour and which of the sun's views is its own.
 struct Lamp { at: vec4<f32>, color: vec4<f32> }
 struct Scene {
     view_proj: mat4x4<f32>,
@@ -31,9 +31,9 @@ struct Pose { joints: array<mat4x4<f32>, 256> }
 @group(0) @binding(1) var<uniform> item: Draw;
 @group(0) @binding(2) var<uniform> pose: Pose;
 @group(0) @binding(3) var<storage, read> spots: array<Spot>;
-// Four views from the sun, side by side in one picture, and how wide a pixel of each is in the world. 0 is for one that isn't there.
-// `look` is how dark its shadows are and how many pixels their edges reach, and `tint` what they do to the light of the sky, as in `gfx.ShadowLook`.
-struct Sun { views: array<mat4x4<f32>, 4>, texels: vec4<f32>, look: vec4<f32>, tint: vec4<f32> }
+// Four views from the sun and then the lamps, side by side in one picture, and how wide a pixel of each is in the world, for a lamp a metre away.
+// `look` is how dark its shadows are, how many pixels of the first view their edges reach and how many views are its own, and `tint` what they do to the light of the sky, as in `gfx.ShadowLook`. `lamps` is how dark the shadows from each lamp are.
+struct Sun { views: array<mat4x4<f32>, 4>, texels: vec4<f32>, look: vec4<f32>, tint: vec4<f32>, lamps: vec4<f32> }
 @group(0) @binding(4) var<uniform> sun: Sun;
 @group(0) @binding(5) var sun_map: texture_depth_2d;
 @group(0) @binding(6) var sun_samp: sampler_comparison;
@@ -83,33 +83,52 @@ fn place(c: Corner, grow: f32) -> Point {
 @vertex fn mesh_vs(c: Corner) -> Point { return place(c, 0.0); }
 @vertex fn edge_vs(c: Corner) -> Point { return place(c, c.edge); }
 
+// How much light gets to a place in one of the views, from 0 to 1. Edges reach `reach` of its pixels. `pixel` is where it shows.
+fn open_in(i: u32, at: vec3<f32>, reach: f32, pixel: vec2<f32>) -> f32 {
+    let uv = (vec2<f32>(at.x, -at.y) * 0.5 + 0.5 + vec2<f32>(f32(i & 1u), f32(i >> 1u))) * 0.5;
+    var sum = 0.0;
+    if (reach <= 1.0) {
+        for (var k = 0; k < 9; k++) {
+            let by = vec2<f32>(f32(k % 3 - 1), f32(k / 3 - 1));
+            sum += textureSampleCompareLevel(sun_map, sun_samp, uv + by * (reach / 4096.0), at.z);
+        }
+        return sum / 9.0;
+    }
+    // Four pixels beside each other share the work of a wide edge, or it would show as stripes. Each takes every other step.
+    let shift = vec2<f32>(vec2<i32>(pixel) & vec2<i32>(1)) * 0.25 - 0.875;
+    for (var k = 0; k < 16; k++) {
+        let by = vec2<f32>(f32(k % 4), f32(k / 4)) * 0.5 + shift;
+        sum += textureSampleCompareLevel(sun_map, sun_samp, uv + by * (reach / 4096.0), at.z);
+    }
+    return sum / 16.0;
+}
+// How many pixels an edge reaches in a view whose pixels are this wide.
+fn reach_in(wide: f32) -> f32 { return select(clamp(sun.look.y * sun.texels.x / wide, 1.0, 8.0), sun.look.y, sun.look.y <= 1.0); }
 // How much of the sun reaches a place, from 0 to 1.
-fn sunshine(world: vec3<f32>, n: vec3<f32>) -> f32 {
-    for (var i = 0u; i < 4u; i++) {
+fn sunshine(world: vec3<f32>, n: vec3<f32>, pixel: vec2<f32>) -> f32 {
+    for (var i = 0u; i < u32(sun.look.z); i++) {
         let wide = sun.texels[i];
-        if (wide == 0.0) { break; }
+        let reach = reach_in(wide);
         // A little off the surface, and more with a wide edge, or it would shade itself.
-        let at = (sun.views[i] * vec4<f32>(world + n * wide * 1.5 * max(sun.look.y, 1.0), 1.0)).xyz;
+        let at = (sun.views[i] * vec4<f32>(world + n * wide * 1.5 * max(reach, 1.0), 1.0)).xyz;
         if (max(abs(at.x), abs(at.y)) > 0.99 || at.z >= 1.0) { continue; }
-        let tile = vec2<f32>(f32(i & 1u), f32(i >> 1u));
-        let uv = (vec2<f32>(at.x, -at.y) * 0.5 + 0.5 + tile) * 0.5;
-        var sum = 0.0;
-        let reach = sun.look.y / 4096.0;
-        if (sun.look.y <= 1.0) {
-            for (var k = 0; k < 9; k++) {
-                let by = vec2<f32>(f32(k % 3 - 1), f32(k / 3 - 1));
-                sum += textureSampleCompareLevel(sun_map, sun_samp, uv + by * reach, at.z);
-            }
-            return sum / 9.0;
-        }
-        // A wide edge needs more steps, or it shows as stripes.
-        for (var k = 0; k < 25; k++) {
-            let by = vec2<f32>(f32(k % 5 - 2), f32(k / 5 - 2)) * 0.5;
-            sum += textureSampleCompareLevel(sun_map, sun_samp, uv + by * reach, at.z);
-        }
-        return sum / 25.0;
+        return open_in(i, at, reach, pixel);
     }
     return 1.0;
+}
+// How much of a lamp reaches a place.
+fn lamp_left(lamp: i32, world: vec3<f32>, n: vec3<f32>, pixel: vec2<f32>) -> f32 {
+    let dark = sun.lamps[lamp];
+    if (dark == 0.0) { return 1.0; }
+    let i = u32(scene.lamps[lamp].color.w);
+    let wide = sun.texels[i] * (sun.views[i] * vec4<f32>(world, 1.0)).w;
+    if (wide <= 0.0) { return 1.0; }
+    let reach = reach_in(wide);
+    let seen = sun.views[i] * vec4<f32>(world + n * wide * 1.5 * max(reach, 1.0), 1.0);
+    let at = seen.xyz / seen.w;
+    if (seen.w <= 0.0 || max(abs(at.x), abs(at.y)) > 0.99 || at.z <= 0.0 || at.z >= 1.0) { return 1.0; }
+    // It fades out before the end of what the lamp sees.
+    return 1.0 - dark * (1.0 - smoothstep(0.8, 0.99, max(abs(at.x), abs(at.y)))) * (1.0 - open_in(i, at, reach, pixel));
 }
 // What a shadow leaves of the sun, and of the sky.
 fn sun_left(open: f32) -> f32 { return 1.0 - (1.0 - open) * min(sun.look.x, 1.0); }
@@ -146,7 +165,7 @@ fn lamplight(world: vec3<f32>, n: vec3<f32>, shift: f32) -> vec3<f32> {
 // Looked up `rim.w` towards the sun, so a thing with thin parts can be shaded by others and not by itself.
 @fragment fn mesh_sun_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let n = normalize(p.normal) * select(-1.0, 1.0, front);
-    return drawn(p, front, sun_left(sunshine(p.world + scene.sun.xyz * item.rim.w, select(n, vec3<f32>(0.0), item.rim.w > 0.0))));
+    return drawn(p, front, sun_left(sunshine(p.world + scene.sun.xyz * item.rim.w, select(n, vec3<f32>(0.0), item.rim.w > 0.0), p.at.xy)));
 }
 // A pattern to leave pixels out by, from 0 to 1.
 fn dots(at: vec4<f32>) -> f32 { return fract(52.9829189 * fract(dot(floor(at.xy), vec2<f32>(0.06711056, 0.00583715)))) * 0.98 + 0.01; }
@@ -224,7 +243,7 @@ fn surface(p: Point, front: bool, lamps: vec3<f32>) -> vec4<f32> {
     let glow = textureSample(shade_map, shade_samp, p.uv).rgb * item.glow.rgb;
     let n = normalize(p.normal) * select(-1.0, 1.0, front);
     let facing = max(dot(n, item.toon.xyz), 0.0);
-    let open = sunshine(p.world, n);
+    let open = sunshine(p.world, n, p.at.xy);
     let sky = item.shade.rgb * mix(vec3<f32>(0.62, 0.58, 0.55), vec3<f32>(0.94, 1.0, 1.12), n.y * 0.5 + 0.5) * sky_left(open);
     var lighting = sky + item.color.rgb * vec3<f32>(1.06, 1.0, 0.88) * (facing * sun_left(open));
     if (item.rim.w == 1.0) {
@@ -233,7 +252,10 @@ fn surface(p: Point, front: bool, lamps: vec3<f32>) -> vec4<f32> {
             let way = lamp.at.xyz - p.world;
             let far = max(dot(way, way), 0.000001);
             let diffuse = max(dot(n, way), 0.0) / sqrt(far);
-            lighting += item.rim.rgb * lamp.color.rgb * (diffuse / (far + lamp.at.w * lamp.at.w));
+            let strong = diffuse / (far + lamp.at.w * lamp.at.w);
+            let adds = item.rim.rgb * lamp.color.rgb * strong;
+            // Where a lamp hardly shows, neither does its shadow.
+            if (max(adds.r, max(adds.g, adds.b)) > 0.004) { lighting += adds * lamp_left(index, p.world, n, p.at.xy); } else { lighting += adds; }
         }
     }
     let haze = 1.0 - exp(-item.edge.w / p.at.w);
