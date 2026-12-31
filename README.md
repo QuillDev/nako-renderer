@@ -16,7 +16,7 @@ One portable 2D and 3D drawing API for [Blood](https://github.com/anomalyco/bloo
 | `webgl` | WebGL 2 in browsers |
 | `gfx`, `paint` | CPU software renderer (no driver required) |
 
-The renderer draws to surfaces supplied by the caller. Window creation, input and the application lifecycle live in [Nako Native](https://github.com/QuillDev/nako-native/tree/main/window). In an existing Native workspace, change host package paths from `renderer/` to `window/`; drawing package paths stay the same.
+The renderer draws to surfaces supplied by the caller. Windows and input live in [Nako Platform](https://github.com/QuillDev/nako-platform). [Nako Native](https://github.com/QuillDev/nako-native) joins the two and builds apps.
 
 ## Quick example
 
