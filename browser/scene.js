@@ -7,7 +7,7 @@ const BRIGHT = 'rgba16float', SPREADS = 6
 // The sun's four views lie side by side in one picture.
 const SUNS = 4, SUN_SIDE = 2048
 // `gfx.SUN_BYTES`.
-export const SUN = 3520
+export const SUN = 14912
 const POSE = 16384, SPOT = 48, LOOK = 256, DETAILS = 4, CALL = 20, CALLS = DETAILS * CALL
 // The indirect draws come first in `picked`, then a list of places in the crowd for each detail.
 const SHOWN = 256

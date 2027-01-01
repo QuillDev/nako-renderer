@@ -36,8 +36,8 @@ struct Pose { joints: array<mat4x4<f32>, 256> }
 // Four views from the sun and then the lamps, side by side in one picture, and how wide a pixel of each is in the world, for a lamp a metre away.
 // `look` is how dark its shadows are, how many pixels of the first view their edges reach and how many views are its own, then how many steps there are, and `tint` what they do to the light of the sky, as in `gfx.ShadowLook`. `lamps` is how dark the shadows from each lamp are.
 struct Sun { views: array<mat4x4<f32>, 4>, texels: vec4<f32>, look: vec4<f32>, tint: vec4<f32>, lamps: vec4<f32>,
-    // Steps in puddles: where, then at which second. `reach` is the water each one's waves get to, as in `gfx.Wave`.
-    steps: array<vec4<f32>, 8>, reach: array<vec4<f32>, 192> }
+    // Steps in puddles: where, then at which second. `ways` is how far their waves go to each cell around them, as in `gfx.Wave`.
+    steps: array<vec4<f32>, 8>, ways: array<vec4<f32>, 904> }
 @group(0) @binding(4) var<uniform> sun: Sun;
 @group(0) @binding(5) var sun_map: texture_depth_2d;
 @group(0) @binding(6) var sun_samp: sampler_comparison;
@@ -319,39 +319,60 @@ fn reflected(world: vec3<f32>, off: vec2<f32>) -> vec4<f32> {
     // What stands lower than the water doesn't show in it.
     return vec4<f32>(min(c.rgb, vec3<f32>(1.6)), fits * inside * smoothstep(-0.14, -0.05, c.a - 32.0 - higher));
 }
-// Whether the waves of a step get to one cell around it.
-fn reaches(i: i32, x: i32, y: i32) -> f32 {
-    if (x < 0 || y < 0 || x >= 48 || y >= 48) { return 0.0; }
-    let n = y * 2 + x / 24;
-    let row = sun.reach[i * 24 + n / 4];
-    return f32((u32(row[n % 4]) >> u32(x % 24)) & 1u);
+// How far the waves of a step go to get to one cell around it, or with `part` 1 their echo off the shore, in steps of 1/160 metre. 255 is never.
+fn way_to(i: i32, part: i32, x: i32, y: i32) -> f32 {
+    let n = part * 676 + clamp(y, 0, 25) * 26 + clamp(x, 0, 25);
+    let k = n / 3;
+    let row = sun.ways[i * 113 + k / 4];
+    return f32((u32(row[k % 4]) >> u32((n % 3) * 8)) & 255u);
 }
-// The same between cells, `to` metres away from the step.
-fn reached(i: i32, to: vec2<f32>) -> f32 {
-    let at = to / 0.05625 + 23.5;
-    let c = vec2<i32>(floor(at));
-    let k = fract(at);
-    return mix(mix(reaches(i, c.x, c.y), reaches(i, c.x + 1, c.y), k.x), mix(reaches(i, c.x, c.y + 1), reaches(i, c.x + 1, c.y + 1), k.x), k.y);
+// The same between cells, `to` metres away from the step: how many metres they go, then how much more that gets each metre along the ground.
+// It is below 0 where nothing shows while the first wave has gone `front` metres.
+fn way_at(i: i32, part: i32, to: vec2<f32>, front: f32) -> vec3<f32> {
+    let at = to / 0.1 + 12.5;
+    let c = vec2<i32>(floor(at + 0.5));
+    let f = at - vec2<f32>(c);
+    let own = way_to(i, part, c.x, c.y);
+    let ahead = own / 160.0 - front;
+    if (own > 254.0 || ahead > 0.25 || ahead < -1.2) { return vec3<f32>(-1.0, 0.0, 0.0); }
+    // A soft curve through three cells each way.
+    let wx = vec3<f32>(0.5 * (0.5 - f.x) * (0.5 - f.x), 0.75 - f.x * f.x, 0.5 * (0.5 + f.x) * (0.5 + f.x));
+    let wy = vec3<f32>(0.5 * (0.5 - f.y) * (0.5 - f.y), 0.75 - f.y * f.y, 0.5 * (0.5 + f.y) * (0.5 + f.y));
+    let dx = vec3<f32>(f.x - 0.5, -2.0 * f.x, f.x + 0.5);
+    let dy = vec3<f32>(f.y - 0.5, -2.0 * f.y, f.y + 0.5);
+    var sum = vec3<f32>(0.0);
+    for (var y = 0; y < 3; y++) {
+        var row = vec3<f32>(way_to(i, part, c.x - 1, c.y + y - 1), way_to(i, part, c.x, c.y + y - 1), way_to(i, part, c.x + 1, c.y + y - 1));
+        row = select(row, vec3<f32>(own), row > vec3<f32>(254.0));
+        let along = dot(row, wx);
+        sum += vec3<f32>(along * wy[y], dot(row, dx) * wy[y], along * dy[y]);
+    }
+    return vec3<f32>(sum.x / 160.0, sum.yz / 16.0);
 }
-// Waves from steps: how far they move what the water shows, in metres, then how strongly their rings show.
+// Waves from steps: how far they move what the water shows, in metres, then how strongly their rings show. They come back off the shore, and dry ground stops them.
 fn waded(world: vec3<f32>, time: f32, pixel: f32) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
-    for (var i = 0; i < i32(sun.look.w); i++) {
+    let count = i32(sun.look.w);
+    for (var i = 0; i < count; i++) {
         let one = sun.steps[i];
         let age = fract((time - one.w) / 64.0) * 64.0;
-        if (age > 1.7 || abs(one.y - world.y) > 0.2) { continue; }
         let to = world.xz - one.xz;
-        let far = max(length(to), 0.001);
-        let left = 1.0 - age / 1.7;
-        let behind = 0.05 + age * 0.75 - far;
-        if (behind < -0.04 - pixel * 2.8) { continue; }
-        // Dry ground stops them.
-        let open = reached(i, to);
-        if (open <= 0.0) { continue; }
-        sum += vec3<f32>(to / far * sin(behind * 26.0) * smoothstep(-0.04, 0.03, behind) * exp(-max(behind, 0.0) * 4.0) * left * open * 0.085, 0.0);
-        for (var k = 0; k < 3; k++) {
-            let ring = behind - f32(k) * 0.13;
-            sum.z = max(sum.z, (1.0 - smoothstep(pixel * 1.3, pixel * 2.8, abs(ring))) * sqrt(left) * open * (1.0 - f32(k) * 0.25) * step(f32(k) * 0.13, age * 0.75));
+        let wide = max(abs(to.x), abs(to.y));
+        if (age > 1.9 || wide > 1.25 || abs(one.y - world.y) > 0.2) { continue; }
+        let front = 0.05 + age * 0.75;
+        // Each later step calms the ones before it, so the oldest is hardly seen when it makes room.
+        let left = pow(1.0 - age / 1.9, 0.7) * (1.0 - clamp((wide - 1.0) * 4.0, 0.0, 1.0)) * (1.0 - f32(count - 1 - i) / 8.0);
+        for (var part = 0; part < 2; part++) {
+            let way = way_at(i, part, to, front);
+            if (way.x < 0.0) { continue; }
+            let behind = front - way.x;
+            let steep = length(way.yz);
+            let loud = left * select(0.7, 1.0, part == 0);
+            sum += vec3<f32>(way.yz / max(steep, 0.001) * sin(behind * 26.0) * smoothstep(-0.04, 0.03, behind) * exp(-max(behind, 0.0) * 4.0) * loud * 0.085, 0.0);
+            for (var k = 0; k < 3 - part; k++) {
+                let ring = abs(behind - f32(k) * 0.13) / max(steep, 0.5);
+                sum.z = max(sum.z, (1.0 - smoothstep(pixel * 1.3, pixel * 2.8, ring)) * loud * (1.0 - f32(k) * 0.27) * step(f32(k) * 0.13 + 0.03, front));
+            }
         }
     }
     return sum;

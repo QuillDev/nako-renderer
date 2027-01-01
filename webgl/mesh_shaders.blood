@@ -46,7 +46,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -482,7 +482,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -926,7 +926,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -1362,7 +1362,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -1567,7 +1567,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -1840,7 +1840,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -2293,7 +2293,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -2566,7 +2566,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -2973,7 +2973,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -3483,7 +3483,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -3984,7 +3984,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -4276,7 +4276,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -4482,7 +4482,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -5019,62 +5019,99 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
     return _e168;
 }
 
-float reaches(int i_8, int x, int y) {
+float way_to(int i_8, int part, int x, int y) {
+    int n_7 = (((part * 676) + (min(max(y, 0), 25) * 26)) + min(max(x, 0), 25));
+    int k_6 = (n_7 / 3);
+    vec4 row_1 = _group_0_binding_4_fs.ways[((i_8 * 113) + (k_6 / 4))];
+    return float(((uint(row_1[(k_6 - 4 * (k_6 / 4))]) >> uint(((n_7 - 3 * (n_7 / 3)) * 8))) & 255u));
+}
+
+vec3 way_at(int i_9, int part_1, vec2 to, float front_11) {
     bool local_11 = false;
     bool local_12 = false;
-    bool local_13 = false;
-    if (!((x < 0))) {
-        local_11 = (y < 0);
+    vec3 sum_4 = vec3(0.0);
+    int y_1 = 0;
+    vec3 row = vec3(0.0);
+    vec2 at_8 = ((to / vec2(0.1)) + vec2(12.5));
+    ivec2 c_12 = ivec2(floor((at_8 + vec2(0.5))));
+    vec2 f_1 = (at_8 - vec2(c_12));
+    float _e19 = way_to(i_9, part_1, c_12.x, c_12.y);
+    float ahead = ((_e19 / 160.0) - front_11);
+    if (!((_e19 > 254.0))) {
+        local_11 = (ahead > 0.25);
     } else {
         local_11 = true;
     }
-    bool _e11 = local_11;
-    if (!(_e11)) {
-        local_12 = (x >= 48);
+    bool _e31 = local_11;
+    if (!(_e31)) {
+        local_12 = (ahead < -1.2);
     } else {
         local_12 = true;
     }
-    bool _e18 = local_12;
-    if (!(_e18)) {
-        local_13 = (y >= 48);
-    } else {
-        local_13 = true;
+    bool _e38 = local_12;
+    if (_e38) {
+        return vec3(-1.0, 0.0, 0.0);
     }
-    bool _e25 = local_13;
-    if (_e25) {
-        return 0.0;
-    }
-    int n_7 = ((y * 2) + (x / 24));
-    vec4 row = _group_0_binding_4_fs.reach[((i_8 * 24) + (n_7 / 4))];
-    return float(((uint(row[(n_7 - 4 * (n_7 / 4))]) >> uint((x - 24 * (x / 24)))) & 1u));
-}
-
-float reached(int i_9, vec2 to) {
-    vec2 at_8 = ((to / vec2(0.05625)) + vec2(23.5));
-    ivec2 c_12 = ivec2(floor(at_8));
-    vec2 k_6 = fract(at_8);
-    float _e13 = reaches(i_9, c_12.x, c_12.y);
-    float _e18 = reaches(i_9, (c_12.x + 1), c_12.y);
-    float _e25 = reaches(i_9, c_12.x, (c_12.y + 1));
-    float _e32 = reaches(i_9, (c_12.x + 1), (c_12.y + 1));
-    return mix(mix(_e13, _e18, k_6.x), mix(_e25, _e32, k_6.x), k_6.y);
-}
-
-vec3 waded(vec3 world_7, float time_2, float pixel_4) {
-    vec3 sum_4 = vec3(0.0);
-    int i_10 = 0;
-    bool local_14 = false;
-    int k_3 = 0;
+    vec3 wx = vec3(((0.5 * (0.5 - f_1.x)) * (0.5 - f_1.x)), (0.75 - (f_1.x * f_1.x)), ((0.5 * (0.5 + f_1.x)) * (0.5 + f_1.x)));
+    vec3 wy = vec3(((0.5 * (0.5 - f_1.y)) * (0.5 - f_1.y)), (0.75 - (f_1.y * f_1.y)), ((0.5 * (0.5 + f_1.y)) * (0.5 + f_1.y)));
+    vec3 dx = vec3((f_1.x - 0.5), (-2.0 * f_1.x), (f_1.x + 0.5));
+    vec3 dy = vec3((f_1.y - 0.5), (-2.0 * f_1.y), (f_1.y + 0.5));
     bool loop_init_7 = true;
     while(true) {
         if (!loop_init_7) {
-            int _e133 = i_10;
-            i_10 = (_e133 + 1);
+            int _e170 = y_1;
+            y_1 = (_e170 + 1);
         }
         loop_init_7 = false;
-        int _e8 = i_10;
-        float _e12 = _group_0_binding_4_fs.look.w;
-        if ((_e8 < int(_e12))) {
+        int _e116 = y_1;
+        if ((_e116 < 3)) {
+        } else {
+            break;
+        }
+        {
+            int _e123 = y_1;
+            float _e127 = way_to(i_9, part_1, (c_12.x - 1), ((c_12.y + _e123) - 1));
+            int _e130 = y_1;
+            float _e134 = way_to(i_9, part_1, c_12.x, ((c_12.y + _e130) - 1));
+            int _e139 = y_1;
+            float _e143 = way_to(i_9, part_1, (c_12.x + 1), ((c_12.y + _e139) - 1));
+            row = vec3(_e127, _e134, _e143);
+            vec3 _e146 = row;
+            vec3 _e148 = row;
+            row = mix(_e146, vec3(_e19), greaterThan(_e148, vec3(254.0)));
+            vec3 _e153 = row;
+            float along_2 = dot(_e153, wx);
+            vec3 _e155 = sum_4;
+            int _e156 = y_1;
+            vec3 _e159 = row;
+            int _e161 = y_1;
+            int _e164 = y_1;
+            sum_4 = (_e155 + vec3((along_2 * wy[_e156]), (dot(_e159, dx) * wy[_e161]), (along_2 * dy[_e164])));
+        }
+    }
+    float _e173 = sum_4.x;
+    vec3 _e176 = sum_4;
+    return vec3((_e173 / 160.0), (_e176.yz / vec2(16.0)));
+}
+
+vec3 waded(vec3 world_7, float time_2, float pixel_4) {
+    vec3 sum_5 = vec3(0.0);
+    int i_10 = 0;
+    bool local_13 = false;
+    bool local_14 = false;
+    int part_2 = 0;
+    int k_3 = 0;
+    float _e9 = _group_0_binding_4_fs.look.w;
+    int count = int(_e9);
+    bool loop_init_8 = true;
+    while(true) {
+        if (!loop_init_8) {
+            int _e184 = i_10;
+            i_10 = (_e184 + 1);
+        }
+        loop_init_8 = false;
+        int _e13 = i_10;
+        if ((_e13 < count)) {
         } else {
             break;
         }
@@ -5082,55 +5119,81 @@ vec3 waded(vec3 world_7, float time_2, float pixel_4) {
             int _e17 = i_10;
             vec4 one = _group_0_binding_4_fs.steps[_e17];
             float age = (fract(((time_2 - one.w) / 64.0)) * 64.0);
-            if (!((age > 1.7))) {
+            vec2 to_3 = (world_7.xz - one.xz);
+            float wide_6 = max(abs(to_3.x), abs(to_3.y));
+            if (!((age > 1.9))) {
+                local_13 = (wide_6 > 1.25);
+            } else {
+                local_13 = true;
+            }
+            bool _e43 = local_13;
+            if (!(_e43)) {
                 local_14 = (abs((one.y - world_7.y)) > 0.2);
             } else {
                 local_14 = true;
             }
-            bool _e39 = local_14;
-            if (_e39) {
+            bool _e54 = local_14;
+            if (_e54) {
                 continue;
             }
-            vec2 to_3 = (world_7.xz - one.xz);
-            float far_3 = max(length(to_3), 0.001);
-            float left = (1.0 - (age / 1.7));
-            float behind = ((0.05 + (age * 0.75)) - far_3);
-            if ((behind < (-0.04 - (pixel_4 * 2.8)))) {
-                continue;
-            }
-            int _e60 = i_10;
-            float _e61 = reached(_e60, to_3);
-            if ((_e61 <= 0.0)) {
-                continue;
-            }
-            vec3 _e64 = sum_4;
-            sum_4 = (_e64 + vec3((((((((to_3 / vec2(far_3)) * sin((behind * 26.0))) * smoothstep(-0.04, 0.03, behind)) * exp((-(max(behind, 0.0)) * 4.0))) * left) * _e61) * 0.085), 0.0));
-            k_3 = 0;
-            bool loop_init_8 = true;
+            float front_12 = (0.05 + (age * 0.75));
+            int _e77 = i_10;
+            float left = ((pow((1.0 - (age / 1.9)), 0.7) * (1.0 - clamp(((wide_6 - 1.0) * 4.0), 0.0, 1.0))) * (1.0 - (float(((count - 1) - _e77)) / 8.0)));
+            part_2 = 0;
+            bool loop_init_9 = true;
             while(true) {
-                if (!loop_init_8) {
-                    int _e130 = k_3;
-                    k_3 = (_e130 + 1);
+                if (!loop_init_9) {
+                    int _e181 = part_2;
+                    part_2 = (_e181 + 1);
                 }
-                loop_init_8 = false;
-                int _e91 = k_3;
-                if ((_e91 < 3)) {
+                loop_init_9 = false;
+                int _e87 = part_2;
+                if ((_e87 < 2)) {
                 } else {
                     break;
                 }
                 {
-                    int _e94 = k_3;
-                    float ring = (behind - (float(_e94) * 0.13));
-                    float _e101 = sum_4.z;
-                    int _e113 = k_3;
-                    int _e120 = k_3;
-                    sum_4.z = max(_e101, (((((1.0 - smoothstep((pixel_4 * 1.3), (pixel_4 * 2.8), abs(ring))) * sqrt(left)) * _e61) * (1.0 - (float(_e113) * 0.25))) * step((float(_e120) * 0.13), (age * 0.75))));
+                    int _e90 = i_10;
+                    int _e91 = part_2;
+                    vec3 _e92 = way_at(_e90, _e91, to_3, front_12);
+                    if ((_e92.x < 0.0)) {
+                        continue;
+                    }
+                    float behind = (front_12 - _e92.x);
+                    float steep = length(_e92.yz);
+                    int _e100 = part_2;
+                    float loud = (left * ((_e100 == 0) ? 1.0 : 0.7));
+                    vec3 _e107 = sum_5;
+                    sum_5 = (_e107 + vec3(((((((_e92.yz / vec2(max(steep, 0.001))) * sin((behind * 26.0))) * smoothstep(-0.04, 0.03, behind)) * exp((-(max(behind, 0.0)) * 4.0))) * loud) * 0.085), 0.0));
+                    k_3 = 0;
+                    bool loop_init_10 = true;
+                    while(true) {
+                        if (!loop_init_10) {
+                            int _e178 = k_3;
+                            k_3 = (_e178 + 1);
+                        }
+                        loop_init_10 = false;
+                        int _e136 = k_3;
+                        int _e137 = part_2;
+                        if ((_e136 < (3 - _e137))) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e141 = k_3;
+                            float ring = (abs((behind - (float(_e141) * 0.13))) / max(steep, 0.5));
+                            float _e152 = sum_5.z;
+                            int _e161 = k_3;
+                            int _e168 = k_3;
+                            sum_5.z = max(_e152, ((((1.0 - smoothstep((pixel_4 * 1.3), (pixel_4 * 2.8), ring)) * loud) * (1.0 - (float(_e161) * 0.27))) * step(((float(_e168) * 0.13) + 0.03), front_12)));
+                        }
+                    }
                 }
             }
         }
     }
-    vec3 _e135 = sum_4;
-    return _e135;
+    vec3 _e186 = sum_5;
+    return _e186;
 }
 
 vec3 turned(vec4 q, vec3 p_15) {
@@ -5215,7 +5278,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;
@@ -5804,62 +5867,99 @@ vec4 reflected(vec3 world_6, vec2 off_1) {
     return vec4(min(c_12.xyz, vec3(1.6)), ((fits * inside) * smoothstep(-0.14, -0.05, ((c_12.w - 32.0) - higher))));
 }
 
-float reaches(int i_8, int x, int y) {
+float way_to(int i_8, int part, int x, int y) {
+    int n_8 = (((part * 676) + (min(max(y, 0), 25) * 26)) + min(max(x, 0), 25));
+    int k_6 = (n_8 / 3);
+    vec4 row_1 = _group_0_binding_4_fs.ways[((i_8 * 113) + (k_6 / 4))];
+    return float(((uint(row_1[(k_6 - 4 * (k_6 / 4))]) >> uint(((n_8 - 3 * (n_8 / 3)) * 8))) & 255u));
+}
+
+vec3 way_at(int i_9, int part_1, vec2 to, float front_11) {
     bool local_11 = false;
     bool local_12 = false;
-    bool local_13 = false;
-    if (!((x < 0))) {
-        local_11 = (y < 0);
+    vec3 sum_4 = vec3(0.0);
+    int y_1 = 0;
+    vec3 row = vec3(0.0);
+    vec2 at_8 = ((to / vec2(0.1)) + vec2(12.5));
+    ivec2 c_13 = ivec2(floor((at_8 + vec2(0.5))));
+    vec2 f_1 = (at_8 - vec2(c_13));
+    float _e19 = way_to(i_9, part_1, c_13.x, c_13.y);
+    float ahead = ((_e19 / 160.0) - front_11);
+    if (!((_e19 > 254.0))) {
+        local_11 = (ahead > 0.25);
     } else {
         local_11 = true;
     }
-    bool _e11 = local_11;
-    if (!(_e11)) {
-        local_12 = (x >= 48);
+    bool _e31 = local_11;
+    if (!(_e31)) {
+        local_12 = (ahead < -1.2);
     } else {
         local_12 = true;
     }
-    bool _e18 = local_12;
-    if (!(_e18)) {
-        local_13 = (y >= 48);
-    } else {
-        local_13 = true;
+    bool _e38 = local_12;
+    if (_e38) {
+        return vec3(-1.0, 0.0, 0.0);
     }
-    bool _e25 = local_13;
-    if (_e25) {
-        return 0.0;
-    }
-    int n_8 = ((y * 2) + (x / 24));
-    vec4 row = _group_0_binding_4_fs.reach[((i_8 * 24) + (n_8 / 4))];
-    return float(((uint(row[(n_8 - 4 * (n_8 / 4))]) >> uint((x - 24 * (x / 24)))) & 1u));
-}
-
-float reached(int i_9, vec2 to) {
-    vec2 at_8 = ((to / vec2(0.05625)) + vec2(23.5));
-    ivec2 c_13 = ivec2(floor(at_8));
-    vec2 k_6 = fract(at_8);
-    float _e13 = reaches(i_9, c_13.x, c_13.y);
-    float _e18 = reaches(i_9, (c_13.x + 1), c_13.y);
-    float _e25 = reaches(i_9, c_13.x, (c_13.y + 1));
-    float _e32 = reaches(i_9, (c_13.x + 1), (c_13.y + 1));
-    return mix(mix(_e13, _e18, k_6.x), mix(_e25, _e32, k_6.x), k_6.y);
-}
-
-vec3 waded(vec3 world_7, float time_2, float pixel_4) {
-    vec3 sum_4 = vec3(0.0);
-    int i_10 = 0;
-    bool local_14 = false;
-    int k_3 = 0;
+    vec3 wx = vec3(((0.5 * (0.5 - f_1.x)) * (0.5 - f_1.x)), (0.75 - (f_1.x * f_1.x)), ((0.5 * (0.5 + f_1.x)) * (0.5 + f_1.x)));
+    vec3 wy = vec3(((0.5 * (0.5 - f_1.y)) * (0.5 - f_1.y)), (0.75 - (f_1.y * f_1.y)), ((0.5 * (0.5 + f_1.y)) * (0.5 + f_1.y)));
+    vec3 dx = vec3((f_1.x - 0.5), (-2.0 * f_1.x), (f_1.x + 0.5));
+    vec3 dy = vec3((f_1.y - 0.5), (-2.0 * f_1.y), (f_1.y + 0.5));
     bool loop_init_7 = true;
     while(true) {
         if (!loop_init_7) {
-            int _e133 = i_10;
-            i_10 = (_e133 + 1);
+            int _e170 = y_1;
+            y_1 = (_e170 + 1);
         }
         loop_init_7 = false;
-        int _e8 = i_10;
-        float _e12 = _group_0_binding_4_fs.look.w;
-        if ((_e8 < int(_e12))) {
+        int _e116 = y_1;
+        if ((_e116 < 3)) {
+        } else {
+            break;
+        }
+        {
+            int _e123 = y_1;
+            float _e127 = way_to(i_9, part_1, (c_13.x - 1), ((c_13.y + _e123) - 1));
+            int _e130 = y_1;
+            float _e134 = way_to(i_9, part_1, c_13.x, ((c_13.y + _e130) - 1));
+            int _e139 = y_1;
+            float _e143 = way_to(i_9, part_1, (c_13.x + 1), ((c_13.y + _e139) - 1));
+            row = vec3(_e127, _e134, _e143);
+            vec3 _e146 = row;
+            vec3 _e148 = row;
+            row = mix(_e146, vec3(_e19), greaterThan(_e148, vec3(254.0)));
+            vec3 _e153 = row;
+            float along_2 = dot(_e153, wx);
+            vec3 _e155 = sum_4;
+            int _e156 = y_1;
+            vec3 _e159 = row;
+            int _e161 = y_1;
+            int _e164 = y_1;
+            sum_4 = (_e155 + vec3((along_2 * wy[_e156]), (dot(_e159, dx) * wy[_e161]), (along_2 * dy[_e164])));
+        }
+    }
+    float _e173 = sum_4.x;
+    vec3 _e176 = sum_4;
+    return vec3((_e173 / 160.0), (_e176.yz / vec2(16.0)));
+}
+
+vec3 waded(vec3 world_7, float time_2, float pixel_4) {
+    vec3 sum_5 = vec3(0.0);
+    int i_10 = 0;
+    bool local_13 = false;
+    bool local_14 = false;
+    int part_2 = 0;
+    int k_3 = 0;
+    float _e9 = _group_0_binding_4_fs.look.w;
+    int count = int(_e9);
+    bool loop_init_8 = true;
+    while(true) {
+        if (!loop_init_8) {
+            int _e184 = i_10;
+            i_10 = (_e184 + 1);
+        }
+        loop_init_8 = false;
+        int _e13 = i_10;
+        if ((_e13 < count)) {
         } else {
             break;
         }
@@ -5867,55 +5967,81 @@ vec3 waded(vec3 world_7, float time_2, float pixel_4) {
             int _e17 = i_10;
             vec4 one = _group_0_binding_4_fs.steps[_e17];
             float age = (fract(((time_2 - one.w) / 64.0)) * 64.0);
-            if (!((age > 1.7))) {
+            vec2 to_3 = (world_7.xz - one.xz);
+            float wide_6 = max(abs(to_3.x), abs(to_3.y));
+            if (!((age > 1.9))) {
+                local_13 = (wide_6 > 1.25);
+            } else {
+                local_13 = true;
+            }
+            bool _e43 = local_13;
+            if (!(_e43)) {
                 local_14 = (abs((one.y - world_7.y)) > 0.2);
             } else {
                 local_14 = true;
             }
-            bool _e39 = local_14;
-            if (_e39) {
+            bool _e54 = local_14;
+            if (_e54) {
                 continue;
             }
-            vec2 to_3 = (world_7.xz - one.xz);
-            float far_3 = max(length(to_3), 0.001);
-            float left = (1.0 - (age / 1.7));
-            float behind = ((0.05 + (age * 0.75)) - far_3);
-            if ((behind < (-0.04 - (pixel_4 * 2.8)))) {
-                continue;
-            }
-            int _e60 = i_10;
-            float _e61 = reached(_e60, to_3);
-            if ((_e61 <= 0.0)) {
-                continue;
-            }
-            vec3 _e64 = sum_4;
-            sum_4 = (_e64 + vec3((((((((to_3 / vec2(far_3)) * sin((behind * 26.0))) * smoothstep(-0.04, 0.03, behind)) * exp((-(max(behind, 0.0)) * 4.0))) * left) * _e61) * 0.085), 0.0));
-            k_3 = 0;
-            bool loop_init_8 = true;
+            float front_12 = (0.05 + (age * 0.75));
+            int _e77 = i_10;
+            float left = ((pow((1.0 - (age / 1.9)), 0.7) * (1.0 - clamp(((wide_6 - 1.0) * 4.0), 0.0, 1.0))) * (1.0 - (float(((count - 1) - _e77)) / 8.0)));
+            part_2 = 0;
+            bool loop_init_9 = true;
             while(true) {
-                if (!loop_init_8) {
-                    int _e130 = k_3;
-                    k_3 = (_e130 + 1);
+                if (!loop_init_9) {
+                    int _e181 = part_2;
+                    part_2 = (_e181 + 1);
                 }
-                loop_init_8 = false;
-                int _e91 = k_3;
-                if ((_e91 < 3)) {
+                loop_init_9 = false;
+                int _e87 = part_2;
+                if ((_e87 < 2)) {
                 } else {
                     break;
                 }
                 {
-                    int _e94 = k_3;
-                    float ring = (behind - (float(_e94) * 0.13));
-                    float _e101 = sum_4.z;
-                    int _e113 = k_3;
-                    int _e120 = k_3;
-                    sum_4.z = max(_e101, (((((1.0 - smoothstep((pixel_4 * 1.3), (pixel_4 * 2.8), abs(ring))) * sqrt(left)) * _e61) * (1.0 - (float(_e113) * 0.25))) * step((float(_e120) * 0.13), (age * 0.75))));
+                    int _e90 = i_10;
+                    int _e91 = part_2;
+                    vec3 _e92 = way_at(_e90, _e91, to_3, front_12);
+                    if ((_e92.x < 0.0)) {
+                        continue;
+                    }
+                    float behind = (front_12 - _e92.x);
+                    float steep = length(_e92.yz);
+                    int _e100 = part_2;
+                    float loud = (left * ((_e100 == 0) ? 1.0 : 0.7));
+                    vec3 _e107 = sum_5;
+                    sum_5 = (_e107 + vec3(((((((_e92.yz / vec2(max(steep, 0.001))) * sin((behind * 26.0))) * smoothstep(-0.04, 0.03, behind)) * exp((-(max(behind, 0.0)) * 4.0))) * loud) * 0.085), 0.0));
+                    k_3 = 0;
+                    bool loop_init_10 = true;
+                    while(true) {
+                        if (!loop_init_10) {
+                            int _e178 = k_3;
+                            k_3 = (_e178 + 1);
+                        }
+                        loop_init_10 = false;
+                        int _e136 = k_3;
+                        int _e137 = part_2;
+                        if ((_e136 < (3 - _e137))) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e141 = k_3;
+                            float ring = (abs((behind - (float(_e141) * 0.13))) / max(steep, 0.5));
+                            float _e152 = sum_5.z;
+                            int _e161 = k_3;
+                            int _e168 = k_3;
+                            sum_5.z = max(_e152, ((((1.0 - smoothstep((pixel_4 * 1.3), (pixel_4 * 2.8), ring)) * loud) * (1.0 - (float(_e161) * 0.27))) * step(((float(_e168) * 0.13) + 0.03), front_12)));
+                        }
+                    }
                 }
             }
         }
     }
-    vec3 _e135 = sum_4;
-    return _e135;
+    vec3 _e186 = sum_5;
+    return _e186;
 }
 
 vec3 rained_on(vec3 dry, vec3 world_8, vec3 n_3) {
@@ -6023,13 +6149,13 @@ void main() {
     lighting = (sky + ((_e70.xyz * vec3(1.06, 1.0, 0.88)) * (facing_1 * _e77)));
     float _e85 = _group_0_binding_1_fs.rim.w;
     if ((_e85 == 1.0)) {
-        bool loop_init_9 = true;
+        bool loop_init_11 = true;
         while(true) {
-            if (!loop_init_9) {
+            if (!loop_init_11) {
                 int _e147 = index;
                 index = (_e147 + 1);
             }
-            loop_init_9 = false;
+            loop_init_11 = false;
             int _e90 = index;
             float _e94 = _group_0_binding_0_fs.sun.w;
             if ((_e90 < int(_e94))) {
@@ -6040,9 +6166,9 @@ void main() {
                 int _e99 = index;
                 Lamp lamp_4 = _group_0_binding_0_fs.lamps[_e99];
                 vec3 way_3 = (lamp_4.at.xyz - p_5.world);
-                float far_4 = max(dot(way_3, way_3), 1e-6);
-                float diffuse = (max(dot(n_10, way_3), 0.0) / sqrt(far_4));
-                float strong = (diffuse / (far_4 + (lamp_4.at.w * lamp_4.at.w)));
+                float far_3 = max(dot(way_3, way_3), 1e-6);
+                float diffuse = (max(dot(n_10, way_3), 0.0) / sqrt(far_3));
+                float strong = (diffuse / (far_3 + (lamp_4.at.w * lamp_4.at.w)));
                 vec4 _e123 = _group_0_binding_1_fs.rim;
                 vec3 adds = ((_e123.xyz * lamp_4.color.xyz) * strong);
                 if ((max(adds.x, max(adds.y, adds.z)) > 0.004)) {
@@ -6122,7 +6248,7 @@ struct Sun {
     vec4 tint;
     vec4 lamps;
     vec4 steps[8];
-    vec4 reach[192];
+    vec4 ways[904];
 };
 struct Corner {
     vec3 pos;

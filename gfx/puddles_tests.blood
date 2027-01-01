@@ -1,21 +1,33 @@
 namespace gfx
 
-/// Whether the waves get to a place, as the shaders look it up.
-priv fn gets_to(w: Wave, x: f32, z: f32) -> bool {
-    let (i, j) = (wave_cell(x - w.from[0]), wave_cell(z - w.from[2]))
-    (w.reach[(j * 2 + i / 24).to_u64()].to_u64() >> (i % 24).to_u64()) & 1 == 1
+/// How many metres waves go to get to a place, or those that come back off the shore, as the shaders look it up.
+priv fn way(w: Wave, back: bool, x: f32, z: f32) -> Option<f32> {
+    let (i, j) = (std.f32.floor((x - w.from[0]) / 0.1 + 13.0).to_u64(), std.f32.floor((z - w.from[2]) / 0.1 + 13.0).to_u64())
+    let n = if back { 676 } else { 0 } + j * 26 + i
+    let v = (w.ways[n / 3].to_u64() >> (n % 3 * 8)) & 255
+    if v == 255 { .None } else { .Some(v.to_f32() / 160.0) }
 }
+priv fn is_about(v: Option<f32>, want: f32) -> bool { if v is .Some(far) { std.f32.abs(far - want) < 0.08 } else { false } }
 
 test "waves cross their own puddle but not the dry ground to the next one" {
-    // Water to the left of x 5.3 and again from 5.6 on, with a step at x 5.
-    let w = Wave.new([5.0, 1.0, -2.0], [5.0, -2.0], 3.0) { p => p[0] < 5.3 || p[0] > 5.6 }
-    assert gets_to(w, 5.0, -2.0) && gets_to(w, 4.0, -2.0) && gets_to(w, 5.2, -1.2)
-    assert !gets_to(w, 5.45, -2.0) && !gets_to(w, 5.8, -2.0) && !gets_to(w, 6.1, -1.5)
+    // Water to the left of x 5.3 and again from 5.7 on, with a step at x 5.
+    let w = Wave.new([5.0, 1.0, -2.0], 3.0) { p => p[0] < 5.3 || p[0] > 5.7 }
+    assert is_about(way(w, false, 4.25, -1.95), 0.75) && is_about(way(w, false, 5.05, -1.05), 0.95)
+    for z in [-2.95f32, -2.05, -1.05] { for back in [false, true] { assert way(w, back, 5.85, z).is_none() && way(w, back, 6.15, z).is_none() } }
 }
 
-test "waves pass through a gap in the shore, and not far behind what stands in the way" {
+test "waves come back off the shore they run into" {
+    // The shore is 0.5 to the right, so the way back to the step is a metre, and further on it is longer.
+    let w = Wave.new([0.0, 0.0, 0.0], 0.0) { p => p[0] < 0.5 }
+    assert is_about(way(w, true, 0.35, 0.05), 0.65) && is_about(way(w, true, 0.05, 0.05), 0.95) && is_about(way(w, true, -0.35, 0.05), 1.35)
+    // Open water sends nothing back.
+    let open = Wave.new([0.0, 0.0, 0.0], 0.0) { _ => true }
+    assert way(open, true, 0.35, 0.05).is_none() && way(open, true, -0.95, 0.95).is_none()
+}
+
+test "waves go round the end of a wall, and take longer that way" {
     // A dry wall at x 0.3 that ends at z 0.2.
-    let w = Wave.new([0.0, 0.0, 0.0], [0.0, 0.0], 0.0) { p => p[0] < 0.3 || p[0] > 0.45 || p[1] > 0.2 }
-    assert gets_to(w, 0.8, 0.6) && gets_to(w, 0.38, 0.5)
-    assert !gets_to(w, 0.55, -0.9)
+    let w = Wave.new([0.0, 0.0, 0.0], 0.0) { p => p[0] < 0.3 || p[0] > 0.45 || p[1] > 0.2 }
+    // Over the end of the wall, at about 0.3 and 0.45 along and 0.2 down.
+    assert is_about(way(w, false, 0.85, -0.25), 0.36 + 0.15 + 0.6)
 }

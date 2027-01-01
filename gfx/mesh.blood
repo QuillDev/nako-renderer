@@ -120,7 +120,7 @@ pub fn Scene.block(s: Scene, view: [f32; 16], mirror: bool = false) -> Vec<f32> 
 }
 
 /// What the shaders in `mesh.wgsl` read as `Sun`.
-pub const SUN_BYTES: u64 = MOST_SUNS * 68 + 32 + MOST_LAMPS * 4 + MOST_STEPS * (16 + WAVE_REACH * 4)
+pub const SUN_BYTES: u64 = MOST_SUNS * 68 + 32 + MOST_LAMPS * 4 + MOST_STEPS * (16 + WAVE_WAYS * 4)
 /// How many of the views are the sun's own.
 fn Scene.own_suns(s: Scene) -> u64 {
     let n = s.suns.len()
@@ -136,7 +136,7 @@ pub fn Scene.sun_block(s: Scene) -> Vec<f32> {
     for n in [std.f32.clamp(s.shadow.dark, 0.0, 2.0), std.f32.clamp(s.shadow.soft, 0.0, 8.0), s.own_suns().to_f32(), s.steps.len().to_f32(), s.shadow.tint[0], s.shadow.tint[1], s.shadow.tint[2], 0.0] { out.push(n) }
     for i in 0..MOST_LAMPS { out.push(if i < s.lamps.len() && s.lamps[i].sun.is_some() { std.f32.clamp(s.lamps[i].dark, 0.0, 1.0) } else { 0.0 }) }
     for i in 0..MOST_STEPS { for n in if i < s.steps.len() { s.steps[i].from } else { [0.0f32; 4] } { out.push(n) } }
-    for i in 0..MOST_STEPS { for n in if i < s.steps.len() { s.steps[i].reach } else { [0.0f32; 96] } { out.push(n) } }
+    for i in 0..MOST_STEPS { for n in if i < s.steps.len() { s.steps[i].ways } else { [0.0f32; 452] } { out.push(n) } }
     out
 }
 /// Where the casters stand, and which of those places each has. The parts of a map share one.

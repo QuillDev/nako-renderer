@@ -50,7 +50,8 @@ fn clear_pipeline(device: Object) -> Option<Object> needs { Metal } {
 
 /// Gives a pass what the shaders look the sun up in.
 fn Shade.hand(own: Shade, encoder: Object, scene: gfx.Scene) needs { Metal } {
-    Metal.fragment_floats(encoder, scene.sun_block(), gfx.SUN_BYTES, SUN_SLOT)
+    // Too long to go along with the commands, which then keep it until they finish.
+    if Metal.floats(Metal.device_of(encoder), scene.sun_block(), gfx.SUN_BYTES, 0) is .Some(numbers) { Metal.frags(encoder, numbers, 0, SUN_SLOT); Metal.release(numbers) }
     if own.map is .Some(map) { Metal.bind(encoder, map, SUN_MAP_SLOT) }
     if own.sampler is .Some(one) { Metal.bind_sampler(encoder, one, SUN_MAP_SLOT) }
 }

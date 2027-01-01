@@ -24,61 +24,109 @@ pub fn standing(x: f32, z: f32, layout: u32) -> f32 {
 /// Whether that is a puddle when this much of the ground stands under water.
 pub fn in_puddle(x: f32, z: f32, covers: f32, layout: u32) -> bool { standing(x, z, layout) > 1.0 - covers * 0.5 }
 
-/// The waves of a step are kept for this many cells each way around it, each this many metres wide.
-const WAVE_CELLS: u64 = 48
-const WAVE_CELL: f32 = 0.05625
-/// The length of `Wave.reach`.
-pub const WAVE_REACH: u64 = WAVE_CELLS * 2
-/// A step in a puddle. `from` is where, then at which second of the water's time. `reach` is which cells around it the waves get to, 24 in each number, lowest first.
+/// Waves are worked out on this many cells each way around a step, each this many metres wide. Every two become one that is kept.
+const WAVE_CELLS: u64 = 52
+const WAVE_CELL: f32 = 0.05
+const WAVE_KEPT: u64 = WAVE_CELLS / 2
+/// How many metres one step of a kept number is, and a way no wave takes.
+const WAVE_UNIT: f32 = 1.0 / 160.0
+const NO_WAY: f32 = 9.0
+/// The length of `Wave.ways`, a whole number of `vec4`s.
+pub const WAVE_WAYS: u64 = (WAVE_KEPT * WAVE_KEPT * 2 + 11) / 12 * 4
+/// A step in a puddle. `from` is where, then at which second of the water's time. `ways` is how far its waves go to each kept cell around it, and then how far those go that come back off the shore.
+/// It holds three cells in each number, lowest first, in steps of `WAVE_UNIT`. 255 is for where they never get.
 @derive(Copy)
-pub struct Wave { from: [f32; 4], reach: [f32; 96] }
+pub struct Wave { from: [f32; 4], ways: [f32; 452] }
 
-/// Which cell a place this many metres from the middle is in.
-fn wave_cell(v: f32) -> i64 { std.num.min(std.num.max(std.f32.floor(v / WAVE_CELL + WAVE_CELLS.to_f32() * 0.5).to_i64(), 0), WAVE_CELLS.to_i64() - 1) }
-
-/// Waves from a foot at `foot` in the water around `at`. `is_wet` says whether there is water at an x and z. They go around a shore only so far, and never over one.
-pub fn Wave.new(at: [f32; 3], foot: [f32; 2], second: f32, is_wet: [f32; 2] -> bool) -> Wave {
-    let n = WAVE_CELLS.to_i64()
-    let start = (wave_cell(foot[1] - at[2]) * n + wave_cell(foot[0] - at[0])).to_u64()
-    // 1 is dry and 2 is wet, where anyone looked. `far` is how many cells the way through the water is.
-    let ground: Vec<u8> = Vec.filled(WAVE_CELLS * WAVE_CELLS, 0)
-    let far: Vec<f32> = Vec.filled(WAVE_CELLS * WAVE_CELLS, std.f32.MAX)
-    let left: Vec<u64> = [start]
-    ground[start] = 2
-    far[start] = 0.0
-    let next = 0u64
-    while next < left.len() {
-        let i = left[next]
-        next += 1
-        let (x, y) = (i.to_i64() % n, i.to_i64() / n)
-        // Straight ways first, so a corner knows what is beside it.
-        for (dx, dy) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
-            let (u, v) = (x + dx, y + dy)
-            if u < 0 || v < 0 || u >= n || v >= n { continue }
-            let j = (v * n + u).to_u64()
-            if ground[j] == 0 {
-                let half = n.to_f32() * 0.5 - 0.5
-                ground[j] = if is_wet([at[0] + (u.to_f32() - half) * WAVE_CELL, at[2] + (v.to_f32() - half) * WAVE_CELL]) { 2 } else { 1 }
-            }
-            if ground[j] != 2 { continue }
-            let is_corner = dx != 0 && dy != 0
-            if is_corner && ground[(y * n + u).to_u64()] != 2 && ground[(v * n + x).to_u64()] != 2 { continue }
-            let to = far[i] + if is_corner { 1.41421 } else { 1.0 }
-            if to < far[j] - 0.001 { far[j] = to; left.push(j) }
-        }
+/// Fills in the shortest ways through the water from the cells that are known.
+fn flow(mut far: Vec<f32>, wet: [bool]) {
+    for turn in 0..8u64 {
+        for j in 0..WAVE_CELLS { for i in 0..WAVE_CELLS {
+            let (x, y) = (if turn & 1 == 0 { i } else { WAVE_CELLS - 1 - i }, if turn & 2 == 0 { j } else { WAVE_CELLS - 1 - j })
+            let at = y * WAVE_CELLS + x
+            if !wet[at] { continue }
+            let a = std.f32.min(if x > 0 { far[at - 1] } else { NO_WAY }, if x + 1 < WAVE_CELLS { far[at + 1] } else { NO_WAY })
+            let b = std.f32.min(if y > 0 { far[at - WAVE_CELLS] } else { NO_WAY }, if y + 1 < WAVE_CELLS { far[at + WAVE_CELLS] } else { NO_WAY })
+            let near = std.f32.min(a, b)
+            if near >= NO_WAY { continue }
+            let by = a - b
+            let way = if std.f32.abs(by) >= WAVE_CELL { near + WAVE_CELL } else { (a + b + std.f32.sqrt(2.0 * WAVE_CELL * WAVE_CELL - by * by)) * 0.5 }
+            if way < far[at] { far[at] = way }
+        } }
     }
-    let out = Wave { from: [at[0], at[1], at[2], second], reach: [0.0; 96] }
-    let (sx, sy) = (start.to_i64() % n, start.to_i64() / n)
-    let gets: Vec<bool> = []
-    for y in 0..n { for x in 0..n { gets.push(far[(y * n + x).to_u64()] <= std.f32.hypot((x - sx).to_f32(), (y - sy).to_f32()) * 1.3 + 2.0) } }
-    for y in 0..n { for x in 0..n {
-        let i = (y * n + x).to_u64()
-        let shows = gets[i]
-        // The shore runs between cells, so the dry ones along it count as well.
-        if !shows && ground[i] == 1 {
-            for v in std.num.max(y - 1, 0)..std.num.min(y + 2, n) { for u in std.num.max(x - 1, 0)..std.num.min(x + 2, n) { if gets[(v * n + u).to_u64()] { shows = true } } }
-        }
-        if shows { let k = (y * 2 + x / 24).to_u64(); out.reach[k] = out.reach[k] + (1u64 << (x % 24).to_u64()).to_f32() }
+}
+/// The mean of what is known around a cell, where nearer ones may count for more, or nothing.
+fn around(far: [f32], known: [bool], at: u64, even: bool) -> Option<f32> {
+    let (x, y) = (at % WAVE_CELLS, at / WAVE_CELLS)
+    let (sum, all) = (0.0f32, 0.0f32)
+    for v in std.num.max(y, 1) - 1..std.num.min(y + 2, WAVE_CELLS) { for u in std.num.max(x, 1) - 1..std.num.min(x + 2, WAVE_CELLS) {
+        let i = v * WAVE_CELLS + u
+        if !known[i] { continue }
+        let share = if even { 1.0f32 } else { if u == x { 2.0f32 } else { 1.0 } * if v == y { 2.0f32 } else { 1.0 } }
+        sum += far[i] * share
+        all += share
     } }
+    if all > 0.0 { .Some(sum / all) } else { .None }
+}
+/// Evens the ways out, takes them a little past the shore so rings run right up to it, and puts what is kept in `out`, from cell `first` on. Nothing goes on into `other` water.
+fn keep(move far: Vec<f32>, other: [bool], evens: u64, mut out: [f32; 452], first: u64) {
+    let known = [v < NO_WAY for v in far]
+    for _ in 0..evens { far = [if known[i] { around(far, known, i, false) ?? far[i] } else { far[i] } for i in 0..far.len()] }
+    for _ in 0..3u64 {
+        let more: Vec<(u64, f32)> = []
+        for i in 0..far.len() { if !known[i] && !other[i] && around(far, known, i, true) is .Some(v) { more.push((i, v)) } }
+        for (i, v) in more { far[i] = v; known[i] = true }
+    }
+    for y in 0..WAVE_KEPT { for x in 0..WAVE_KEPT {
+        let at = y * 2 * WAVE_CELLS + x * 2
+        let (sum, all, mixed) = (0.0f32, 0.0f32, false)
+        for i in [at, at + 1, at + WAVE_CELLS, at + WAVE_CELLS + 1] {
+            if known[i] { sum += far[i]; all += 1.0 }
+            if other[i] { mixed = true }
+        }
+        let n = if all == 0.0 || mixed { 255.0f32 } else { std.f32.min(std.f32.round(sum / all / WAVE_UNIT), 254.0) }
+        let k = first + y * WAVE_KEPT + x
+        out[k / 3] = out[k / 3] + n * [1.0f32, 256.0, 65536.0][k % 3]
+    } }
+}
+/// Waves from a step at `at`. `is_wet` says whether there is water at an x and z. They go around corners and come back off the shore, but never over dry ground.
+pub fn Wave.new(at: [f32; 3], second: f32, is_wet: [f32; 2] -> bool) -> Wave {
+    let half = WAVE_CELLS.to_f32() * 0.5 - 0.5
+    let wet: Vec<bool> = Vec.with_capacity(WAVE_CELLS * WAVE_CELLS)
+    for y in 0..WAVE_CELLS { for x in 0..WAVE_CELLS { wet.push(is_wet([at[0] + (x.to_f32() - half) * WAVE_CELL, at[2] + (y.to_f32() - half) * WAVE_CELL])) } }
+    // From the middle outwards: what the step sees over open water is as far as it looks.
+    let seen: Vec<bool> = Vec.filled(wet.len(), false)
+    let far: Vec<f32> = Vec.filled(wet.len(), NO_WAY)
+    for ring in 0..WAVE_KEPT {
+        let (low, high) = (WAVE_KEPT - 1 - ring, WAVE_KEPT + ring)
+        let size = ring.to_f32() + 0.5
+        for y in low..=high { for x in low..=high {
+            if y != low && y != high && x != low && x != high { continue }
+            let i = y * WAVE_CELLS + x
+            let (dx, dy) = (x.to_f32() - half, y.to_f32() - half)
+            if !wet[i] { continue }
+            if ring > 0 {
+                let k = (size - 1.0) / size
+                if !seen[(half + dy * k + 0.5).to_u64() * WAVE_CELLS + (half + dx * k + 0.5).to_u64()] { continue }
+            }
+            seen[i] = true
+            far[i] = std.f32.hypot(dx, dy) * WAVE_CELL
+        } }
+    }
+    flow(mut far, wet)
+    // They turn round where they run into the shore, and not where they pass along it.
+    let back: Vec<f32> = Vec.filled(wet.len(), NO_WAY)
+    for y in 1..WAVE_CELLS - 1 { for x in 1..WAVE_CELLS - 1 {
+        let i = y * WAVE_CELLS + x
+        if far[i] >= NO_WAY { continue }
+        for (to, from) in [(i + 1, i - 1), (i - 1, i + 1), (i + WAVE_CELLS, i - WAVE_CELLS), (i - WAVE_CELLS, i + WAVE_CELLS)] {
+            if !wet[to] && far[from] < NO_WAY && far[i] - far[from] > WAVE_CELL * 0.45 { back[i] = far[i] + WAVE_CELL * 0.5 }
+        }
+    } }
+    flow(mut back, wet)
+    let other = [wet[i] && far[i] >= NO_WAY for i in 0..wet.len()]
+    let out = Wave { from: [at[0], at[1], at[2], second], ways: [0.0; 452] }
+    keep(move far, other, 1, mut out.ways, 0)
+    keep(move back, other, 4, mut out.ways, WAVE_KEPT * WAVE_KEPT)
     out
 }

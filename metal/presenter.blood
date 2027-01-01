@@ -149,6 +149,7 @@ pub extern service Metal {
     @objc("drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:") priv fn draw_indexed(encoder: Object, kind: u64, count: u64, index: u64, buffer: Object, offset: u64);
     @objc("setRenderPipelineState:") priv fn select_pipeline(encoder: Object, pipeline: Object);
     @objc("setVertexBuffer:offset:atIndex:") priv fn verts(encoder: Object, buffer: Object, offset: u64, slot: u64);
+    @objc("device") priv fn device_of(encoder: Object) -> Object;
     @objc("setFragmentBuffer:offset:atIndex:") priv fn frags(encoder: Object, buffer: Object, offset: u64, slot: u64);
     @objc("setVertexBytes:length:atIndex:") priv fn vertex_bytes(encoder: Object, @ptr data: [u32], length: u64, slot: u64);
     @objc("setFragmentBytes:length:atIndex:") priv fn fragment_bytes(encoder: Object, @ptr data: [u32], length: u64, slot: u64);
