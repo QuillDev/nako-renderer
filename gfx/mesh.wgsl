@@ -265,22 +265,73 @@ fn pours() -> f32 { return fract(item.shade.w * 0.5) * 2.0; }
 fn standing(at: vec2<f32>) -> f32 {
     return cloud(at * vec2<f32>(0.62, 1.15) + floor(item.shade.w * 0.5)) * 0.8 + cloud(at * vec2<f32>(1.5, 2.1)) * 0.14 + cloud(at * 5.0) * 0.06;
 }
-// How strongly a ring from a drop shows. Each square of the ground, moved by `off`, gets one at a time, up to `wide` metres across, and `pixel` is how wide a pixel is there.
-// With a `shore` above 0 the drop has to fall in water, and its ring stays in it.
-fn rings(ground: vec2<f32>, off: f32, square: f32, wide: f32, time: f32, pixel: f32, shore: f32) -> f32 {
-    let at = ground + off;
-    let home = floor(at / square);
+// The same, then how fast it gets deeper along x and z.
+fn cloud_slope(p: vec2<f32>) -> vec3<f32> {
+    let i = floor(p);
+    let f = fract(p);
+    let k = f * f * (3.0 - 2.0 * f);
+    let d = 6.0 * f * (1.0 - f);
+    let a = vec2<f32>(spot(i), spot(i + vec2<f32>(1.0, 0.0)));
+    let b = vec2<f32>(spot(i + vec2<f32>(0.0, 1.0)), spot(i + 1.0));
+    let low = mix(a.x, a.y, k.x);
+    let high = mix(b.x, b.y, k.x);
+    return vec3<f32>(mix(low, high, k.y), d.x * mix(a.y - a.x, b.y - b.x, k.y), d.y * (high - low));
+}
+fn standing_slope(at: vec2<f32>) -> vec3<f32> {
+    return cloud_slope(at * vec2<f32>(0.62, 1.15) + floor(item.shade.w * 0.5)) * vec3<f32>(1.0, 0.62, 1.15) * 0.8 + cloud_slope(at * vec2<f32>(1.5, 2.1)) * vec3<f32>(1.0, 1.5, 2.1) * 0.14 + cloud_slope(at * 5.0) * vec3<f32>(1.0, 5.0, 5.0) * 0.06;
+}
+// Each square of the ground, moved by `off`, gets one drop at a time. Where the last one fell, then how far along its ring is, from 0 to 1. `gfx.next_drop` works out the same ones.
+// Rings get up to `wide` metres across and stay inside their own square, so none is cut off at its edge.
+fn drop_in(ground: vec2<f32>, off: f32, square: f32, wide: f32, time: f32) -> vec3<f32> {
+    let home = floor((ground + off) / square);
     let clock = time * 1.25 + spot(home) * 8.0;
     let turn = floor(clock);
-    let k = clock - turn;
-    let seed = home + vec2<f32>(turn * 7.0, turn * 13.0);
-    // Rings stay inside their own square, so none is cut off at its edge.
-    let mid = (home + 0.5) * square + (vec2<f32>(spot(seed), spot(seed + 91.0)) - 0.5) * (square - wide);
-    let away = abs(length(at - mid) - wide * 0.5 * sqrt(k));
-    let shows = (1.0 - smoothstep(pixel * 0.6, pixel * 1.8, away)) * (1.0 - k) * step(spot(seed + 47.0), pours());
-    if (shows <= 0.0 || shore <= 0.0) { return shows; }
-    for (var i = 0; i < 3; i++) { if (standing(mix(mid - off, ground, f32(i) / 3.0)) < shore) { return 0.0; } }
-    return shows;
+    let own = turn - floor(turn / 80.0) * 80.0;
+    let seed = home + vec2<f32>(own * 7.0, own * 13.0);
+    let mid = (home + 0.5) * square + (vec2<f32>(spot(seed), spot(seed + 91.0)) - 0.5) * (square - wide) - off;
+    return vec3<f32>(mid, select(1.0, clock - turn, spot(seed + 47.0) <= pours()));
+}
+// Drops on ground that isn't under water leave small rings. `pixel` is how wide a pixel is there.
+fn spattered(ground: vec2<f32>, time: f32, pixel: f32) -> f32 {
+    let drop = drop_in(ground, 0.2, 1.15, 0.1, time);
+    return (1.0 - smoothstep(pixel * 0.6, pixel * 1.8, abs(length(ground - drop.xy) - 0.05 * sqrt(drop.z)))) * (1.0 - drop.z);
+}
+// Waves from drops: how far they move what the water shows, in metres, then how high they stand. `depth` is how deep it is here and how fast that changes.
+fn dropped(ground: vec2<f32>, time: f32, pixel: f32, depth: vec3<f32>, shore: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    let steep = max(length(depth.yz), 0.05);
+    let away = depth.yz / steep;
+    let deep = depth.x - shore;
+    let off = deep / steep;
+    for (var kind = 0; kind < 2; kind++) {
+        let one = select(vec4<f32>(0.0, 0.9, 0.5, 0.0), vec4<f32>(0.37, 1.1, 0.4, 3.3), kind == 1);
+        for (var part = 0; part < 2; part++) {
+            // What comes back off the shore is the ring as it would stand behind it, folded over.
+            let back = part == 1;
+            let loud = select(1.0, 0.75 * clamp(1.5 - off / 0.18, 0.0, 1.0), back);
+            if (loud <= 0.0) { continue; }
+            let at = select(ground, ground - away * off * 2.0, back);
+            let drop = drop_in(at, one.x, one.y, one.z, time + one.w);
+            if (drop.z >= 1.0) { continue; }
+            let to = at - drop.xy;
+            let far = max(length(to), 0.001);
+            let by = far - one.z * 0.5 * sqrt(drop.z);
+            if (abs(by) > 0.07) { continue; }
+            // The drop has to fall in water, and its ring stays in it.
+            let end = select(ground, ground - away * off, back);
+            var dry = false;
+            for (var i = 0; i < 3; i++) { if (standing(mix(drop.xy, end, f32(i) / 3.0)) < shore) { dry = true; } }
+            // Folding only works where the shore is nearly straight.
+            if (back && abs(standing(at) - shore + deep) > max(deep, 0.02) * 0.6) { dry = true; }
+            if (dry) { continue; }
+            let left = (1.0 - drop.z) * loud;
+            let way = select(to / far, reflect(to / far, away), back);
+            let bend = by / 0.03;
+            let dip = (by + 0.035) / 0.018;
+            sum += vec3<f32>(way * bend * exp(-bend * bend) * 0.03, 1.0 - smoothstep(pixel * 0.6, pixel * 1.8, abs(by)) - 0.4 * exp(-dip * dip)) * left;
+        }
+    }
+    return sum;
 }
 // Lamps in wet ground. Waves draw each out into a streak, from under the lamp to where a still mirror would show it. `wide` is how far it spreads, in metres, and `least` what is left of it between the waves.
 fn mirrored_lamps(world: vec3<f32>, time: f32, wide: f32, least: f32) -> vec3<f32> {
@@ -349,7 +400,8 @@ fn way_at(i: i32, part: i32, to: vec2<f32>, front: f32) -> vec3<f32> {
     }
     return vec3<f32>(sum.x / 160.0, sum.yz / 16.0);
 }
-// Waves from steps: how far they move what the water shows, in metres, then how strongly their rings show. They come back off the shore, and dry ground stops them.
+// Waves from steps: how far they move what the water shows, in metres, then how high they stand. They come back off the shore, and dry ground stops them.
+// Each has a dip behind its peak. All of them add up, so waves that meet stand higher or cancel out.
 fn waded(world: vec3<f32>, time: f32, pixel: f32) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
     let count = i32(sun.look.w);
@@ -370,8 +422,9 @@ fn waded(world: vec3<f32>, time: f32, pixel: f32) -> vec3<f32> {
             let loud = left * select(0.7, 1.0, part == 0);
             sum += vec3<f32>(way.yz / max(steep, 0.001) * sin(behind * 26.0) * smoothstep(-0.04, 0.03, behind) * exp(-max(behind, 0.0) * 4.0) * loud * 0.085, 0.0);
             for (var k = 0; k < 3 - part; k++) {
-                let ring = abs(behind - f32(k) * 0.13) / max(steep, 0.5);
-                sum.z = max(sum.z, (1.0 - smoothstep(pixel * 1.3, pixel * 2.8, ring)) * loud * (1.0 - f32(k) * 0.27) * step(f32(k) * 0.13 + 0.03, front));
+                let ring = behind - f32(k) * 0.13;
+                let dip = (ring - 0.065) / 0.03;
+                sum.z += (1.0 - smoothstep(pixel * 1.3, pixel * 2.8, abs(ring) / max(steep, 0.5)) - 0.45 * exp(-dip * dip)) * loud * (1.0 - f32(k) * 0.27) * step(f32(k) * 0.13 + 0.03, front);
             }
         }
     }
@@ -381,26 +434,26 @@ fn waded(world: vec3<f32>, time: f32, pixel: f32) -> vec3<f32> {
 fn rained_on(dry: vec3<f32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let time = item.air.w;
     let pixel = length(fwidth(world.xz)) * 0.7;
-    let depth = standing(world.xz);
+    let slope = standing_slope(world.xz);
+    let depth = slope.x;
     let shore = 1.0 - item.glow.w * 0.5;
     let step_ = max(fwidth(depth), 0.00001);
     if (n.y < 0.9) { return dry; }
     let water = smoothstep(-0.5, 0.5, (depth - shore) / step_);
     // Most ground is wholly one or the other, and pays only for that.
     var damp = dry;
-    if (water < 1.0) { damp = dry * (1.0 + 0.55 * rings(world.xz, 0.2, 1.15, 0.1, time * 2.0, pixel, 0.0)) + mirrored_lamps(world, time, 0.4, 0.85) * (dry + 0.02) * 0.6; }
+    if (water < 1.0) { damp = dry * (1.0 + 0.55 * spattered(world.xz, time * 2.0, pixel)) + mirrored_lamps(world, time, 0.4, 0.85) * (dry + 0.02) * 0.6; }
     if (water <= 0.0) { return damp; }
     // One flat tone inside, a paler one along the shore and a thin dark line around it.
     let deep = item.air.rgb * 0.8 + dry * 0.16;
     var pool = deep * select(1.0, 1.2, depth < shore + 0.03);
     pool = mix(pool, deep * 0.45, (1.0 - smoothstep(0.9, 2.0, abs(depth - shore) / step_)) * 0.8);
-    let wave = waded(world, time, pixel);
+    let wave = waded(world, time, pixel) + dropped(world.xz, time, pixel, slope, shore) * vec3<f32>(1.0, 1.0, 0.5);
     let sway = vec2<f32>(sin(world.z * 21.0 + time * 1.7) + sin(world.z * 47.0 - time * 2.9) * 0.5, 0.0) * 0.012;
     let seen = reflected(world, wave.xy + sway);
     // Water keeps some of its own colour, and darkens what it mirrors a little.
     pool = mix(pool, seen.rgb * 0.82 + deep * 0.12, seen.a * item.toon.w);
-    pool += (pool * 1.1 + item.air.rgb * 0.5 + 0.05) * wave.z;
-    pool += (deep * 0.9 + 0.015) * max(rings(world.xz, 0.0, 0.9, 0.5, time, pixel, shore), rings(world.xz, 0.37, 1.1, 0.4, time + 3.3, pixel, shore)) + mirrored_lamps(world, time, 0.17, 0.25);
+    pool += (pool * 1.1 + item.air.rgb * 0.5 + 0.05) * clamp(wave.z, 0.0, 1.5) + mirrored_lamps(world, time, 0.17, 0.25);
     return mix(damp, pool, water);
 }
 // Sunlight where nothing is in the way, and the light of the sky everywhere, which is weaker from below.

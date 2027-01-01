@@ -301,64 +301,167 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_4 = (ground + vec2(off));
-    vec2 home = floor((at_4 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_vs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_4 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_3 = (deep / steep);
     bool loop_init_2 = true;
     while(true) {
         if (!loop_init_2) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init_2 = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_3 = true;
+            while(true) {
+                if (!loop_init_3) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_3 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_3 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_5 = (back ? (ground_2 - ((away * off_3) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_5, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_2 = (at_5 - _e68.xy);
+                    float far_2 = max(length(to_2), 0.001);
+                    float by = (far_2 - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_3)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_4 = true;
+                    while(true) {
+                        if (!loop_init_4) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_4 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_5);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way_3 = (back ? reflect((to_2 / vec2(far_2)), away) : (to_2 / vec2(far_2)));
+                    float bend_1 = (by / 0.03);
+                    float dip = ((by + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way_3 * bend_1) * exp((-(bend_1) * bend_1))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
+vec3 mirrored_lamps(vec3 world_5, float time_3, float wide_2, float least) {
     vec3 v = vec3(0.0);
-    vec3 sum_3 = vec3(0.0);
+    vec3 sum_4 = vec3(0.0);
     int i_7 = 0;
     mat4x4 _e6 = _group_0_binding_0_vs.view_proj;
     mat4x4 m_1 = transpose(_e6);
     mat4x4 _e10 = _group_0_binding_0_vs.view_proj;
-    vec4 at_5 = (_e10 * vec4(world_5, 1.0));
-    v = cross((m_1[0].xyz - (m_1[3].xyz * (at_5.x / at_5.w))), (m_1[1].xyz - (m_1[3].xyz * (at_5.y / at_5.w))));
+    vec4 at_6 = (_e10 * vec4(world_5, 1.0));
+    v = cross((m_1[0].xyz - (m_1[3].xyz * (at_6.x / at_6.w))), (m_1[1].xyz - (m_1[3].xyz * (at_6.y / at_6.w))));
     vec3 _e34 = v;
     float _e36 = v.y;
     v = (_e34 * ((_e36 > 0.0) ? 1.0 : -1.0));
@@ -366,13 +469,13 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
     float level_1 = max(length(_e43.xz), 0.0001);
     vec3 _e48 = v;
     vec2 near = (_e48.xz / vec2(level_1));
-    bool loop_init_3 = true;
+    bool loop_init_5 = true;
     while(true) {
-        if (!loop_init_3) {
+        if (!loop_init_5) {
             int _e166 = i_7;
             i_7 = (_e166 + 1);
         }
-        loop_init_3 = false;
+        loop_init_5 = false;
         int _e57 = i_7;
         float _e61 = _group_0_binding_0_vs.sun.w;
         if ((_e57 < int(_e61))) {
@@ -382,28 +485,28 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
         {
             int _e66 = i_7;
             Lamp lamp_3 = _group_0_binding_0_vs.lamps[_e66];
-            float high = (lamp_3.at.y - world_5.y);
-            if ((high <= 0.0)) {
+            float high_1 = (lamp_3.at.y - world_5.y);
+            if ((high_1 <= 0.0)) {
                 continue;
             }
-            vec2 to_2 = (world_5.xz - lamp_3.at.xz);
-            float along_1 = dot(to_2, near);
+            vec2 to_3 = (world_5.xz - lamp_3.at.xz);
+            float along_1 = dot(to_3, near);
             float _e81 = v.y;
-            float far_2 = ((along_1 * _e81) / (high * level_1));
-            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_1 * 2.6))) + (sin(((along_1 * 51.0) + (time_1 * 3.7))) * 0.5)) * 0.035));
-            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_1 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
+            float far_3 = ((along_1 * _e81) / (high_1 * level_1));
+            float side = (((to_3.x * near.y) - (to_3.y * near.x)) + ((sin(((along_1 * 23.0) - (time_3 * 2.6))) + (sin(((along_1 * 51.0) + (time_3 * 3.7))) * 0.5)) * 0.035));
+            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_3 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
             float most = max(lamp_3.color.x, max(lamp_3.color.y, lamp_3.color.z));
-            vec3 _e135 = sum_3;
-            sum_3 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_2)) * (1.0 - smoothstep(0.55, 1.25, far_2))));
+            vec3 _e135 = sum_4;
+            sum_4 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_3)) * (1.0 - smoothstep(0.55, 1.25, far_3))));
         }
     }
-    vec3 _e168 = sum_3;
+    vec3 _e168 = sum_4;
     return _e168;
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -750,64 +853,167 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_4 = (ground + vec2(off));
-    vec2 home = floor((at_4 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d_1 = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d_1.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d_1.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_fs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_4 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_3 = (deep / steep);
     bool loop_init_2 = true;
     while(true) {
         if (!loop_init_2) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init_2 = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_3 = true;
+            while(true) {
+                if (!loop_init_3) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_3 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_3 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_5 = (back ? (ground_2 - ((away * off_3) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_5, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_2 = (at_5 - _e68.xy);
+                    float far_2 = max(length(to_2), 0.001);
+                    float by = (far_2 - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_3)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_4 = true;
+                    while(true) {
+                        if (!loop_init_4) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_4 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_5);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way_3 = (back ? reflect((to_2 / vec2(far_2)), away) : (to_2 / vec2(far_2)));
+                    float bend = (by / 0.03);
+                    float dip = ((by + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way_3 * bend) * exp((-(bend) * bend))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
+vec3 mirrored_lamps(vec3 world_5, float time_3, float wide_2, float least) {
     vec3 v = vec3(0.0);
-    vec3 sum_3 = vec3(0.0);
+    vec3 sum_4 = vec3(0.0);
     int i_7 = 0;
     mat4x4 _e6 = _group_0_binding_0_fs.view_proj;
     mat4x4 m = transpose(_e6);
     mat4x4 _e10 = _group_0_binding_0_fs.view_proj;
-    vec4 at_5 = (_e10 * vec4(world_5, 1.0));
-    v = cross((m[0].xyz - (m[3].xyz * (at_5.x / at_5.w))), (m[1].xyz - (m[3].xyz * (at_5.y / at_5.w))));
+    vec4 at_6 = (_e10 * vec4(world_5, 1.0));
+    v = cross((m[0].xyz - (m[3].xyz * (at_6.x / at_6.w))), (m[1].xyz - (m[3].xyz * (at_6.y / at_6.w))));
     vec3 _e34 = v;
     float _e36 = v.y;
     v = (_e34 * ((_e36 > 0.0) ? 1.0 : -1.0));
@@ -815,13 +1021,13 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
     float level_1 = max(length(_e43.xz), 0.0001);
     vec3 _e48 = v;
     vec2 near = (_e48.xz / vec2(level_1));
-    bool loop_init_3 = true;
+    bool loop_init_5 = true;
     while(true) {
-        if (!loop_init_3) {
+        if (!loop_init_5) {
             int _e166 = i_7;
             i_7 = (_e166 + 1);
         }
-        loop_init_3 = false;
+        loop_init_5 = false;
         int _e57 = i_7;
         float _e61 = _group_0_binding_0_fs.sun.w;
         if ((_e57 < int(_e61))) {
@@ -831,28 +1037,28 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
         {
             int _e66 = i_7;
             Lamp lamp_3 = _group_0_binding_0_fs.lamps[_e66];
-            float high = (lamp_3.at.y - world_5.y);
-            if ((high <= 0.0)) {
+            float high_1 = (lamp_3.at.y - world_5.y);
+            if ((high_1 <= 0.0)) {
                 continue;
             }
-            vec2 to_2 = (world_5.xz - lamp_3.at.xz);
-            float along_1 = dot(to_2, near);
+            vec2 to_3 = (world_5.xz - lamp_3.at.xz);
+            float along_1 = dot(to_3, near);
             float _e81 = v.y;
-            float far_2 = ((along_1 * _e81) / (high * level_1));
-            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_1 * 2.6))) + (sin(((along_1 * 51.0) + (time_1 * 3.7))) * 0.5)) * 0.035));
-            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_1 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
+            float far_3 = ((along_1 * _e81) / (high_1 * level_1));
+            float side = (((to_3.x * near.y) - (to_3.y * near.x)) + ((sin(((along_1 * 23.0) - (time_3 * 2.6))) + (sin(((along_1 * 51.0) + (time_3 * 3.7))) * 0.5)) * 0.035));
+            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_3 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
             float most = max(lamp_3.color.x, max(lamp_3.color.y, lamp_3.color.z));
-            vec3 _e135 = sum_3;
-            sum_3 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_2)) * (1.0 - smoothstep(0.55, 1.25, far_2))));
+            vec3 _e135 = sum_4;
+            sum_4 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_3)) * (1.0 - smoothstep(0.55, 1.25, far_3))));
         }
     }
-    vec3 _e168 = sum_3;
+    vec3 _e168 = sum_4;
     return _e168;
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -1181,64 +1387,167 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_4 = (ground + vec2(off));
-    vec2 home = floor((at_4 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_vs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_4 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_3 = (deep / steep);
     bool loop_init_2 = true;
     while(true) {
         if (!loop_init_2) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init_2 = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_3 = true;
+            while(true) {
+                if (!loop_init_3) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_3 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_3 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_5 = (back ? (ground_2 - ((away * off_3) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_5, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_2 = (at_5 - _e68.xy);
+                    float far_2 = max(length(to_2), 0.001);
+                    float by = (far_2 - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_3)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_4 = true;
+                    while(true) {
+                        if (!loop_init_4) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_4 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_5);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way_3 = (back ? reflect((to_2 / vec2(far_2)), away) : (to_2 / vec2(far_2)));
+                    float bend_1 = (by / 0.03);
+                    float dip = ((by + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way_3 * bend_1) * exp((-(bend_1) * bend_1))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
+vec3 mirrored_lamps(vec3 world_5, float time_3, float wide_2, float least) {
     vec3 v = vec3(0.0);
-    vec3 sum_3 = vec3(0.0);
+    vec3 sum_4 = vec3(0.0);
     int i_7 = 0;
     mat4x4 _e6 = _group_0_binding_0_vs.view_proj;
     mat4x4 m_1 = transpose(_e6);
     mat4x4 _e10 = _group_0_binding_0_vs.view_proj;
-    vec4 at_5 = (_e10 * vec4(world_5, 1.0));
-    v = cross((m_1[0].xyz - (m_1[3].xyz * (at_5.x / at_5.w))), (m_1[1].xyz - (m_1[3].xyz * (at_5.y / at_5.w))));
+    vec4 at_6 = (_e10 * vec4(world_5, 1.0));
+    v = cross((m_1[0].xyz - (m_1[3].xyz * (at_6.x / at_6.w))), (m_1[1].xyz - (m_1[3].xyz * (at_6.y / at_6.w))));
     vec3 _e34 = v;
     float _e36 = v.y;
     v = (_e34 * ((_e36 > 0.0) ? 1.0 : -1.0));
@@ -1246,13 +1555,13 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
     float level_1 = max(length(_e43.xz), 0.0001);
     vec3 _e48 = v;
     vec2 near = (_e48.xz / vec2(level_1));
-    bool loop_init_3 = true;
+    bool loop_init_5 = true;
     while(true) {
-        if (!loop_init_3) {
+        if (!loop_init_5) {
             int _e166 = i_7;
             i_7 = (_e166 + 1);
         }
-        loop_init_3 = false;
+        loop_init_5 = false;
         int _e57 = i_7;
         float _e61 = _group_0_binding_0_vs.sun.w;
         if ((_e57 < int(_e61))) {
@@ -1262,28 +1571,28 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
         {
             int _e66 = i_7;
             Lamp lamp_3 = _group_0_binding_0_vs.lamps[_e66];
-            float high = (lamp_3.at.y - world_5.y);
-            if ((high <= 0.0)) {
+            float high_1 = (lamp_3.at.y - world_5.y);
+            if ((high_1 <= 0.0)) {
                 continue;
             }
-            vec2 to_2 = (world_5.xz - lamp_3.at.xz);
-            float along_1 = dot(to_2, near);
+            vec2 to_3 = (world_5.xz - lamp_3.at.xz);
+            float along_1 = dot(to_3, near);
             float _e81 = v.y;
-            float far_2 = ((along_1 * _e81) / (high * level_1));
-            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_1 * 2.6))) + (sin(((along_1 * 51.0) + (time_1 * 3.7))) * 0.5)) * 0.035));
-            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_1 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
+            float far_3 = ((along_1 * _e81) / (high_1 * level_1));
+            float side = (((to_3.x * near.y) - (to_3.y * near.x)) + ((sin(((along_1 * 23.0) - (time_3 * 2.6))) + (sin(((along_1 * 51.0) + (time_3 * 3.7))) * 0.5)) * 0.035));
+            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_3 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
             float most = max(lamp_3.color.x, max(lamp_3.color.y, lamp_3.color.z));
-            vec3 _e135 = sum_3;
-            sum_3 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_2)) * (1.0 - smoothstep(0.55, 1.25, far_2))));
+            vec3 _e135 = sum_4;
+            sum_4 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_3)) * (1.0 - smoothstep(0.55, 1.25, far_3))));
         }
     }
-    vec3 _e168 = sum_3;
+    vec3 _e168 = sum_4;
     return _e168;
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -1447,58 +1756,161 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_4 = (ground + vec2(off));
-    vec2 home = floor((at_4 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_fs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_4 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_2 = (deep / steep);
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_1 = true;
+            while(true) {
+                if (!loop_init_1) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_1 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_2 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_5 = (back ? (ground_2 - ((away * off_2) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_5, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_1 = (at_5 - _e68.xy);
+                    float far = max(length(to_1), 0.001);
+                    float by = (far - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_2)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_2 = true;
+                    while(true) {
+                        if (!loop_init_2) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_2 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_5);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way = (back ? reflect((to_1 / vec2(far)), away) : (to_1 / vec2(far)));
+                    float bend = (by / 0.03);
+                    float dip = ((by + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way * bend) * exp((-(bend) * bend))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -1707,15 +2119,31 @@ float cloud(vec2 p_14) {
     return mix(mix(_e10, _e15, k_4.x), mix(_e22, _e26, k_4.x), k_4.y);
 }
 
-vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d.y * (high - low)));
+}
+
+vec3 mirrored_lamps(vec3 world_5, float time_3, float wide_2, float least) {
     vec3 v = vec3(0.0);
-    vec3 sum_3 = vec3(0.0);
+    vec3 sum_4 = vec3(0.0);
     int i_7 = 0;
     mat4x4 _e6 = _group_0_binding_0_vs.view_proj;
     mat4x4 m = transpose(_e6);
     mat4x4 _e10 = _group_0_binding_0_vs.view_proj;
-    vec4 at_4 = (_e10 * vec4(world_5, 1.0));
-    v = cross((m[0].xyz - (m[3].xyz * (at_4.x / at_4.w))), (m[1].xyz - (m[3].xyz * (at_4.y / at_4.w))));
+    vec4 at_5 = (_e10 * vec4(world_5, 1.0));
+    v = cross((m[0].xyz - (m[3].xyz * (at_5.x / at_5.w))), (m[1].xyz - (m[3].xyz * (at_5.y / at_5.w))));
     vec3 _e34 = v;
     float _e36 = v.y;
     v = (_e34 * ((_e36 > 0.0) ? 1.0 : -1.0));
@@ -1739,28 +2167,28 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
         {
             int _e66 = i_7;
             Lamp lamp_1 = _group_0_binding_0_vs.lamps[_e66];
-            float high = (lamp_1.at.y - world_5.y);
-            if ((high <= 0.0)) {
+            float high_1 = (lamp_1.at.y - world_5.y);
+            if ((high_1 <= 0.0)) {
                 continue;
             }
             vec2 to_2 = (world_5.xz - lamp_1.at.xz);
             float along_1 = dot(to_2, near);
             float _e81 = v.y;
-            float far_1 = ((along_1 * _e81) / (high * level_1));
-            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_1 * 2.6))) + (sin(((along_1 * 51.0) + (time_1 * 3.7))) * 0.5)) * 0.035));
-            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_1 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
+            float far_1 = ((along_1 * _e81) / (high_1 * level_1));
+            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_3 * 2.6))) + (sin(((along_1 * 51.0) + (time_3 * 3.7))) * 0.5)) * 0.035));
+            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_3 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
             float most = max(lamp_1.color.x, max(lamp_1.color.y, lamp_1.color.z));
-            vec3 _e135 = sum_3;
-            sum_3 = (_e135 + ((((((lamp_1.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_1)) * (1.0 - smoothstep(0.55, 1.25, far_1))));
+            vec3 _e135 = sum_4;
+            sum_4 = (_e135 + ((((((lamp_1.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_1)) * (1.0 - smoothstep(0.55, 1.25, far_1))));
         }
     }
-    vec3 _e168 = sum_3;
+    vec3 _e168 = sum_4;
     return _e168;
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -2108,64 +2536,167 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_4 = (ground + vec2(off));
-    vec2 home = floor((at_4 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d_1 = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d_1.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d_1.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_fs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_4 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_3 = (deep / steep);
     bool loop_init_2 = true;
     while(true) {
         if (!loop_init_2) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init_2 = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_3 = true;
+            while(true) {
+                if (!loop_init_3) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_3 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_3 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_5 = (back ? (ground_2 - ((away * off_3) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_5, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_2 = (at_5 - _e68.xy);
+                    float far_2 = max(length(to_2), 0.001);
+                    float by = (far_2 - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_3)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_4 = true;
+                    while(true) {
+                        if (!loop_init_4) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_4 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_5);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way_3 = (back ? reflect((to_2 / vec2(far_2)), away) : (to_2 / vec2(far_2)));
+                    float bend = (by / 0.03);
+                    float dip = ((by + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way_3 * bend) * exp((-(bend) * bend))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
+vec3 mirrored_lamps(vec3 world_5, float time_3, float wide_2, float least) {
     vec3 v = vec3(0.0);
-    vec3 sum_3 = vec3(0.0);
+    vec3 sum_4 = vec3(0.0);
     int i_7 = 0;
     mat4x4 _e6 = _group_0_binding_0_fs.view_proj;
     mat4x4 m = transpose(_e6);
     mat4x4 _e10 = _group_0_binding_0_fs.view_proj;
-    vec4 at_5 = (_e10 * vec4(world_5, 1.0));
-    v = cross((m[0].xyz - (m[3].xyz * (at_5.x / at_5.w))), (m[1].xyz - (m[3].xyz * (at_5.y / at_5.w))));
+    vec4 at_6 = (_e10 * vec4(world_5, 1.0));
+    v = cross((m[0].xyz - (m[3].xyz * (at_6.x / at_6.w))), (m[1].xyz - (m[3].xyz * (at_6.y / at_6.w))));
     vec3 _e34 = v;
     float _e36 = v.y;
     v = (_e34 * ((_e36 > 0.0) ? 1.0 : -1.0));
@@ -2173,13 +2704,13 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
     float level_1 = max(length(_e43.xz), 0.0001);
     vec3 _e48 = v;
     vec2 near = (_e48.xz / vec2(level_1));
-    bool loop_init_3 = true;
+    bool loop_init_5 = true;
     while(true) {
-        if (!loop_init_3) {
+        if (!loop_init_5) {
             int _e166 = i_7;
             i_7 = (_e166 + 1);
         }
-        loop_init_3 = false;
+        loop_init_5 = false;
         int _e57 = i_7;
         float _e61 = _group_0_binding_0_fs.sun.w;
         if ((_e57 < int(_e61))) {
@@ -2189,28 +2720,28 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
         {
             int _e66 = i_7;
             Lamp lamp_3 = _group_0_binding_0_fs.lamps[_e66];
-            float high = (lamp_3.at.y - world_5.y);
-            if ((high <= 0.0)) {
+            float high_1 = (lamp_3.at.y - world_5.y);
+            if ((high_1 <= 0.0)) {
                 continue;
             }
-            vec2 to_2 = (world_5.xz - lamp_3.at.xz);
-            float along_1 = dot(to_2, near);
+            vec2 to_3 = (world_5.xz - lamp_3.at.xz);
+            float along_1 = dot(to_3, near);
             float _e81 = v.y;
-            float far_2 = ((along_1 * _e81) / (high * level_1));
-            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_1 * 2.6))) + (sin(((along_1 * 51.0) + (time_1 * 3.7))) * 0.5)) * 0.035));
-            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_1 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
+            float far_3 = ((along_1 * _e81) / (high_1 * level_1));
+            float side = (((to_3.x * near.y) - (to_3.y * near.x)) + ((sin(((along_1 * 23.0) - (time_3 * 2.6))) + (sin(((along_1 * 51.0) + (time_3 * 3.7))) * 0.5)) * 0.035));
+            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_3 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
             float most = max(lamp_3.color.x, max(lamp_3.color.y, lamp_3.color.z));
-            vec3 _e135 = sum_3;
-            sum_3 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_2)) * (1.0 - smoothstep(0.55, 1.25, far_2))));
+            vec3 _e135 = sum_4;
+            sum_4 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_3)) * (1.0 - smoothstep(0.55, 1.25, far_3))));
         }
     }
-    vec3 _e168 = sum_3;
+    vec3 _e168 = sum_4;
     return _e168;
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -2232,15 +2763,15 @@ Member join(Corner c_10, Spot s, float grow_1) {
 void main() {
     Member p_8 = Member(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
     bool front_5 = gl_FrontFacing;
-    Draw d_1 = _group_0_binding_1_fs;
+    Draw d_2 = _group_0_binding_1_fs;
     vec2 uv_1 = fract(p_8.uv);
     vec4 _e9 = textureLod(_group_1_binding_0_fs, vec2(uv_1), 0.0);
-    vec4 lit_2 = (_e9 * vec4((d_1.color.xyz * p_8.color), d_1.color.w));
+    vec4 lit_2 = (_e9 * vec4((d_2.color.xyz * p_8.color), d_2.color.w));
     if ((lit_2.w < 0.5)) {
         discard;
     }
     vec4 _e24 = textureLod(_group_2_binding_0_fs, vec2(uv_1), 0.0);
-    vec3 dark_2 = ((_e24.xyz * d_1.shade.xyz) * p_8.shade);
+    vec3 dark_2 = ((_e24.xyz * d_2.shade.xyz) * p_8.shade);
     vec3 _e35 = toon(p_8.normal, front_5, p_8.shift, dark_2, lit_2.xyz, 1.0);
     _fs2p_location0 = vec4(_e35, 1.0);
     return;
@@ -2433,15 +2964,31 @@ float cloud(vec2 p_14) {
     return mix(mix(_e10, _e15, k_4.x), mix(_e22, _e26, k_4.x), k_4.y);
 }
 
-vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d.y * (high - low)));
+}
+
+vec3 mirrored_lamps(vec3 world_5, float time_3, float wide_2, float least) {
     vec3 v = vec3(0.0);
-    vec3 sum_3 = vec3(0.0);
+    vec3 sum_4 = vec3(0.0);
     int i_7 = 0;
     mat4x4 _e6 = _group_0_binding_0_vs.view_proj;
     mat4x4 m = transpose(_e6);
     mat4x4 _e10 = _group_0_binding_0_vs.view_proj;
-    vec4 at_4 = (_e10 * vec4(world_5, 1.0));
-    v = cross((m[0].xyz - (m[3].xyz * (at_4.x / at_4.w))), (m[1].xyz - (m[3].xyz * (at_4.y / at_4.w))));
+    vec4 at_5 = (_e10 * vec4(world_5, 1.0));
+    v = cross((m[0].xyz - (m[3].xyz * (at_5.x / at_5.w))), (m[1].xyz - (m[3].xyz * (at_5.y / at_5.w))));
     vec3 _e34 = v;
     float _e36 = v.y;
     v = (_e34 * ((_e36 > 0.0) ? 1.0 : -1.0));
@@ -2465,28 +3012,28 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
         {
             int _e66 = i_7;
             Lamp lamp_1 = _group_0_binding_0_vs.lamps[_e66];
-            float high = (lamp_1.at.y - world_5.y);
-            if ((high <= 0.0)) {
+            float high_1 = (lamp_1.at.y - world_5.y);
+            if ((high_1 <= 0.0)) {
                 continue;
             }
             vec2 to_2 = (world_5.xz - lamp_1.at.xz);
             float along_1 = dot(to_2, near);
             float _e81 = v.y;
-            float far_1 = ((along_1 * _e81) / (high * level_1));
-            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_1 * 2.6))) + (sin(((along_1 * 51.0) + (time_1 * 3.7))) * 0.5)) * 0.035));
-            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_1 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
+            float far_1 = ((along_1 * _e81) / (high_1 * level_1));
+            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_3 * 2.6))) + (sin(((along_1 * 51.0) + (time_3 * 3.7))) * 0.5)) * 0.035));
+            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_3 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
             float most = max(lamp_1.color.x, max(lamp_1.color.y, lamp_1.color.z));
-            vec3 _e135 = sum_3;
-            sum_3 = (_e135 + ((((((lamp_1.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_1)) * (1.0 - smoothstep(0.55, 1.25, far_1))));
+            vec3 _e135 = sum_4;
+            sum_4 = (_e135 + ((((((lamp_1.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_1)) * (1.0 - smoothstep(0.55, 1.25, far_1))));
         }
     }
-    vec3 _e168 = sum_3;
+    vec3 _e168 = sum_4;
     return _e168;
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -2795,64 +3342,167 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_4 = (ground + vec2(off));
-    vec2 home = floor((at_4 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_fs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_4 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_3 = (deep / steep);
     bool loop_init_2 = true;
     while(true) {
         if (!loop_init_2) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init_2 = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_3 = true;
+            while(true) {
+                if (!loop_init_3) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_3 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_3 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_5 = (back ? (ground_2 - ((away * off_3) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_5, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_2 = (at_5 - _e68.xy);
+                    float far_2 = max(length(to_2), 0.001);
+                    float by = (far_2 - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_3)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_4 = true;
+                    while(true) {
+                        if (!loop_init_4) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_4 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_5);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way_3 = (back ? reflect((to_2 / vec2(far_2)), away) : (to_2 / vec2(far_2)));
+                    float bend = (by / 0.03);
+                    float dip = ((by + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way_3 * bend) * exp((-(bend) * bend))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
+vec3 mirrored_lamps(vec3 world_5, float time_3, float wide_2, float least) {
     vec3 v = vec3(0.0);
-    vec3 sum_3 = vec3(0.0);
+    vec3 sum_4 = vec3(0.0);
     int i_7 = 0;
     mat4x4 _e6 = _group_0_binding_0_fs.view_proj;
     mat4x4 m = transpose(_e6);
     mat4x4 _e10 = _group_0_binding_0_fs.view_proj;
-    vec4 at_5 = (_e10 * vec4(world_5, 1.0));
-    v = cross((m[0].xyz - (m[3].xyz * (at_5.x / at_5.w))), (m[1].xyz - (m[3].xyz * (at_5.y / at_5.w))));
+    vec4 at_6 = (_e10 * vec4(world_5, 1.0));
+    v = cross((m[0].xyz - (m[3].xyz * (at_6.x / at_6.w))), (m[1].xyz - (m[3].xyz * (at_6.y / at_6.w))));
     vec3 _e34 = v;
     float _e36 = v.y;
     v = (_e34 * ((_e36 > 0.0) ? 1.0 : -1.0));
@@ -2860,13 +3510,13 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
     float level_1 = max(length(_e43.xz), 0.0001);
     vec3 _e48 = v;
     vec2 near = (_e48.xz / vec2(level_1));
-    bool loop_init_3 = true;
+    bool loop_init_5 = true;
     while(true) {
-        if (!loop_init_3) {
+        if (!loop_init_5) {
             int _e166 = i_7;
             i_7 = (_e166 + 1);
         }
-        loop_init_3 = false;
+        loop_init_5 = false;
         int _e57 = i_7;
         float _e61 = _group_0_binding_0_fs.sun.w;
         if ((_e57 < int(_e61))) {
@@ -2876,28 +3526,28 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
         {
             int _e66 = i_7;
             Lamp lamp_3 = _group_0_binding_0_fs.lamps[_e66];
-            float high = (lamp_3.at.y - world_5.y);
-            if ((high <= 0.0)) {
+            float high_1 = (lamp_3.at.y - world_5.y);
+            if ((high_1 <= 0.0)) {
                 continue;
             }
-            vec2 to_2 = (world_5.xz - lamp_3.at.xz);
-            float along_1 = dot(to_2, near);
+            vec2 to_3 = (world_5.xz - lamp_3.at.xz);
+            float along_1 = dot(to_3, near);
             float _e81 = v.y;
-            float far_2 = ((along_1 * _e81) / (high * level_1));
-            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_1 * 2.6))) + (sin(((along_1 * 51.0) + (time_1 * 3.7))) * 0.5)) * 0.035));
-            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_1 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
+            float far_3 = ((along_1 * _e81) / (high_1 * level_1));
+            float side = (((to_3.x * near.y) - (to_3.y * near.x)) + ((sin(((along_1 * 23.0) - (time_3 * 2.6))) + (sin(((along_1 * 51.0) + (time_3 * 3.7))) * 0.5)) * 0.035));
+            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_3 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
             float most = max(lamp_3.color.x, max(lamp_3.color.y, lamp_3.color.z));
-            vec3 _e135 = sum_3;
-            sum_3 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_2)) * (1.0 - smoothstep(0.55, 1.25, far_2))));
+            vec3 _e135 = sum_4;
+            sum_4 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_3)) * (1.0 - smoothstep(0.55, 1.25, far_3))));
         }
     }
-    vec3 _e168 = sum_3;
+    vec3 _e168 = sum_4;
     return _e168;
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -3274,64 +3924,167 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_4 = (ground + vec2(off));
-    vec2 home = floor((at_4 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d_1 = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d_1.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d_1.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_fs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_4 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_3 = (deep / steep);
     bool loop_init_2 = true;
     while(true) {
         if (!loop_init_2) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init_2 = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_3 = true;
+            while(true) {
+                if (!loop_init_3) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_3 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_3 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_5 = (back ? (ground_2 - ((away * off_3) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_5, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_2 = (at_5 - _e68.xy);
+                    float far_2 = max(length(to_2), 0.001);
+                    float by = (far_2 - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_3)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_4 = true;
+                    while(true) {
+                        if (!loop_init_4) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_4 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_5);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way_3 = (back ? reflect((to_2 / vec2(far_2)), away) : (to_2 / vec2(far_2)));
+                    float bend = (by / 0.03);
+                    float dip = ((by + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way_3 * bend) * exp((-(bend) * bend))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
+vec3 mirrored_lamps(vec3 world_5, float time_3, float wide_2, float least) {
     vec3 v = vec3(0.0);
-    vec3 sum_3 = vec3(0.0);
+    vec3 sum_4 = vec3(0.0);
     int i_7 = 0;
     mat4x4 _e6 = _group_0_binding_0_fs.view_proj;
     mat4x4 m = transpose(_e6);
     mat4x4 _e10 = _group_0_binding_0_fs.view_proj;
-    vec4 at_5 = (_e10 * vec4(world_5, 1.0));
-    v = cross((m[0].xyz - (m[3].xyz * (at_5.x / at_5.w))), (m[1].xyz - (m[3].xyz * (at_5.y / at_5.w))));
+    vec4 at_6 = (_e10 * vec4(world_5, 1.0));
+    v = cross((m[0].xyz - (m[3].xyz * (at_6.x / at_6.w))), (m[1].xyz - (m[3].xyz * (at_6.y / at_6.w))));
     vec3 _e34 = v;
     float _e36 = v.y;
     v = (_e34 * ((_e36 > 0.0) ? 1.0 : -1.0));
@@ -3339,13 +4092,13 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
     float level_1 = max(length(_e43.xz), 0.0001);
     vec3 _e48 = v;
     vec2 near = (_e48.xz / vec2(level_1));
-    bool loop_init_3 = true;
+    bool loop_init_5 = true;
     while(true) {
-        if (!loop_init_3) {
+        if (!loop_init_5) {
             int _e166 = i_7;
             i_7 = (_e166 + 1);
         }
-        loop_init_3 = false;
+        loop_init_5 = false;
         int _e57 = i_7;
         float _e61 = _group_0_binding_0_fs.sun.w;
         if ((_e57 < int(_e61))) {
@@ -3355,22 +4108,22 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
         {
             int _e66 = i_7;
             Lamp lamp_3 = _group_0_binding_0_fs.lamps[_e66];
-            float high = (lamp_3.at.y - world_5.y);
-            if ((high <= 0.0)) {
+            float high_1 = (lamp_3.at.y - world_5.y);
+            if ((high_1 <= 0.0)) {
                 continue;
             }
-            vec2 to_2 = (world_5.xz - lamp_3.at.xz);
-            float along_1 = dot(to_2, near);
+            vec2 to_3 = (world_5.xz - lamp_3.at.xz);
+            float along_1 = dot(to_3, near);
             float _e81 = v.y;
-            float far_2 = ((along_1 * _e81) / (high * level_1));
-            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_1 * 2.6))) + (sin(((along_1 * 51.0) + (time_1 * 3.7))) * 0.5)) * 0.035));
-            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_1 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
+            float far_3 = ((along_1 * _e81) / (high_1 * level_1));
+            float side = (((to_3.x * near.y) - (to_3.y * near.x)) + ((sin(((along_1 * 23.0) - (time_3 * 2.6))) + (sin(((along_1 * 51.0) + (time_3 * 3.7))) * 0.5)) * 0.035));
+            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_3 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
             float most = max(lamp_3.color.x, max(lamp_3.color.y, lamp_3.color.z));
-            vec3 _e135 = sum_3;
-            sum_3 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_2)) * (1.0 - smoothstep(0.55, 1.25, far_2))));
+            vec3 _e135 = sum_4;
+            sum_4 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_3)) * (1.0 - smoothstep(0.55, 1.25, far_3))));
         }
     }
-    vec3 _e168 = sum_3;
+    vec3 _e168 = sum_4;
     return _e168;
 }
 
@@ -3379,8 +4132,8 @@ vec4 reflected(vec3 world_6, vec2 off_1) {
     mat4x4 m_1 = _group_0_binding_0_fs.view_proj;
     float _e9 = _group_0_binding_0_fs.mirror.x;
     float higher = (world_6.y - _e9);
-    vec4 p_16 = (m_1 * vec4((world_6.x + off_1.x), (world_6.y - (higher * 2.0)), (world_6.z + off_1.y), 1.0));
-    vec2 uv_1 = (((p_16.xy / vec2(p_16.w)) * 0.5) + vec2(0.5));
+    vec4 p_17 = (m_1 * vec4((world_6.x + off_1.x), (world_6.y - (higher * 2.0)), (world_6.z + off_1.y), 1.0));
+    vec2 uv_1 = (((p_17.xy / vec2(p_17.w)) * 0.5) + vec2(0.5));
     vec4 c_12 = textureLod(_group_3_binding_0_fs, vec2(uv_1), 0.0);
     if (!((abs(higher) < 0.1))) {
         local_10 = (((abs(m_1[0].w) + abs(m_1[1].w)) + abs(m_1[2].w)) < 1e-6);
@@ -3393,9 +4146,9 @@ vec4 reflected(vec3 world_6, vec2 off_1) {
     return vec4(min(c_12.xyz, vec3(1.6)), ((fits * inside) * smoothstep(-0.14, -0.05, ((c_12.w - 32.0) - higher))));
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -3784,64 +4537,167 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_4 = (ground + vec2(off));
-    vec2 home = floor((at_4 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d_1 = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d_1.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d_1.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_fs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_4 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_3 = (deep / steep);
     bool loop_init_2 = true;
     while(true) {
         if (!loop_init_2) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init_2 = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_3 = true;
+            while(true) {
+                if (!loop_init_3) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_3 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_3 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_5 = (back ? (ground_2 - ((away * off_3) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_5, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_2 = (at_5 - _e68.xy);
+                    float far_2 = max(length(to_2), 0.001);
+                    float by = (far_2 - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_3)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_4 = true;
+                    while(true) {
+                        if (!loop_init_4) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_4 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_5);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way_3 = (back ? reflect((to_2 / vec2(far_2)), away) : (to_2 / vec2(far_2)));
+                    float bend = (by / 0.03);
+                    float dip = ((by + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way_3 * bend) * exp((-(bend) * bend))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
+vec3 mirrored_lamps(vec3 world_5, float time_3, float wide_2, float least) {
     vec3 v = vec3(0.0);
-    vec3 sum_3 = vec3(0.0);
+    vec3 sum_4 = vec3(0.0);
     int i_7 = 0;
     mat4x4 _e6 = _group_0_binding_0_fs.view_proj;
     mat4x4 m = transpose(_e6);
     mat4x4 _e10 = _group_0_binding_0_fs.view_proj;
-    vec4 at_5 = (_e10 * vec4(world_5, 1.0));
-    v = cross((m[0].xyz - (m[3].xyz * (at_5.x / at_5.w))), (m[1].xyz - (m[3].xyz * (at_5.y / at_5.w))));
+    vec4 at_6 = (_e10 * vec4(world_5, 1.0));
+    v = cross((m[0].xyz - (m[3].xyz * (at_6.x / at_6.w))), (m[1].xyz - (m[3].xyz * (at_6.y / at_6.w))));
     vec3 _e34 = v;
     float _e36 = v.y;
     v = (_e34 * ((_e36 > 0.0) ? 1.0 : -1.0));
@@ -3849,13 +4705,13 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
     float level_1 = max(length(_e43.xz), 0.0001);
     vec3 _e48 = v;
     vec2 near = (_e48.xz / vec2(level_1));
-    bool loop_init_3 = true;
+    bool loop_init_5 = true;
     while(true) {
-        if (!loop_init_3) {
+        if (!loop_init_5) {
             int _e166 = i_7;
             i_7 = (_e166 + 1);
         }
-        loop_init_3 = false;
+        loop_init_5 = false;
         int _e57 = i_7;
         float _e61 = _group_0_binding_0_fs.sun.w;
         if ((_e57 < int(_e61))) {
@@ -3865,22 +4721,22 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
         {
             int _e66 = i_7;
             Lamp lamp_3 = _group_0_binding_0_fs.lamps[_e66];
-            float high = (lamp_3.at.y - world_5.y);
-            if ((high <= 0.0)) {
+            float high_1 = (lamp_3.at.y - world_5.y);
+            if ((high_1 <= 0.0)) {
                 continue;
             }
-            vec2 to_2 = (world_5.xz - lamp_3.at.xz);
-            float along_1 = dot(to_2, near);
+            vec2 to_3 = (world_5.xz - lamp_3.at.xz);
+            float along_1 = dot(to_3, near);
             float _e81 = v.y;
-            float far_2 = ((along_1 * _e81) / (high * level_1));
-            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_1 * 2.6))) + (sin(((along_1 * 51.0) + (time_1 * 3.7))) * 0.5)) * 0.035));
-            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_1 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
+            float far_3 = ((along_1 * _e81) / (high_1 * level_1));
+            float side = (((to_3.x * near.y) - (to_3.y * near.x)) + ((sin(((along_1 * 23.0) - (time_3 * 2.6))) + (sin(((along_1 * 51.0) + (time_3 * 3.7))) * 0.5)) * 0.035));
+            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_3 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
             float most = max(lamp_3.color.x, max(lamp_3.color.y, lamp_3.color.z));
-            vec3 _e135 = sum_3;
-            sum_3 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_2)) * (1.0 - smoothstep(0.55, 1.25, far_2))));
+            vec3 _e135 = sum_4;
+            sum_4 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_3)) * (1.0 - smoothstep(0.55, 1.25, far_3))));
         }
     }
-    vec3 _e168 = sum_3;
+    vec3 _e168 = sum_4;
     return _e168;
 }
 
@@ -3889,8 +4745,8 @@ vec4 reflected(vec3 world_6, vec2 off_1) {
     mat4x4 m_1 = _group_0_binding_0_fs.view_proj;
     float _e9 = _group_0_binding_0_fs.mirror.x;
     float higher = (world_6.y - _e9);
-    vec4 p_16 = (m_1 * vec4((world_6.x + off_1.x), (world_6.y - (higher * 2.0)), (world_6.z + off_1.y), 1.0));
-    vec2 uv_1 = (((p_16.xy / vec2(p_16.w)) * 0.5) + vec2(0.5));
+    vec4 p_17 = (m_1 * vec4((world_6.x + off_1.x), (world_6.y - (higher * 2.0)), (world_6.z + off_1.y), 1.0));
+    vec2 uv_1 = (((p_17.xy / vec2(p_17.w)) * 0.5) + vec2(0.5));
     vec4 c_12 = textureLod(_group_3_binding_0_fs, vec2(uv_1), 0.0);
     if (!((abs(higher) < 0.1))) {
         local_10 = (((abs(m_1[0].w) + abs(m_1[1].w)) + abs(m_1[2].w)) < 1e-6);
@@ -3903,9 +4759,9 @@ vec4 reflected(vec3 world_6, vec2 off_1) {
     return vec4(min(c_12.xyz, vec3(1.6)), ((fits * inside) * smoothstep(-0.14, -0.05, ((c_12.w - 32.0) - higher))));
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -4111,58 +4967,161 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_4 = (ground + vec2(off));
-    vec2 home = floor((at_4 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_fs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_4 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_2 = (deep / steep);
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_1 = true;
+            while(true) {
+                if (!loop_init_1) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_1 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_2 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_5 = (back ? (ground_2 - ((away * off_2) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_5, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_1 = (at_5 - _e68.xy);
+                    float far = max(length(to_1), 0.001);
+                    float by = (far - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_2)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_2 = true;
+                    while(true) {
+                        if (!loop_init_2) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_2 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_5);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way = (back ? reflect((to_1 / vec2(far)), away) : (to_1 / vec2(far)));
+                    float bend = (by / 0.03);
+                    float dip = ((by + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way * bend) * exp((-(bend) * bend))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -4178,27 +5137,27 @@ void main() {
     vec3 color_1 = _e4.xyz;
     vec4 _e10 = textureLod(_group_3_binding_0_fs, vec2(p_6.light), 0.0);
     vec3 baked_1 = _e10.xyz;
-    float far = (1.0 / p_6.at.w);
+    float far_1 = (1.0 / p_6.at.w);
     float _e19 = cloud((p_6.uv * 1.7));
     float _e25 = cloud((p_6.uv * 4.1));
     float _e32 = cloud((p_6.uv * 11.0));
-    float depth = (((_e19 * 0.6) + (_e25 * 0.27)) + (_e32 * 0.13));
-    float puddle = smoothstep(0.53, 0.58, depth);
+    float depth_1 = (((_e19 * 0.6) + (_e25 * 0.27)) + (_e32 * 0.13));
+    float puddle = smoothstep(0.53, 0.58, depth_1);
     float _e42 = cloud((p_6.uv * 23.0));
     float ripple = ((_e42 - 0.5) * 0.004);
     float _e52 = _group_0_binding_1_fs.glow.x;
     float _e60 = _group_0_binding_1_fs.glow.y;
-    vec2 at_5 = vec2(((p_6.at.x * _e52) + ripple), (1.0 - (p_6.at.y * _e60)));
+    vec2 at_6 = vec2(((p_6.at.x * _e52) + ripple), (1.0 - (p_6.at.y * _e60)));
     float smear = mix(0.05, 0.0015, puddle);
     float _e71 = spot(floor(p_6.at.xy));
     float shake = (_e71 - 0.5);
-    bool loop_init_1 = true;
+    bool loop_init_3 = true;
     while(true) {
-        if (!loop_init_1) {
+        if (!loop_init_3) {
             int _e104 = k;
             k = (_e104 + 1);
         }
-        loop_init_1 = false;
+        loop_init_3 = false;
         int _e79 = k;
         if ((_e79 < 10)) {
         } else {
@@ -4207,7 +5166,7 @@ void main() {
         {
             vec3 _e82 = seen;
             int _e85 = k;
-            vec4 _e97 = textureLod(_group_2_binding_0_fs, vec2((at_5 + vec2(0.0, ((((float(_e85) - 4.5) + shake) * smear) * 0.6)))), 0.0);
+            vec4 _e97 = textureLod(_group_2_binding_0_fs, vec2((at_6 + vec2(0.0, ((((float(_e85) - 4.5) + shake) * smear) * 0.6)))), 0.0);
             seen = (_e82 + min(_e97.xyz, vec3(2.0)));
         }
     }
@@ -4216,16 +5175,16 @@ void main() {
     float _e113 = _group_0_binding_1_fs.shade.x;
     float _e117 = _group_0_binding_1_fs.shade.x;
     float _e121 = _group_0_binding_1_fs.shade.x;
-    float down = (_e113 / sqrt(((_e117 * _e121) + (far * far))));
+    float down = (_e113 / sqrt(((_e117 * _e121) + (far_1 * far_1))));
     float _e142 = _group_0_binding_1_fs.glow.z;
     float shine = (((0.02 + (0.98 * pow((1.0 - down), 5.0))) * mix(0.3, 1.0, puddle)) * _e142);
     vec4 _e146 = _group_0_binding_1_fs.color;
     float _e154 = _group_0_binding_1_fs.toon.w;
-    vec3 dry_1 = (((((color_1 * _e146.xyz) * baked_1) * baked_1) * _e154) * mix(1.0, 0.4, puddle));
+    vec3 dry_2 = (((((color_1 * _e146.xyz) * baked_1) * baked_1) * _e154) * mix(1.0, 0.4, puddle));
     vec3 _e160 = seen;
     vec4 _e164 = _group_0_binding_1_fs.edge;
     float _e169 = _group_0_binding_1_fs.edge.w;
-    _fs2p_location0 = vec4(mix(mix(dry_1, _e160, shine), _e164.xyz, (1.0 - exp((-(_e169) * far)))), 1.0);
+    _fs2p_location0 = vec4(mix(mix(dry_2, _e160, shine), _e164.xyz, (1.0 - exp((-(_e169) * far_1)))), 1.0);
     return;
 }
 
@@ -4366,58 +5325,161 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_4 = (ground + vec2(off));
-    vec2 home = floor((at_4 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_fs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_4 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_2 = (deep / steep);
     bool loop_init = true;
     while(true) {
         if (!loop_init) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_1 = true;
+            while(true) {
+                if (!loop_init_1) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_1 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_2 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_5 = (back ? (ground_2 - ((away * off_2) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_5, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_1 = (at_5 - _e68.xy);
+                    float far = max(length(to_1), 0.001);
+                    float by = (far - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_2)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_2 = true;
+                    while(true) {
+                        if (!loop_init_2) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_2 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_5);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way = (back ? reflect((to_1 / vec2(far)), away) : (to_1 / vec2(far)));
+                    float bend = (by / 0.03);
+                    float dip = ((by + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way * bend) * exp((-(bend) * bend))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -4427,8 +5489,8 @@ vec3 linear(uint c_9) {
 
 void main() {
     Point p_3 = Point(gl_FragCoord, _vs2fs_location0, _vs2fs_location1, _vs2fs_location2, _vs2fs_location3, _vs2fs_location4);
-    float far = (length((p_3.uv - vec2(0.5))) * 2.0);
-    float k_6 = max((1.0 - (far * far)), 0.0);
+    float far_1 = (length((p_3.uv - vec2(0.5))) * 2.0);
+    float k_6 = max((1.0 - (far_1 * far_1)), 0.0);
     vec4 _e15 = _group_0_binding_1_fs.color;
     float _e20 = _group_0_binding_1_fs.color.w;
     _fs2p_location0 = vec4(_e15.xyz, min((_e20 * ((k_6 * k_6) + (0.3 * pow(k_6, 10.0)))), 1.0));
@@ -4625,9 +5687,9 @@ float sunshine(vec3 world, vec3 n, vec2 pixel_1) {
             float _e24 = reach_in(wide_3);
             uint _e27 = i_3;
             mat4x4 _e29 = _group_0_binding_4_fs.views[_e27];
-            vec3 at_4 = (_e29 * vec4((world + (((n * wide_3) * 1.5) * max(_e24, 1.0))), 1.0)).xyz;
-            if (!((max(abs(at_4.x), abs(at_4.y)) > 0.99))) {
-                local_2 = (at_4.z >= 1.0);
+            vec3 at_5 = (_e29 * vec4((world + (((n * wide_3) * 1.5) * max(_e24, 1.0))), 1.0)).xyz;
+            if (!((max(abs(at_5.x), abs(at_5.y)) > 0.99))) {
+                local_2 = (at_5.z >= 1.0);
             } else {
                 local_2 = true;
             }
@@ -4636,7 +5698,7 @@ float sunshine(vec3 world, vec3 n, vec2 pixel_1) {
                 continue;
             }
             uint _e56 = i_3;
-            float _e57 = open_in(_e56, at_4, _e24, pixel_1);
+            float _e57 = open_in(_e56, at_5, _e24, pixel_1);
             return _e57;
         }
     }
@@ -4662,21 +5724,21 @@ float lamp_left(int lamp, vec3 world_1, vec3 n_1, vec2 pixel_2) {
     float _e34 = reach_in(wide_4);
     mat4x4 _e38 = _group_0_binding_4_fs.views[i_11];
     vec4 seen_1 = (_e38 * vec4((world_1 + (((n_1 * wide_4) * 1.5) * max(_e34, 1.0))), 1.0));
-    vec3 at_5 = (seen_1.xyz / vec3(seen_1.w));
+    vec3 at_6 = (seen_1.xyz / vec3(seen_1.w));
     if (!((seen_1.w <= 0.0))) {
-        local_3 = (max(abs(at_5.x), abs(at_5.y)) > 0.99);
+        local_3 = (max(abs(at_6.x), abs(at_6.y)) > 0.99);
     } else {
         local_3 = true;
     }
     bool _e67 = local_3;
     if (!(_e67)) {
-        local_4 = (at_5.z <= 0.0);
+        local_4 = (at_6.z <= 0.0);
     } else {
         local_4 = true;
     }
     bool _e75 = local_4;
     if (!(_e75)) {
-        local_5 = (at_5.z >= 1.0);
+        local_5 = (at_6.z >= 1.0);
     } else {
         local_5 = true;
     }
@@ -4684,8 +5746,8 @@ float lamp_left(int lamp, vec3 world_1, vec3 n_1, vec2 pixel_2) {
     if (_e83) {
         return 1.0;
     }
-    float _e96 = open_in(i_11, at_5, _e34, pixel_2);
-    return (1.0 - ((dark_1 * (1.0 - smoothstep(0.8, 0.99, max(abs(at_5.x), abs(at_5.y))))) * (1.0 - _e96)));
+    float _e96 = open_in(i_11, at_6, _e34, pixel_2);
+    return (1.0 - ((dark_1 * (1.0 - smoothstep(0.8, 0.99, max(abs(at_6.x), abs(at_6.y))))) * (1.0 - _e96)));
 }
 
 float sun_left(float open) {
@@ -4919,64 +5981,167 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_6 = (ground + vec2(off));
-    vec2 home = floor((at_6 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_14 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d_1 = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_14);
+    float _e21 = spot((i_14 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_14 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_14 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d_1.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d_1.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_fs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_6 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_3 = (deep / steep);
     bool loop_init_5 = true;
     while(true) {
         if (!loop_init_5) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init_5 = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_6 = true;
+            while(true) {
+                if (!loop_init_6) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_6 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_3 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_7 = (back ? (ground_2 - ((away * off_3) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_7, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_2 = (at_7 - _e68.xy);
+                    float far_2 = max(length(to_2), 0.001);
+                    float by_2 = (far_2 - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by_2) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_3)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_7 = true;
+                    while(true) {
+                        if (!loop_init_7) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_7 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_7);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way_3 = (back ? reflect((to_2 / vec2(far_2)), away) : (to_2 / vec2(far_2)));
+                    float bend = (by_2 / 0.03);
+                    float dip = ((by_2 + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way_3 * bend) * exp((-(bend) * bend))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by_2))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
+vec3 mirrored_lamps(vec3 world_5, float time_3, float wide_2, float least) {
     vec3 v = vec3(0.0);
-    vec3 sum_3 = vec3(0.0);
+    vec3 sum_4 = vec3(0.0);
     int i_7 = 0;
     mat4x4 _e6 = _group_0_binding_0_fs.view_proj;
     mat4x4 m = transpose(_e6);
     mat4x4 _e10 = _group_0_binding_0_fs.view_proj;
-    vec4 at_7 = (_e10 * vec4(world_5, 1.0));
-    v = cross((m[0].xyz - (m[3].xyz * (at_7.x / at_7.w))), (m[1].xyz - (m[3].xyz * (at_7.y / at_7.w))));
+    vec4 at_8 = (_e10 * vec4(world_5, 1.0));
+    v = cross((m[0].xyz - (m[3].xyz * (at_8.x / at_8.w))), (m[1].xyz - (m[3].xyz * (at_8.y / at_8.w))));
     vec3 _e34 = v;
     float _e36 = v.y;
     v = (_e34 * ((_e36 > 0.0) ? 1.0 : -1.0));
@@ -4984,13 +6149,13 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
     float level_1 = max(length(_e43.xz), 0.0001);
     vec3 _e48 = v;
     vec2 near = (_e48.xz / vec2(level_1));
-    bool loop_init_6 = true;
+    bool loop_init_8 = true;
     while(true) {
-        if (!loop_init_6) {
+        if (!loop_init_8) {
             int _e166 = i_7;
             i_7 = (_e166 + 1);
         }
-        loop_init_6 = false;
+        loop_init_8 = false;
         int _e57 = i_7;
         float _e61 = _group_0_binding_0_fs.sun.w;
         if ((_e57 < int(_e61))) {
@@ -5000,42 +6165,42 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
         {
             int _e66 = i_7;
             Lamp lamp_3 = _group_0_binding_0_fs.lamps[_e66];
-            float high = (lamp_3.at.y - world_5.y);
-            if ((high <= 0.0)) {
+            float high_1 = (lamp_3.at.y - world_5.y);
+            if ((high_1 <= 0.0)) {
                 continue;
             }
-            vec2 to_2 = (world_5.xz - lamp_3.at.xz);
-            float along_1 = dot(to_2, near);
+            vec2 to_3 = (world_5.xz - lamp_3.at.xz);
+            float along_1 = dot(to_3, near);
             float _e81 = v.y;
-            float far_2 = ((along_1 * _e81) / (high * level_1));
-            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_1 * 2.6))) + (sin(((along_1 * 51.0) + (time_1 * 3.7))) * 0.5)) * 0.035));
-            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_1 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
+            float far_3 = ((along_1 * _e81) / (high_1 * level_1));
+            float side = (((to_3.x * near.y) - (to_3.y * near.x)) + ((sin(((along_1 * 23.0) - (time_3 * 2.6))) + (sin(((along_1 * 51.0) + (time_3 * 3.7))) * 0.5)) * 0.035));
+            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_3 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
             float most = max(lamp_3.color.x, max(lamp_3.color.y, lamp_3.color.z));
-            vec3 _e135 = sum_3;
-            sum_3 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_2)) * (1.0 - smoothstep(0.55, 1.25, far_2))));
+            vec3 _e135 = sum_4;
+            sum_4 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_3)) * (1.0 - smoothstep(0.55, 1.25, far_3))));
         }
     }
-    vec3 _e168 = sum_3;
+    vec3 _e168 = sum_4;
     return _e168;
 }
 
-float way_to(int i_8, int part, int x, int y) {
-    int n_7 = (((part * 676) + (min(max(y, 0), 25) * 26)) + min(max(x, 0), 25));
+float way_to(int i_8, int part_1, int x, int y) {
+    int n_7 = (((part_1 * 676) + (min(max(y, 0), 25) * 26)) + min(max(x, 0), 25));
     int k_6 = (n_7 / 3);
     vec4 row_1 = _group_0_binding_4_fs.ways[((i_8 * 113) + (k_6 / 4))];
     return float(((uint(row_1[(k_6 - 4 * (k_6 / 4))]) >> uint(((n_7 - 3 * (n_7 / 3)) * 8))) & 255u));
 }
 
-vec3 way_at(int i_9, int part_1, vec2 to, float front_11) {
+vec3 way_at(int i_9, int part_2, vec2 to, float front_11) {
     bool local_11 = false;
     bool local_12 = false;
-    vec3 sum_4 = vec3(0.0);
+    vec3 sum_5 = vec3(0.0);
     int y_1 = 0;
     vec3 row = vec3(0.0);
-    vec2 at_8 = ((to / vec2(0.1)) + vec2(12.5));
-    ivec2 c_12 = ivec2(floor((at_8 + vec2(0.5))));
-    vec2 f_1 = (at_8 - vec2(c_12));
-    float _e19 = way_to(i_9, part_1, c_12.x, c_12.y);
+    vec2 at_9 = ((to / vec2(0.1)) + vec2(12.5));
+    ivec2 c_12 = ivec2(floor((at_9 + vec2(0.5))));
+    vec2 f_2 = (at_9 - vec2(c_12));
+    float _e19 = way_to(i_9, part_2, c_12.x, c_12.y);
     float ahead = ((_e19 / 160.0) - front_11);
     if (!((_e19 > 254.0))) {
         local_11 = (ahead > 0.25);
@@ -5052,17 +6217,17 @@ vec3 way_at(int i_9, int part_1, vec2 to, float front_11) {
     if (_e38) {
         return vec3(-1.0, 0.0, 0.0);
     }
-    vec3 wx = vec3(((0.5 * (0.5 - f_1.x)) * (0.5 - f_1.x)), (0.75 - (f_1.x * f_1.x)), ((0.5 * (0.5 + f_1.x)) * (0.5 + f_1.x)));
-    vec3 wy = vec3(((0.5 * (0.5 - f_1.y)) * (0.5 - f_1.y)), (0.75 - (f_1.y * f_1.y)), ((0.5 * (0.5 + f_1.y)) * (0.5 + f_1.y)));
-    vec3 dx = vec3((f_1.x - 0.5), (-2.0 * f_1.x), (f_1.x + 0.5));
-    vec3 dy = vec3((f_1.y - 0.5), (-2.0 * f_1.y), (f_1.y + 0.5));
-    bool loop_init_7 = true;
+    vec3 wx = vec3(((0.5 * (0.5 - f_2.x)) * (0.5 - f_2.x)), (0.75 - (f_2.x * f_2.x)), ((0.5 * (0.5 + f_2.x)) * (0.5 + f_2.x)));
+    vec3 wy = vec3(((0.5 * (0.5 - f_2.y)) * (0.5 - f_2.y)), (0.75 - (f_2.y * f_2.y)), ((0.5 * (0.5 + f_2.y)) * (0.5 + f_2.y)));
+    vec3 dx = vec3((f_2.x - 0.5), (-2.0 * f_2.x), (f_2.x + 0.5));
+    vec3 dy = vec3((f_2.y - 0.5), (-2.0 * f_2.y), (f_2.y + 0.5));
+    bool loop_init_9 = true;
     while(true) {
-        if (!loop_init_7) {
+        if (!loop_init_9) {
             int _e170 = y_1;
             y_1 = (_e170 + 1);
         }
-        loop_init_7 = false;
+        loop_init_9 = false;
         int _e116 = y_1;
         if ((_e116 < 3)) {
         } else {
@@ -5070,46 +6235,46 @@ vec3 way_at(int i_9, int part_1, vec2 to, float front_11) {
         }
         {
             int _e123 = y_1;
-            float _e127 = way_to(i_9, part_1, (c_12.x - 1), ((c_12.y + _e123) - 1));
+            float _e127 = way_to(i_9, part_2, (c_12.x - 1), ((c_12.y + _e123) - 1));
             int _e130 = y_1;
-            float _e134 = way_to(i_9, part_1, c_12.x, ((c_12.y + _e130) - 1));
+            float _e134 = way_to(i_9, part_2, c_12.x, ((c_12.y + _e130) - 1));
             int _e139 = y_1;
-            float _e143 = way_to(i_9, part_1, (c_12.x + 1), ((c_12.y + _e139) - 1));
+            float _e143 = way_to(i_9, part_2, (c_12.x + 1), ((c_12.y + _e139) - 1));
             row = vec3(_e127, _e134, _e143);
             vec3 _e146 = row;
             vec3 _e148 = row;
             row = mix(_e146, vec3(_e19), greaterThan(_e148, vec3(254.0)));
             vec3 _e153 = row;
             float along_2 = dot(_e153, wx);
-            vec3 _e155 = sum_4;
+            vec3 _e155 = sum_5;
             int _e156 = y_1;
             vec3 _e159 = row;
             int _e161 = y_1;
             int _e164 = y_1;
-            sum_4 = (_e155 + vec3((along_2 * wy[_e156]), (dot(_e159, dx) * wy[_e161]), (along_2 * dy[_e164])));
+            sum_5 = (_e155 + vec3((along_2 * wy[_e156]), (dot(_e159, dx) * wy[_e161]), (along_2 * dy[_e164])));
         }
     }
-    float _e173 = sum_4.x;
-    vec3 _e176 = sum_4;
+    float _e173 = sum_5.x;
+    vec3 _e176 = sum_5;
     return vec3((_e173 / 160.0), (_e176.yz / vec2(16.0)));
 }
 
-vec3 waded(vec3 world_7, float time_2, float pixel_4) {
-    vec3 sum_5 = vec3(0.0);
+vec3 waded(vec3 world_7, float time_4, float pixel_5) {
+    vec3 sum_6 = vec3(0.0);
     int i_10 = 0;
     bool local_13 = false;
     bool local_14 = false;
-    int part_2 = 0;
+    int part_3 = 0;
     int k_3 = 0;
     float _e9 = _group_0_binding_4_fs.look.w;
     int count = int(_e9);
-    bool loop_init_8 = true;
+    bool loop_init_10 = true;
     while(true) {
-        if (!loop_init_8) {
-            int _e184 = i_10;
-            i_10 = (_e184 + 1);
+        if (!loop_init_10) {
+            int _e193 = i_10;
+            i_10 = (_e193 + 1);
         }
-        loop_init_8 = false;
+        loop_init_10 = false;
         int _e13 = i_10;
         if ((_e13 < count)) {
         } else {
@@ -5117,10 +6282,10 @@ vec3 waded(vec3 world_7, float time_2, float pixel_4) {
         }
         {
             int _e17 = i_10;
-            vec4 one = _group_0_binding_4_fs.steps[_e17];
-            float age = (fract(((time_2 - one.w) / 64.0)) * 64.0);
-            vec2 to_3 = (world_7.xz - one.xz);
-            float wide_6 = max(abs(to_3.x), abs(to_3.y));
+            vec4 one_1 = _group_0_binding_4_fs.steps[_e17];
+            float age = (fract(((time_4 - one_1.w) / 64.0)) * 64.0);
+            vec2 to_4 = (world_7.xz - one_1.xz);
+            float wide_6 = max(abs(to_4.x), abs(to_4.y));
             if (!((age > 1.9))) {
                 local_13 = (wide_6 > 1.25);
             } else {
@@ -5128,7 +6293,7 @@ vec3 waded(vec3 world_7, float time_2, float pixel_4) {
             }
             bool _e43 = local_13;
             if (!(_e43)) {
-                local_14 = (abs((one.y - world_7.y)) > 0.2);
+                local_14 = (abs((one_1.y - world_7.y)) > 0.2);
             } else {
                 local_14 = true;
             }
@@ -5138,67 +6303,68 @@ vec3 waded(vec3 world_7, float time_2, float pixel_4) {
             }
             float front_12 = (0.05 + (age * 0.75));
             int _e77 = i_10;
-            float left = ((pow((1.0 - (age / 1.9)), 0.7) * (1.0 - clamp(((wide_6 - 1.0) * 4.0), 0.0, 1.0))) * (1.0 - (float(((count - 1) - _e77)) / 8.0)));
-            part_2 = 0;
-            bool loop_init_9 = true;
+            float left_1 = ((pow((1.0 - (age / 1.9)), 0.7) * (1.0 - clamp(((wide_6 - 1.0) * 4.0), 0.0, 1.0))) * (1.0 - (float(((count - 1) - _e77)) / 8.0)));
+            part_3 = 0;
+            bool loop_init_11 = true;
             while(true) {
-                if (!loop_init_9) {
-                    int _e181 = part_2;
-                    part_2 = (_e181 + 1);
+                if (!loop_init_11) {
+                    int _e190 = part_3;
+                    part_3 = (_e190 + 1);
                 }
-                loop_init_9 = false;
-                int _e87 = part_2;
+                loop_init_11 = false;
+                int _e87 = part_3;
                 if ((_e87 < 2)) {
                 } else {
                     break;
                 }
                 {
                     int _e90 = i_10;
-                    int _e91 = part_2;
-                    vec3 _e92 = way_at(_e90, _e91, to_3, front_12);
+                    int _e91 = part_3;
+                    vec3 _e92 = way_at(_e90, _e91, to_4, front_12);
                     if ((_e92.x < 0.0)) {
                         continue;
                     }
                     float behind = (front_12 - _e92.x);
-                    float steep = length(_e92.yz);
-                    int _e100 = part_2;
-                    float loud = (left * ((_e100 == 0) ? 1.0 : 0.7));
-                    vec3 _e107 = sum_5;
-                    sum_5 = (_e107 + vec3(((((((_e92.yz / vec2(max(steep, 0.001))) * sin((behind * 26.0))) * smoothstep(-0.04, 0.03, behind)) * exp((-(max(behind, 0.0)) * 4.0))) * loud) * 0.085), 0.0));
+                    float steep_1 = length(_e92.yz);
+                    int _e100 = part_3;
+                    float loud_1 = (left_1 * ((_e100 == 0) ? 1.0 : 0.7));
+                    vec3 _e107 = sum_6;
+                    sum_6 = (_e107 + vec3(((((((_e92.yz / vec2(max(steep_1, 0.001))) * sin((behind * 26.0))) * smoothstep(-0.04, 0.03, behind)) * exp((-(max(behind, 0.0)) * 4.0))) * loud_1) * 0.085), 0.0));
                     k_3 = 0;
-                    bool loop_init_10 = true;
+                    bool loop_init_12 = true;
                     while(true) {
-                        if (!loop_init_10) {
-                            int _e178 = k_3;
-                            k_3 = (_e178 + 1);
+                        if (!loop_init_12) {
+                            int _e187 = k_3;
+                            k_3 = (_e187 + 1);
                         }
-                        loop_init_10 = false;
+                        loop_init_12 = false;
                         int _e136 = k_3;
-                        int _e137 = part_2;
+                        int _e137 = part_3;
                         if ((_e136 < (3 - _e137))) {
                         } else {
                             break;
                         }
                         {
                             int _e141 = k_3;
-                            float ring = (abs((behind - (float(_e141) * 0.13))) / max(steep, 0.5));
-                            float _e152 = sum_5.z;
-                            int _e161 = k_3;
-                            int _e168 = k_3;
-                            sum_5.z = max(_e152, ((((1.0 - smoothstep((pixel_4 * 1.3), (pixel_4 * 2.8), ring)) * loud) * (1.0 - (float(_e161) * 0.27))) * step(((float(_e168) * 0.13) + 0.03), front_12)));
+                            float ring = (behind - (float(_e141) * 0.13));
+                            float dip_1 = ((ring - 0.065) / 0.03);
+                            float _e151 = sum_6.z;
+                            int _e170 = k_3;
+                            int _e177 = k_3;
+                            sum_6.z = (_e151 + (((((1.0 - smoothstep((pixel_5 * 1.3), (pixel_5 * 2.8), (abs(ring) / max(steep_1, 0.5)))) - (0.45 * exp((-(dip_1) * dip_1)))) * loud_1) * (1.0 - (float(_e170) * 0.27))) * step(((float(_e177) * 0.13) + 0.03), front_12)));
                         }
                     }
                 }
             }
         }
     }
-    vec3 _e186 = sum_5;
-    return _e186;
+    vec3 _e195 = sum_6;
+    return _e195;
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -5423,9 +6589,9 @@ float sunshine(vec3 world, vec3 n, vec2 pixel_1) {
             float _e24 = reach_in(wide_3);
             uint _e27 = i_3;
             mat4x4 _e29 = _group_0_binding_4_fs.views[_e27];
-            vec3 at_4 = (_e29 * vec4((world + (((n * wide_3) * 1.5) * max(_e24, 1.0))), 1.0)).xyz;
-            if (!((max(abs(at_4.x), abs(at_4.y)) > 0.99))) {
-                local_2 = (at_4.z >= 1.0);
+            vec3 at_5 = (_e29 * vec4((world + (((n * wide_3) * 1.5) * max(_e24, 1.0))), 1.0)).xyz;
+            if (!((max(abs(at_5.x), abs(at_5.y)) > 0.99))) {
+                local_2 = (at_5.z >= 1.0);
             } else {
                 local_2 = true;
             }
@@ -5434,7 +6600,7 @@ float sunshine(vec3 world, vec3 n, vec2 pixel_1) {
                 continue;
             }
             uint _e56 = i_3;
-            float _e57 = open_in(_e56, at_4, _e24, pixel_1);
+            float _e57 = open_in(_e56, at_5, _e24, pixel_1);
             return _e57;
         }
     }
@@ -5460,21 +6626,21 @@ float lamp_left(int lamp, vec3 world_1, vec3 n_1, vec2 pixel_2) {
     float _e34 = reach_in(wide_4);
     mat4x4 _e38 = _group_0_binding_4_fs.views[i_11];
     vec4 seen_1 = (_e38 * vec4((world_1 + (((n_1 * wide_4) * 1.5) * max(_e34, 1.0))), 1.0));
-    vec3 at_5 = (seen_1.xyz / vec3(seen_1.w));
+    vec3 at_6 = (seen_1.xyz / vec3(seen_1.w));
     if (!((seen_1.w <= 0.0))) {
-        local_3 = (max(abs(at_5.x), abs(at_5.y)) > 0.99);
+        local_3 = (max(abs(at_6.x), abs(at_6.y)) > 0.99);
     } else {
         local_3 = true;
     }
     bool _e67 = local_3;
     if (!(_e67)) {
-        local_4 = (at_5.z <= 0.0);
+        local_4 = (at_6.z <= 0.0);
     } else {
         local_4 = true;
     }
     bool _e75 = local_4;
     if (!(_e75)) {
-        local_5 = (at_5.z >= 1.0);
+        local_5 = (at_6.z >= 1.0);
     } else {
         local_5 = true;
     }
@@ -5482,8 +6648,8 @@ float lamp_left(int lamp, vec3 world_1, vec3 n_1, vec2 pixel_2) {
     if (_e83) {
         return 1.0;
     }
-    float _e96 = open_in(i_11, at_5, _e34, pixel_2);
-    return (1.0 - ((dark_1 * (1.0 - smoothstep(0.8, 0.99, max(abs(at_5.x), abs(at_5.y))))) * (1.0 - _e96)));
+    float _e96 = open_in(i_11, at_6, _e34, pixel_2);
+    return (1.0 - ((dark_1 * (1.0 - smoothstep(0.8, 0.99, max(abs(at_6.x), abs(at_6.y))))) * (1.0 - _e96)));
 }
 
 float sun_left(float open) {
@@ -5748,64 +6914,167 @@ float standing(vec2 at_3) {
     return (((_e14 * 0.8) + (_e21 * 0.14)) + (_e27 * 0.06));
 }
 
-float rings(vec2 ground, float off, float square, float wide_1, float time, float pixel_3, float shore) {
-    bool local_9 = false;
-    int i_6 = 0;
-    vec2 at_6 = (ground + vec2(off));
-    vec2 home = floor((at_6 / vec2(square)));
-    float _e14 = spot(home);
-    float clock = ((time * 1.25) + (_e14 * 8.0));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_14 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d_1 = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_14);
+    float _e21 = spot((i_14 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_14 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_14 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d_1.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d_1.y * (high - low)));
+}
+
+vec3 standing_slope(vec2 at_4) {
+    float _e8 = _group_0_binding_1_fs.shade.w;
+    vec3 _e14 = cloud_slope(((at_4 * vec2(0.62, 1.15)) + vec2(floor((_e8 * 0.5)))));
+    vec3 _e26 = cloud_slope((at_4 * vec2(1.5, 2.1)));
+    vec3 _e37 = cloud_slope((at_4 * 5.0));
+    return ((((_e14 * vec3(1.0, 0.62, 1.15)) * 0.8) + ((_e26 * vec3(1.0, 1.5, 2.1)) * 0.14)) + ((_e37 * vec3(1.0, 5.0, 5.0)) * 0.06));
+}
+
+vec3 drop_in(vec2 ground, float off, float square, float wide_1, float time) {
+    vec2 home = floor(((ground + vec2(off)) / vec2(square)));
+    float _e12 = spot(home);
+    float clock = ((time * 1.25) + (_e12 * 8.0));
     float turn = floor(clock);
-    float k_5 = (clock - turn);
-    vec2 seed = (home + vec2((turn * 7.0), (turn * 13.0)));
-    float _e30 = spot(seed);
-    float _e34 = spot((seed + vec2(91.0)));
-    vec2 mid = (((home + vec2(0.5)) * square) + ((vec2(_e30, _e34) - vec2(0.5)) * (square - wide_1)));
-    float away = abs((length((at_6 - mid)) - ((wide_1 * 0.5) * sqrt(k_5))));
-    float _e63 = spot((seed + vec2(47.0)));
-    float _e64 = pours();
-    float shows = (((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), away)) * (1.0 - k_5)) * step(_e63, _e64));
-    if (!((shows <= 0.0))) {
-        local_9 = (shore <= 0.0);
-    } else {
-        local_9 = true;
-    }
-    bool _e75 = local_9;
-    if (_e75) {
-        return shows;
-    }
+    float own = (turn - (floor((turn / 80.0)) * 80.0));
+    vec2 seed = (home + vec2((own * 7.0), (own * 13.0)));
+    float _e33 = spot(seed);
+    float _e37 = spot((seed + vec2(91.0)));
+    vec2 mid = ((((home + vec2(0.5)) * square) + ((vec2(_e33, _e37) - vec2(0.5)) * (square - wide_1))) - vec2(off));
+    float _e51 = spot((seed + vec2(47.0)));
+    float _e52 = pours();
+    return vec3(mid, ((_e51 <= _e52) ? (clock - turn) : 1.0));
+}
+
+float spattered(vec2 ground_1, float time_1, float pixel_3) {
+    vec3 _e6 = drop_in(ground_1, 0.2, 1.15, 0.1, time_1);
+    return ((1.0 - smoothstep((pixel_3 * 0.6), (pixel_3 * 1.8), abs((length((ground_1 - _e6.xy)) - (0.05 * sqrt(_e6.z)))))) * (1.0 - _e6.z));
+}
+
+vec3 dropped(vec2 ground_2, float time_2, float pixel_4, vec3 depth, float shore) {
+    vec3 sum_3 = vec3(0.0);
+    int kind = 0;
+    int part = 0;
+    bool dry = false;
+    int i_6 = 0;
+    bool local_9 = false;
+    float steep = max(length(depth.yz), 0.05);
+    vec2 away = (depth.yz / vec2(steep));
+    float deep = (depth.x - shore);
+    float off_3 = (deep / steep);
     bool loop_init_5 = true;
     while(true) {
         if (!loop_init_5) {
-            int _e92 = i_6;
-            i_6 = (_e92 + 1);
+            int _e169 = kind;
+            kind = (_e169 + 1);
         }
         loop_init_5 = false;
-        int _e78 = i_6;
-        if ((_e78 < 3)) {
+        int _e20 = kind;
+        if ((_e20 < 2)) {
         } else {
             break;
         }
         {
-            int _e83 = i_6;
-            float _e88 = standing(mix((mid - vec2(off)), ground, (float(_e83) / 3.0)));
-            if ((_e88 < shore)) {
-                return 0.0;
+            int _e33 = kind;
+            vec4 one = ((_e33 == 1) ? vec4(0.37, 1.1, 0.4, 3.3) : vec4(0.0, 0.9, 0.5, 0.0));
+            part = 0;
+            bool loop_init_6 = true;
+            while(true) {
+                if (!loop_init_6) {
+                    int _e166 = part;
+                    part = (_e166 + 1);
+                }
+                loop_init_6 = false;
+                int _e39 = part;
+                if ((_e39 < 2)) {
+                } else {
+                    break;
+                }
+                {
+                    int _e42 = part;
+                    bool back = (_e42 == 1);
+                    float loud = (back ? (0.75 * clamp((1.5 - (off_3 / 0.18)), 0.0, 1.0)) : 1.0);
+                    if ((loud <= 0.0)) {
+                        continue;
+                    }
+                    vec2 at_7 = (back ? (ground_2 - ((away * off_3) * 2.0)) : ground_2);
+                    vec3 _e68 = drop_in(at_7, one.x, one.y, one.z, (time_2 + one.w));
+                    if ((_e68.z >= 1.0)) {
+                        continue;
+                    }
+                    vec2 to_2 = (at_7 - _e68.xy);
+                    float far_2 = max(length(to_2), 0.001);
+                    float by_2 = (far_2 - ((one.z * 0.5) * sqrt(_e68.z)));
+                    if ((abs(by_2) > 0.07)) {
+                        continue;
+                    }
+                    vec2 end = (back ? (ground_2 - (away * off_3)) : ground_2);
+                    dry = false;
+                    i_6 = 0;
+                    bool loop_init_7 = true;
+                    while(true) {
+                        if (!loop_init_7) {
+                            int _e107 = i_6;
+                            i_6 = (_e107 + 1);
+                        }
+                        loop_init_7 = false;
+                        int _e94 = i_6;
+                        if ((_e94 < 3)) {
+                        } else {
+                            break;
+                        }
+                        {
+                            int _e98 = i_6;
+                            float _e103 = standing(mix(_e68.xy, end, (float(_e98) / 3.0)));
+                            if ((_e103 < shore)) {
+                                dry = true;
+                            }
+                        }
+                    }
+                    if (back) {
+                        float _e111 = standing(at_7);
+                        local_9 = (abs(((_e111 - shore) + deep)) > (max(deep, 0.02) * 0.6));
+                    } else {
+                        local_9 = false;
+                    }
+                    bool _e121 = local_9;
+                    if (_e121) {
+                        dry = true;
+                    }
+                    bool _e123 = dry;
+                    if (_e123) {
+                        continue;
+                    }
+                    float left = ((1.0 - _e68.z) * loud);
+                    vec2 way_3 = (back ? reflect((to_2 / vec2(far_2)), away) : (to_2 / vec2(far_2)));
+                    float bend = (by_2 / 0.03);
+                    float dip = ((by_2 + 0.035) / 0.018);
+                    vec3 _e140 = sum_3;
+                    sum_3 = (_e140 + (vec3((((way_3 * bend) * exp((-(bend) * bend))) * 0.03), ((1.0 - smoothstep((pixel_4 * 0.6), (pixel_4 * 1.8), abs(by_2))) - (0.4 * exp((-(dip) * dip))))) * left));
+                }
             }
         }
     }
-    return shows;
+    vec3 _e171 = sum_3;
+    return _e171;
 }
 
-vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
+vec3 mirrored_lamps(vec3 world_5, float time_3, float wide_2, float least) {
     vec3 v = vec3(0.0);
-    vec3 sum_3 = vec3(0.0);
+    vec3 sum_4 = vec3(0.0);
     int i_7 = 0;
     mat4x4 _e6 = _group_0_binding_0_fs.view_proj;
     mat4x4 m = transpose(_e6);
     mat4x4 _e10 = _group_0_binding_0_fs.view_proj;
-    vec4 at_7 = (_e10 * vec4(world_5, 1.0));
-    v = cross((m[0].xyz - (m[3].xyz * (at_7.x / at_7.w))), (m[1].xyz - (m[3].xyz * (at_7.y / at_7.w))));
+    vec4 at_8 = (_e10 * vec4(world_5, 1.0));
+    v = cross((m[0].xyz - (m[3].xyz * (at_8.x / at_8.w))), (m[1].xyz - (m[3].xyz * (at_8.y / at_8.w))));
     vec3 _e34 = v;
     float _e36 = v.y;
     v = (_e34 * ((_e36 > 0.0) ? 1.0 : -1.0));
@@ -5813,13 +7082,13 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
     float level_1 = max(length(_e43.xz), 0.0001);
     vec3 _e48 = v;
     vec2 near = (_e48.xz / vec2(level_1));
-    bool loop_init_6 = true;
+    bool loop_init_8 = true;
     while(true) {
-        if (!loop_init_6) {
+        if (!loop_init_8) {
             int _e166 = i_7;
             i_7 = (_e166 + 1);
         }
-        loop_init_6 = false;
+        loop_init_8 = false;
         int _e57 = i_7;
         float _e61 = _group_0_binding_0_fs.sun.w;
         if ((_e57 < int(_e61))) {
@@ -5829,22 +7098,22 @@ vec3 mirrored_lamps(vec3 world_5, float time_1, float wide_2, float least) {
         {
             int _e66 = i_7;
             Lamp lamp_3 = _group_0_binding_0_fs.lamps[_e66];
-            float high = (lamp_3.at.y - world_5.y);
-            if ((high <= 0.0)) {
+            float high_1 = (lamp_3.at.y - world_5.y);
+            if ((high_1 <= 0.0)) {
                 continue;
             }
-            vec2 to_2 = (world_5.xz - lamp_3.at.xz);
-            float along_1 = dot(to_2, near);
+            vec2 to_3 = (world_5.xz - lamp_3.at.xz);
+            float along_1 = dot(to_3, near);
             float _e81 = v.y;
-            float far_2 = ((along_1 * _e81) / (high * level_1));
-            float side = (((to_2.x * near.y) - (to_2.y * near.x)) + ((sin(((along_1 * 23.0) - (time_1 * 2.6))) + (sin(((along_1 * 51.0) + (time_1 * 3.7))) * 0.5)) * 0.035));
-            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_1 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
+            float far_3 = ((along_1 * _e81) / (high_1 * level_1));
+            float side = (((to_3.x * near.y) - (to_3.y * near.x)) + ((sin(((along_1 * 23.0) - (time_3 * 2.6))) + (sin(((along_1 * 51.0) + (time_3 * 3.7))) * 0.5)) * 0.035));
+            float gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin((((along_1 * 34.0) - (time_3 * 1.9)) + (sin((along_1 * 9.0)) * 1.5)))));
             float most = max(lamp_3.color.x, max(lamp_3.color.y, lamp_3.color.z));
-            vec3 _e135 = sum_3;
-            sum_3 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_2)) * (1.0 - smoothstep(0.55, 1.25, far_2))));
+            vec3 _e135 = sum_4;
+            sum_4 = (_e135 + ((((((lamp_3.color.xyz / vec3(max(most, 0.001))) * min((most * 0.4), 1.2)) * gap) * exp(((-(side) * side) / (wide_2 * wide_2)))) * smoothstep(-0.12, 0.1, far_3)) * (1.0 - smoothstep(0.55, 1.25, far_3))));
         }
     }
-    vec3 _e168 = sum_3;
+    vec3 _e168 = sum_4;
     return _e168;
 }
 
@@ -5853,8 +7122,8 @@ vec4 reflected(vec3 world_6, vec2 off_1) {
     mat4x4 m_1 = _group_0_binding_0_fs.view_proj;
     float _e9 = _group_0_binding_0_fs.mirror.x;
     float higher = (world_6.y - _e9);
-    vec4 p_16 = (m_1 * vec4((world_6.x + off_1.x), (world_6.y - (higher * 2.0)), (world_6.z + off_1.y), 1.0));
-    vec2 uv_2 = (((p_16.xy / vec2(p_16.w)) * 0.5) + vec2(0.5));
+    vec4 p_17 = (m_1 * vec4((world_6.x + off_1.x), (world_6.y - (higher * 2.0)), (world_6.z + off_1.y), 1.0));
+    vec2 uv_2 = (((p_17.xy / vec2(p_17.w)) * 0.5) + vec2(0.5));
     vec4 c_12 = textureLod(_group_3_binding_0_fs, vec2(uv_2), 0.0);
     if (!((abs(higher) < 0.1))) {
         local_10 = (((abs(m_1[0].w) + abs(m_1[1].w)) + abs(m_1[2].w)) < 1e-6);
@@ -5867,23 +7136,23 @@ vec4 reflected(vec3 world_6, vec2 off_1) {
     return vec4(min(c_12.xyz, vec3(1.6)), ((fits * inside) * smoothstep(-0.14, -0.05, ((c_12.w - 32.0) - higher))));
 }
 
-float way_to(int i_8, int part, int x, int y) {
-    int n_8 = (((part * 676) + (min(max(y, 0), 25) * 26)) + min(max(x, 0), 25));
+float way_to(int i_8, int part_1, int x, int y) {
+    int n_8 = (((part_1 * 676) + (min(max(y, 0), 25) * 26)) + min(max(x, 0), 25));
     int k_6 = (n_8 / 3);
     vec4 row_1 = _group_0_binding_4_fs.ways[((i_8 * 113) + (k_6 / 4))];
     return float(((uint(row_1[(k_6 - 4 * (k_6 / 4))]) >> uint(((n_8 - 3 * (n_8 / 3)) * 8))) & 255u));
 }
 
-vec3 way_at(int i_9, int part_1, vec2 to, float front_11) {
+vec3 way_at(int i_9, int part_2, vec2 to, float front_11) {
     bool local_11 = false;
     bool local_12 = false;
-    vec3 sum_4 = vec3(0.0);
+    vec3 sum_5 = vec3(0.0);
     int y_1 = 0;
     vec3 row = vec3(0.0);
-    vec2 at_8 = ((to / vec2(0.1)) + vec2(12.5));
-    ivec2 c_13 = ivec2(floor((at_8 + vec2(0.5))));
-    vec2 f_1 = (at_8 - vec2(c_13));
-    float _e19 = way_to(i_9, part_1, c_13.x, c_13.y);
+    vec2 at_9 = ((to / vec2(0.1)) + vec2(12.5));
+    ivec2 c_13 = ivec2(floor((at_9 + vec2(0.5))));
+    vec2 f_2 = (at_9 - vec2(c_13));
+    float _e19 = way_to(i_9, part_2, c_13.x, c_13.y);
     float ahead = ((_e19 / 160.0) - front_11);
     if (!((_e19 > 254.0))) {
         local_11 = (ahead > 0.25);
@@ -5900,17 +7169,17 @@ vec3 way_at(int i_9, int part_1, vec2 to, float front_11) {
     if (_e38) {
         return vec3(-1.0, 0.0, 0.0);
     }
-    vec3 wx = vec3(((0.5 * (0.5 - f_1.x)) * (0.5 - f_1.x)), (0.75 - (f_1.x * f_1.x)), ((0.5 * (0.5 + f_1.x)) * (0.5 + f_1.x)));
-    vec3 wy = vec3(((0.5 * (0.5 - f_1.y)) * (0.5 - f_1.y)), (0.75 - (f_1.y * f_1.y)), ((0.5 * (0.5 + f_1.y)) * (0.5 + f_1.y)));
-    vec3 dx = vec3((f_1.x - 0.5), (-2.0 * f_1.x), (f_1.x + 0.5));
-    vec3 dy = vec3((f_1.y - 0.5), (-2.0 * f_1.y), (f_1.y + 0.5));
-    bool loop_init_7 = true;
+    vec3 wx = vec3(((0.5 * (0.5 - f_2.x)) * (0.5 - f_2.x)), (0.75 - (f_2.x * f_2.x)), ((0.5 * (0.5 + f_2.x)) * (0.5 + f_2.x)));
+    vec3 wy = vec3(((0.5 * (0.5 - f_2.y)) * (0.5 - f_2.y)), (0.75 - (f_2.y * f_2.y)), ((0.5 * (0.5 + f_2.y)) * (0.5 + f_2.y)));
+    vec3 dx = vec3((f_2.x - 0.5), (-2.0 * f_2.x), (f_2.x + 0.5));
+    vec3 dy = vec3((f_2.y - 0.5), (-2.0 * f_2.y), (f_2.y + 0.5));
+    bool loop_init_9 = true;
     while(true) {
-        if (!loop_init_7) {
+        if (!loop_init_9) {
             int _e170 = y_1;
             y_1 = (_e170 + 1);
         }
-        loop_init_7 = false;
+        loop_init_9 = false;
         int _e116 = y_1;
         if ((_e116 < 3)) {
         } else {
@@ -5918,46 +7187,46 @@ vec3 way_at(int i_9, int part_1, vec2 to, float front_11) {
         }
         {
             int _e123 = y_1;
-            float _e127 = way_to(i_9, part_1, (c_13.x - 1), ((c_13.y + _e123) - 1));
+            float _e127 = way_to(i_9, part_2, (c_13.x - 1), ((c_13.y + _e123) - 1));
             int _e130 = y_1;
-            float _e134 = way_to(i_9, part_1, c_13.x, ((c_13.y + _e130) - 1));
+            float _e134 = way_to(i_9, part_2, c_13.x, ((c_13.y + _e130) - 1));
             int _e139 = y_1;
-            float _e143 = way_to(i_9, part_1, (c_13.x + 1), ((c_13.y + _e139) - 1));
+            float _e143 = way_to(i_9, part_2, (c_13.x + 1), ((c_13.y + _e139) - 1));
             row = vec3(_e127, _e134, _e143);
             vec3 _e146 = row;
             vec3 _e148 = row;
             row = mix(_e146, vec3(_e19), greaterThan(_e148, vec3(254.0)));
             vec3 _e153 = row;
             float along_2 = dot(_e153, wx);
-            vec3 _e155 = sum_4;
+            vec3 _e155 = sum_5;
             int _e156 = y_1;
             vec3 _e159 = row;
             int _e161 = y_1;
             int _e164 = y_1;
-            sum_4 = (_e155 + vec3((along_2 * wy[_e156]), (dot(_e159, dx) * wy[_e161]), (along_2 * dy[_e164])));
+            sum_5 = (_e155 + vec3((along_2 * wy[_e156]), (dot(_e159, dx) * wy[_e161]), (along_2 * dy[_e164])));
         }
     }
-    float _e173 = sum_4.x;
-    vec3 _e176 = sum_4;
+    float _e173 = sum_5.x;
+    vec3 _e176 = sum_5;
     return vec3((_e173 / 160.0), (_e176.yz / vec2(16.0)));
 }
 
-vec3 waded(vec3 world_7, float time_2, float pixel_4) {
-    vec3 sum_5 = vec3(0.0);
+vec3 waded(vec3 world_7, float time_4, float pixel_5) {
+    vec3 sum_6 = vec3(0.0);
     int i_10 = 0;
     bool local_13 = false;
     bool local_14 = false;
-    int part_2 = 0;
+    int part_3 = 0;
     int k_3 = 0;
     float _e9 = _group_0_binding_4_fs.look.w;
     int count = int(_e9);
-    bool loop_init_8 = true;
+    bool loop_init_10 = true;
     while(true) {
-        if (!loop_init_8) {
-            int _e184 = i_10;
-            i_10 = (_e184 + 1);
+        if (!loop_init_10) {
+            int _e193 = i_10;
+            i_10 = (_e193 + 1);
         }
-        loop_init_8 = false;
+        loop_init_10 = false;
         int _e13 = i_10;
         if ((_e13 < count)) {
         } else {
@@ -5965,10 +7234,10 @@ vec3 waded(vec3 world_7, float time_2, float pixel_4) {
         }
         {
             int _e17 = i_10;
-            vec4 one = _group_0_binding_4_fs.steps[_e17];
-            float age = (fract(((time_2 - one.w) / 64.0)) * 64.0);
-            vec2 to_3 = (world_7.xz - one.xz);
-            float wide_6 = max(abs(to_3.x), abs(to_3.y));
+            vec4 one_1 = _group_0_binding_4_fs.steps[_e17];
+            float age = (fract(((time_4 - one_1.w) / 64.0)) * 64.0);
+            vec2 to_4 = (world_7.xz - one_1.xz);
+            float wide_6 = max(abs(to_4.x), abs(to_4.y));
             if (!((age > 1.9))) {
                 local_13 = (wide_6 > 1.25);
             } else {
@@ -5976,7 +7245,7 @@ vec3 waded(vec3 world_7, float time_2, float pixel_4) {
             }
             bool _e43 = local_13;
             if (!(_e43)) {
-                local_14 = (abs((one.y - world_7.y)) > 0.2);
+                local_14 = (abs((one_1.y - world_7.y)) > 0.2);
             } else {
                 local_14 = true;
             }
@@ -5986,117 +7255,117 @@ vec3 waded(vec3 world_7, float time_2, float pixel_4) {
             }
             float front_12 = (0.05 + (age * 0.75));
             int _e77 = i_10;
-            float left = ((pow((1.0 - (age / 1.9)), 0.7) * (1.0 - clamp(((wide_6 - 1.0) * 4.0), 0.0, 1.0))) * (1.0 - (float(((count - 1) - _e77)) / 8.0)));
-            part_2 = 0;
-            bool loop_init_9 = true;
+            float left_1 = ((pow((1.0 - (age / 1.9)), 0.7) * (1.0 - clamp(((wide_6 - 1.0) * 4.0), 0.0, 1.0))) * (1.0 - (float(((count - 1) - _e77)) / 8.0)));
+            part_3 = 0;
+            bool loop_init_11 = true;
             while(true) {
-                if (!loop_init_9) {
-                    int _e181 = part_2;
-                    part_2 = (_e181 + 1);
+                if (!loop_init_11) {
+                    int _e190 = part_3;
+                    part_3 = (_e190 + 1);
                 }
-                loop_init_9 = false;
-                int _e87 = part_2;
+                loop_init_11 = false;
+                int _e87 = part_3;
                 if ((_e87 < 2)) {
                 } else {
                     break;
                 }
                 {
                     int _e90 = i_10;
-                    int _e91 = part_2;
-                    vec3 _e92 = way_at(_e90, _e91, to_3, front_12);
+                    int _e91 = part_3;
+                    vec3 _e92 = way_at(_e90, _e91, to_4, front_12);
                     if ((_e92.x < 0.0)) {
                         continue;
                     }
                     float behind = (front_12 - _e92.x);
-                    float steep = length(_e92.yz);
-                    int _e100 = part_2;
-                    float loud = (left * ((_e100 == 0) ? 1.0 : 0.7));
-                    vec3 _e107 = sum_5;
-                    sum_5 = (_e107 + vec3(((((((_e92.yz / vec2(max(steep, 0.001))) * sin((behind * 26.0))) * smoothstep(-0.04, 0.03, behind)) * exp((-(max(behind, 0.0)) * 4.0))) * loud) * 0.085), 0.0));
+                    float steep_1 = length(_e92.yz);
+                    int _e100 = part_3;
+                    float loud_1 = (left_1 * ((_e100 == 0) ? 1.0 : 0.7));
+                    vec3 _e107 = sum_6;
+                    sum_6 = (_e107 + vec3(((((((_e92.yz / vec2(max(steep_1, 0.001))) * sin((behind * 26.0))) * smoothstep(-0.04, 0.03, behind)) * exp((-(max(behind, 0.0)) * 4.0))) * loud_1) * 0.085), 0.0));
                     k_3 = 0;
-                    bool loop_init_10 = true;
+                    bool loop_init_12 = true;
                     while(true) {
-                        if (!loop_init_10) {
-                            int _e178 = k_3;
-                            k_3 = (_e178 + 1);
+                        if (!loop_init_12) {
+                            int _e187 = k_3;
+                            k_3 = (_e187 + 1);
                         }
-                        loop_init_10 = false;
+                        loop_init_12 = false;
                         int _e136 = k_3;
-                        int _e137 = part_2;
+                        int _e137 = part_3;
                         if ((_e136 < (3 - _e137))) {
                         } else {
                             break;
                         }
                         {
                             int _e141 = k_3;
-                            float ring = (abs((behind - (float(_e141) * 0.13))) / max(steep, 0.5));
-                            float _e152 = sum_5.z;
-                            int _e161 = k_3;
-                            int _e168 = k_3;
-                            sum_5.z = max(_e152, ((((1.0 - smoothstep((pixel_4 * 1.3), (pixel_4 * 2.8), ring)) * loud) * (1.0 - (float(_e161) * 0.27))) * step(((float(_e168) * 0.13) + 0.03), front_12)));
+                            float ring = (behind - (float(_e141) * 0.13));
+                            float dip_1 = ((ring - 0.065) / 0.03);
+                            float _e151 = sum_6.z;
+                            int _e170 = k_3;
+                            int _e177 = k_3;
+                            sum_6.z = (_e151 + (((((1.0 - smoothstep((pixel_5 * 1.3), (pixel_5 * 2.8), (abs(ring) / max(steep_1, 0.5)))) - (0.45 * exp((-(dip_1) * dip_1)))) * loud_1) * (1.0 - (float(_e170) * 0.27))) * step(((float(_e177) * 0.13) + 0.03), front_12)));
                         }
                     }
                 }
             }
         }
     }
-    vec3 _e186 = sum_5;
-    return _e186;
+    vec3 _e195 = sum_6;
+    return _e195;
 }
 
-vec3 rained_on(vec3 dry, vec3 world_8, vec3 n_3) {
+vec3 rained_on(vec3 dry_1, vec3 world_8, vec3 n_3) {
     vec3 damp = vec3(0.0);
     vec3 pool = vec3(0.0);
-    float time_3 = _group_0_binding_1_fs.air.w;
+    float time_5 = _group_0_binding_1_fs.air.w;
     vec2 _e8 = fwidth(world_8.xz);
-    float pixel_5 = (length(_e8) * 0.7);
-    float _e13 = standing(world_8.xz);
-    float _e17 = _group_0_binding_1_fs.glow.w;
-    float shore_1 = (1.0 - (_e17 * 0.5));
-    float _e22 = fwidth(_e13);
-    float step_ = max(_e22, 1e-5);
+    float pixel_6 = (length(_e8) * 0.7);
+    vec3 _e13 = standing_slope(world_8.xz);
+    float depth_1 = _e13.x;
+    float _e18 = _group_0_binding_1_fs.glow.w;
+    float shore_1 = (1.0 - (_e18 * 0.5));
+    float _e23 = fwidth(depth_1);
+    float step_ = max(_e23, 1e-5);
     if ((n_3.y < 0.9)) {
-        return dry;
+        return dry_1;
     }
-    float water = smoothstep(-0.5, 0.5, ((_e13 - shore_1) / step_));
-    damp = dry;
+    float water = smoothstep(-0.5, 0.5, ((depth_1 - shore_1) / step_));
+    damp = dry_1;
     if ((water < 1.0)) {
-        float _e43 = rings(world_8.xz, 0.2, 1.15, 0.1, (time_3 * 2.0), pixel_5, 0.0);
-        vec3 _e51 = mirrored_lamps(world_8, time_3, 0.4, 0.85);
-        damp = ((dry * (1.0 + (0.55 * _e43))) + ((_e51 * (dry + vec3(0.02))) * 0.6));
+        float _e40 = spattered(world_8.xz, (time_5 * 2.0), pixel_6);
+        vec3 _e48 = mirrored_lamps(world_8, time_5, 0.4, 0.85);
+        damp = ((dry_1 * (1.0 + (0.55 * _e40))) + ((_e48 * (dry_1 + vec3(0.02))) * 0.6));
     }
     if ((water <= 0.0)) {
-        vec3 _e61 = damp;
-        return _e61;
+        vec3 _e58 = damp;
+        return _e58;
     }
-    vec4 _e64 = _group_0_binding_1_fs.air;
-    vec3 deep = ((_e64.xyz * 0.8) + (dry * 0.16));
-    pool = (deep * ((_e13 < (shore_1 + 0.03)) ? 1.2 : 1.0));
-    vec3 _e79 = pool;
-    pool = mix(_e79, (deep * 0.45), ((1.0 - smoothstep(0.9, 2.0, (abs((_e13 - shore_1)) / step_))) * 0.8));
-    vec3 _e93 = waded(world_8, time_3, pixel_5);
-    vec2 sway = (vec2((sin(((world_8.z * 21.0) + (time_3 * 1.7))) + (sin(((world_8.z * 47.0) - (time_3 * 2.9))) * 0.5)), 0.0) * 0.012);
-    vec4 _e117 = reflected(world_8, (_e93.xy + sway));
-    vec3 _e118 = pool;
-    float _e129 = _group_0_binding_1_fs.toon.w;
-    pool = mix(_e118, ((_e117.xyz * 0.82) + (deep * 0.12)), (_e117.w * _e129));
-    vec3 _e132 = pool;
-    vec3 _e133 = pool;
-    vec4 _e138 = _group_0_binding_1_fs.air;
-    pool = (_e132 + ((((_e133 * 1.1) + (_e138.xyz * 0.5)) + vec3(0.05)) * _e93.z));
-    vec3 _e149 = pool;
-    float _e159 = rings(world_8.xz, 0.0, 0.9, 0.5, time_3, pixel_5, shore_1);
-    float _e166 = rings(world_8.xz, 0.37, 1.1, 0.4, (time_3 + 3.3), pixel_5, shore_1);
-    vec3 _e171 = mirrored_lamps(world_8, time_3, 0.17, 0.25);
-    pool = (_e149 + ((((deep * 0.9) + vec3(0.015)) * max(_e159, _e166)) + _e171));
-    vec3 _e174 = damp;
-    vec3 _e175 = pool;
-    return mix(_e174, _e175, water);
+    vec4 _e61 = _group_0_binding_1_fs.air;
+    vec3 deep_1 = ((_e61.xyz * 0.8) + (dry_1 * 0.16));
+    pool = (deep_1 * ((depth_1 < (shore_1 + 0.03)) ? 1.2 : 1.0));
+    vec3 _e76 = pool;
+    pool = mix(_e76, (deep_1 * 0.45), ((1.0 - smoothstep(0.9, 2.0, (abs((depth_1 - shore_1)) / step_))) * 0.8));
+    vec3 _e90 = waded(world_8, time_5, pixel_6);
+    vec3 _e92 = dropped(world_8.xz, time_5, pixel_6, _e13, shore_1);
+    vec3 wave = (_e90 + (_e92 * vec3(1.0, 1.0, 0.5)));
+    vec2 sway = (vec2((sin(((world_8.z * 21.0) + (time_5 * 1.7))) + (sin(((world_8.z * 47.0) - (time_5 * 2.9))) * 0.5)), 0.0) * 0.012);
+    vec4 _e122 = reflected(world_8, (wave.xy + sway));
+    vec3 _e123 = pool;
+    float _e134 = _group_0_binding_1_fs.toon.w;
+    pool = mix(_e123, ((_e122.xyz * 0.82) + (deep_1 * 0.12)), (_e122.w * _e134));
+    vec3 _e137 = pool;
+    vec3 _e138 = pool;
+    vec4 _e143 = _group_0_binding_1_fs.air;
+    vec3 _e158 = mirrored_lamps(world_8, time_5, 0.17, 0.25);
+    pool = (_e137 + (((((_e138 * 1.1) + (_e143.xyz * 0.5)) + vec3(0.05)) * clamp(wave.z, 0.0, 1.5)) + _e158));
+    vec3 _e161 = damp;
+    vec3 _e162 = pool;
+    return mix(_e161, _e162, water);
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {
@@ -6149,13 +7418,13 @@ void main() {
     lighting = (sky + ((_e70.xyz * vec3(1.06, 1.0, 0.88)) * (facing_1 * _e77)));
     float _e85 = _group_0_binding_1_fs.rim.w;
     if ((_e85 == 1.0)) {
-        bool loop_init_11 = true;
+        bool loop_init_13 = true;
         while(true) {
-            if (!loop_init_11) {
+            if (!loop_init_13) {
                 int _e147 = index;
                 index = (_e147 + 1);
             }
-            loop_init_11 = false;
+            loop_init_13 = false;
             int _e90 = index;
             float _e94 = _group_0_binding_0_fs.sun.w;
             if ((_e90 < int(_e94))) {
@@ -6165,10 +7434,10 @@ void main() {
             {
                 int _e99 = index;
                 Lamp lamp_4 = _group_0_binding_0_fs.lamps[_e99];
-                vec3 way_3 = (lamp_4.at.xyz - p_5.world);
-                float far_3 = max(dot(way_3, way_3), 1e-6);
-                float diffuse = (max(dot(n_10, way_3), 0.0) / sqrt(far_3));
-                float strong = (diffuse / (far_3 + (lamp_4.at.w * lamp_4.at.w)));
+                vec3 way_4 = (lamp_4.at.xyz - p_5.world);
+                float far_4 = max(dot(way_4, way_4), 1e-6);
+                float diffuse = (max(dot(n_10, way_4), 0.0) / sqrt(far_4));
+                float strong = (diffuse / (far_4 + (lamp_4.at.w * lamp_4.at.w)));
                 vec4 _e123 = _group_0_binding_1_fs.rim;
                 vec3 adds = ((_e123.xyz * lamp_4.color.xyz) * strong);
                 if ((max(adds.x, max(adds.y, adds.z)) > 0.004)) {
@@ -6324,9 +7593,25 @@ float cloud(vec2 p_14) {
     return mix(mix(_e10, _e15, k_4.x), mix(_e22, _e26, k_4.x), k_4.y);
 }
 
-vec3 turned(vec4 q, vec3 p_15) {
-    vec3 t = (2.0 * cross(q.xyz, p_15));
-    return ((p_15 + (t * q.w)) + cross(q.xyz, t));
+vec3 cloud_slope(vec2 p_15) {
+    vec2 i_13 = floor(p_15);
+    vec2 f_1 = fract(p_15);
+    vec2 k_5 = ((f_1 * f_1) * (vec2(3.0) - (2.0 * f_1)));
+    vec2 d = ((6.0 * f_1) * (vec2(1.0) - f_1));
+    float _e16 = spot(i_13);
+    float _e21 = spot((i_13 + vec2(1.0, 0.0)));
+    vec2 a = vec2(_e16, _e21);
+    float _e27 = spot((i_13 + vec2(0.0, 1.0)));
+    float _e31 = spot((i_13 + vec2(1.0)));
+    vec2 b = vec2(_e27, _e31);
+    float low = mix(a.x, a.y, k_5.x);
+    float high = mix(b.x, b.y, k_5.x);
+    return vec3(mix(low, high, k_5.y), (d.x * mix((a.y - a.x), (b.y - b.x), k_5.y)), (d.y * (high - low)));
+}
+
+vec3 turned(vec4 q, vec3 p_16) {
+    vec3 t = (2.0 * cross(q.xyz, p_16));
+    return ((p_16 + (t * q.w)) + cross(q.xyz, t));
 }
 
 vec3 linear(uint c_9) {

@@ -24,6 +24,23 @@ pub fn standing(x: f32, z: f32, layout: u32) -> f32 {
 /// Whether that is a puddle when this much of the ground stands under water.
 pub fn in_puddle(x: f32, z: f32, covers: f32, layout: u32) -> bool { standing(x, z, layout) > 1.0 - covers * 0.5 }
 
+/// The two kinds of drops that leave rings in puddles, as in `dropped` of `mesh.wgsl`: how far their squares are moved, how wide those are and their rings get, and how much later they are.
+pub const DROPS: [[f32; 4]; 2] = [[0.0, 0.9, 0.5, 0.0], [0.37, 1.1, 0.4, 3.3]]
+/// Drops of one kind fall this far apart in time, in seconds.
+pub const DROP_EVERY: f32 = 0.8
+/// The next drop of a `kind` to fall in square `x`, `z` after `time`: its place along x and z, and in how many seconds. Its ring then starts there. `hard` is how hard it rains, from 0 to 1.
+pub fn next_drop(kind: u64, x: i64, z: i64, time: f32, hard: f32) -> Option<(f32, f32, f32)> {
+    let d = DROPS[kind]
+    let (off, square, wide, late) = (d[0], d[1], d[2], d[3])
+    let (u, v) = (x.to_f32(), z.to_f32())
+    let clock = (time + late) / DROP_EVERY + spot(u, v) * 8.0
+    let turn = std.f32.floor(clock) + 1.0
+    let own = std.f32.rem_euclid(turn, 80.0)
+    let (a, b) = (u + own * 7.0, v + own * 13.0)
+    if spot(a + 47.0, b + 47.0) > hard { return .None }
+    .Some(((u + 0.5) * square + (spot(a, b) - 0.5) * (square - wide) - off, (v + 0.5) * square + (spot(a + 91.0, b + 91.0) - 0.5) * (square - wide) - off, (turn - clock) * DROP_EVERY))
+}
+
 /// Waves are worked out on this many cells each way around a step, each this many metres wide. Every two become one that is kept.
 const WAVE_CELLS: u64 = 52
 const WAVE_CELL: f32 = 0.05

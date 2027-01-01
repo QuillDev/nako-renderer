@@ -31,3 +31,17 @@ test "waves go round the end of a wall, and take longer that way" {
     // Over the end of the wall, at about 0.3 and 0.45 along and 0.2 down.
     assert is_about(way(w, false, 0.85, -0.25), 0.36 + 0.15 + 0.6)
 }
+
+test "a drop keeps its place on the way down, also while the time goes round" {
+    for kind in 0..DROPS.len() { for x in -6i64..6 {
+        for start in [10.0f32, 63.7] {
+            let .Some((a, b, left)) = next_drop(kind, x, 3, start, 1.0) else { assert false; return }
+            assert left > 0.0 && left <= DROP_EVERY
+            // Halfway down it is still over the same place.
+            let now = start + left * 0.5
+            let .Some((c, d, rest)) = next_drop(kind, x, 3, if now >= 64.0 { now - 64.0 } else { now }, 1.0) else { assert false; return }
+            assert std.f32.abs(a - c) < 0.001 && std.f32.abs(b - d) < 0.001 && std.f32.abs(rest - left * 0.5) < 0.001
+        }
+    } }
+    assert next_drop(0, 2, 3, 10.0, 0.0).is_none()
+}
