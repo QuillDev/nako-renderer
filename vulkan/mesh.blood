@@ -454,7 +454,7 @@ fn Gpu.draw_models(mut g: Gpu, s: gfx.Scene, part: Part) needs { std.Unsafe, Dri
         let d = s.draws[i]
         let shape = g.stage.shapes[d.mesh]
         if shape.count == 0 { continue }
-        if part is .Mirror { if !s.shows_mirrored(d) { continue } } else if part is .Outlines { if !d.outlined { continue } } else if d.look.is_blended() != (part is .Glass) { continue }
+        if part is .Mirror { if !s.shows_mirrored(d) { continue } } else if part is .Outlines { if !d.outlined { continue } } else if d.is_hollow() || d.look.is_blended() != (part is .Glass) { continue }
         let asked: Option<u64> = if g.stage.hiding.asks && (part is .Models || part is .Late) { g.stage.hiding.places[i] } else { .None }
         if part is .Late && asked.is_none() || part is .Models && asked.is_some() && !g.stage.hiding.was_seen[i] { continue }
         if part is .Late && g.stage.hiding.was_seen[i] { continue }

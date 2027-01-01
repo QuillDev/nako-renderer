@@ -184,7 +184,7 @@ fn Stage.models(g: Stage, s: gfx.Scene, part: u32) needs { Canvas } {
     let edge = part == EDGES
     for i in 0..s.draws.len() {
         let d = s.draws[i]
-        if g.shapes[d.mesh].indices == 0 || (edge && !d.outlined) || (!edge && part != MIRROR && d.look.is_blended() != (part == GLASS)) { continue }
+        if g.shapes[d.mesh].indices == 0 || (edge && !d.outlined) || (!edge && part != MIRROR && (d.is_hollow() || d.look.is_blended() != (part == GLASS))) { continue }
         if part == MIRROR && !s.shows_mirrored(d) { continue }
         let pipe: u32 = if edge { 5 } else { match d.look { .Toon => 0, .Surface => 1, .Glass => if part == MIRROR { 1 } else { 2 }, .Wet => if s.mirrors() { 3 } else { 1 }, .Patch => 4 } }
         if !edge && s.is_shaded(d) { pipe = if d.look == .Toon { 6 } else if s.mirrors() && s.is_flooded(d) { 8 } else { 7 } }

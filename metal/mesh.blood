@@ -324,7 +324,7 @@ priv fn Stage.draw_models(s: Stage, encoder: Object, scene: gfx.Scene, part: Par
     let size = std.mem.size_of<gfx.MeshInst>()
     for d in scene.draws {
         let .Some(shape) = s.shapes[d.mesh] else { continue }
-        if part is .Mirror { if !scene.shows_mirrored(d) { continue } } else if edge { if !d.outlined { continue } } else if d.look.is_blended() != (part is .Glass) { continue }
+        if part is .Mirror { if !scene.shows_mirrored(d) { continue } } else if edge { if !d.outlined { continue } } else if d.is_hollow() || d.look.is_blended() != (part is .Glass) { continue }
         let wet = d.look == .Wet && mirrors
         let which: u64 = if edge { 1 } else { match d.look { .Toon => if scene.is_shaded(d) { 9 } else { 0 }, .Surface => if scene.is_shaded(d) { 8 } else { 4 }, .Glass => if part is .Mirror { 4 } else { 5 }, .Wet => if wet { 6 } else { 4 }, .Patch => 7 } }
         if which != last {

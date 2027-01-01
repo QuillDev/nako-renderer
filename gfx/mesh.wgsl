@@ -34,9 +34,9 @@ struct Pose { joints: array<mat4x4<f32>, 256> }
 @group(0) @binding(2) var<uniform> pose: Pose;
 @group(0) @binding(3) var<storage, read> spots: array<Spot>;
 // Four views from the sun and then the lamps, side by side in one picture, and how wide a pixel of each is in the world, for a lamp a metre away.
-// `look` is how dark its shadows are, how many pixels of the first view their edges reach and how many views are its own, and `tint` what they do to the light of the sky, as in `gfx.ShadowLook`. `lamps` is how dark the shadows from each lamp are.
+// `look` is how dark its shadows are, how many pixels of the first view their edges reach and how many views are its own, then how many steps there are, and `tint` what they do to the light of the sky, as in `gfx.ShadowLook`. `lamps` is how dark the shadows from each lamp are.
 struct Sun { views: array<mat4x4<f32>, 4>, texels: vec4<f32>, look: vec4<f32>, tint: vec4<f32>, lamps: vec4<f32>,
-    // Steps in puddles: where, then at which second. One below 0 isn't there.
+    // Steps in puddles: where, then at which second.
     steps: array<vec4<f32>, 8> }
 @group(0) @binding(4) var<uniform> sun: Sun;
 @group(0) @binding(5) var sun_map: texture_depth_2d;
@@ -110,6 +110,8 @@ fn open_in(i: u32, at: vec3<f32>, reach: f32, pixel: vec2<f32>) -> f32 {
 fn reach_in(wide: f32) -> f32 { return select(clamp(sun.look.y * sun.texels.x / wide, 1.0, 8.0), sun.look.y, sun.look.y <= 1.0); }
 // How much of the sun reaches a place, from 0 to 1.
 fn sunshine(world: vec3<f32>, n: vec3<f32>, pixel: vec2<f32>) -> f32 {
+    // Shadows that don't show aren't worth looking up.
+    if (sun.look.x <= 0.0) { return 1.0; }
     for (var i = 0u; i < u32(sun.look.z); i++) {
         let wide = sun.texels[i];
         let reach = reach_in(wide);
@@ -315,10 +317,10 @@ fn reflected(world: vec3<f32>, off: vec2<f32>) -> vec4<f32> {
 // Waves from steps: how far they move what the water shows, in metres, then how strongly their rings show.
 fn waded(world: vec3<f32>, time: f32, pixel: f32) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
-    for (var i = 0; i < 8; i++) {
+    for (var i = 0; i < i32(sun.look.w); i++) {
         let one = sun.steps[i];
         let age = fract((time - one.w) / 64.0) * 64.0;
-        if (one.w < 0.0 || age > 1.7 || abs(one.y - world.y) > 0.2) { continue; }
+        if (age > 1.7 || abs(one.y - world.y) > 0.2) { continue; }
         let to = world.xz - one.xz;
         let far = max(length(to), 0.001);
         let left = 1.0 - age / 1.7;
@@ -340,6 +342,10 @@ fn rained_on(dry: vec3<f32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let step_ = max(fwidth(depth), 0.00001);
     if (n.y < 0.9) { return dry; }
     let water = smoothstep(-0.5, 0.5, (depth - shore) / step_);
+    // Most ground is wholly one or the other, and pays only for that.
+    var damp = dry;
+    if (water < 1.0) { damp = dry * (1.0 + 0.55 * rings(world.xz + 0.2, 1.15, 0.1, time * 2.0, pixel)) + mirrored_lamps(world, time, 0.4, 0.85) * (dry + 0.02) * 0.6; }
+    if (water <= 0.0) { return damp; }
     // One flat tone inside, a paler one along the shore and a thin dark line around it.
     let deep = item.air.rgb * 0.8 + dry * 0.16;
     var pool = deep * select(1.0, 1.2, depth < shore + 0.03);
@@ -351,7 +357,6 @@ fn rained_on(dry: vec3<f32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     pool = mix(pool, seen.rgb * 0.82 + deep * 0.12, seen.a * item.toon.w);
     pool += (pool * 1.1 + item.air.rgb * 0.5 + 0.05) * wave.z;
     pool += (deep * 0.9 + 0.015) * max(rings(world.xz, 0.9, 0.5, time, pixel), rings(world.xz + 0.37, 1.1, 0.4, time + 3.3, pixel)) + mirrored_lamps(world, time, 0.17, 0.25);
-    let damp = dry * (1.0 + 0.55 * rings(world.xz + 0.2, 1.15, 0.1, time * 2.0, pixel)) + mirrored_lamps(world, time, 0.4, 0.85) * (dry + 0.02) * 0.6;
     return mix(damp, pool, water);
 }
 // Sunlight where nothing is in the way, and the light of the sky everywhere, which is weaker from below.

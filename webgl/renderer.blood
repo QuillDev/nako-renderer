@@ -522,7 +522,7 @@ fn Canvas.draw_scene(mut r: Canvas, s: gfx.Scene, crowds: [Vec<gfx.Spot>], aroun
         Gl.toggle(CULL_FACE, if outline { 1 } else { 0 })
         for i in 0..s.draws.len() {
             let d = s.draws[i]
-            if outline && !d.outlined || !outline && d.look.is_blended() { continue }
+            if outline && !d.outlined || !outline && (d.look.is_blended() || d.is_hollow()) { continue }
             if !outline {
                 let own = if s.is_shaded(d) { r.shaded(d) } else if d.look == .Toon { r.mesh } else if d.look == .Wet && wet { r.wet } else { r.coated }
                 if own != used { Gl.use_program(own); used = own }

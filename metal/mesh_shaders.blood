@@ -236,41 +236,45 @@ float sunshine(
 ) {
     uint i_3 = 0u;
     bool local_2 = {};
+    float _e6 = sun.look.x;
+    if (_e6 <= 0.0) {
+        return 1.0;
+    }
     uint2 loop_bound_2 = uint2(4294967295u);
     bool loop_init_2 = true;
     while(true) {
         if (metal::all(loop_bound_2 == uint2(0u))) { break; }
         loop_bound_2 -= uint2(loop_bound_2.y == 0u, 1u);
         if (!loop_init_2) {
-            uint _e52 = i_3;
-            i_3 = _e52 + 1u;
+            uint _e59 = i_3;
+            i_3 = _e59 + 1u;
         }
         loop_init_2 = false;
-        uint _e5 = i_3;
-        float _e9 = sun.look.z;
-        if (_e5 < naga_f2u32(_e9)) {
+        uint _e12 = i_3;
+        float _e16 = sun.look.z;
+        if (_e12 < naga_f2u32(_e16)) {
         } else {
             break;
         }
         {
-            uint _e14 = i_3;
-            float wide_3 = sun.texels[_e14];
-            float _e17 = reach_in(wide_3, sun);
-            uint _e20 = i_3;
-            metal::float4x4 _e22 = sun.views.inner[_e20];
-            metal::float3 at_5 = (_e22 * metal::float4(world + (((n * wide_3) * 1.5) * metal::max(_e17, 1.0)), 1.0)).xyz;
+            uint _e21 = i_3;
+            float wide_3 = sun.texels[_e21];
+            float _e24 = reach_in(wide_3, sun);
+            uint _e27 = i_3;
+            metal::float4x4 _e29 = sun.views.inner[_e27];
+            metal::float3 at_5 = (_e29 * metal::float4(world + (((n * wide_3) * 1.5) * metal::max(_e24, 1.0)), 1.0)).xyz;
             if (!((metal::max(metal::abs(at_5.x), metal::abs(at_5.y)) > 0.99))) {
                 local_2 = at_5.z >= 1.0;
             } else {
                 local_2 = true;
             }
-            bool _e48 = local_2;
-            if (_e48) {
+            bool _e55 = local_2;
+            if (_e55) {
                 continue;
             }
-            uint _e49 = i_3;
-            float _e50 = open_in(_e49, at_5, _e17, pixel_1, sun_map, sun_samp);
-            return _e50;
+            uint _e56 = i_3;
+            float _e57 = open_in(_e56, at_5, _e24, pixel_1, sun_map, sun_samp);
+            return _e57;
         }
     }
     return 1.0;
@@ -786,7 +790,6 @@ metal::float3 waded(
     metal::float3 sum_4 = metal::float3(0.0);
     int i_7 = 0;
     bool local_10 = {};
-    bool local_11 = {};
     int k_3 = {};
     uint2 loop_bound_6 = uint2(4294967295u);
     bool loop_init_6 = true;
@@ -794,40 +797,35 @@ metal::float3 waded(
         if (metal::all(loop_bound_6 == uint2(0u))) { break; }
         loop_bound_6 -= uint2(loop_bound_6.y == 0u, 1u);
         if (!loop_init_6) {
-            int _e126 = i_7;
-            i_7 = as_type<int>(as_type<uint>(_e126) + as_type<uint>(1));
+            int _e122 = i_7;
+            i_7 = as_type<int>(as_type<uint>(_e122) + as_type<uint>(1));
         }
         loop_init_6 = false;
         int _e8 = i_7;
-        if (_e8 < 8) {
+        float _e12 = sun.look.w;
+        if (_e8 < naga_f2i32(_e12)) {
         } else {
             break;
         }
         {
-            int _e13 = i_7;
-            metal::float4 one = sun.steps.inner[_e13];
+            int _e17 = i_7;
+            metal::float4 one = sun.steps.inner[_e17];
             float age = metal::fract((time_2 - one.w) / 64.0) * 64.0;
-            if (!((one.w < 0.0))) {
-                local_10 = age > 1.7;
+            if (!((age > 1.7))) {
+                local_10 = metal::abs(one.y - world_7.y) > 0.2;
             } else {
                 local_10 = true;
             }
-            bool _e32 = local_10;
-            if (!(_e32)) {
-                local_11 = metal::abs(one.y - world_7.y) > 0.2;
-            } else {
-                local_11 = true;
-            }
-            bool _e43 = local_11;
-            if (_e43) {
+            bool _e39 = local_10;
+            if (_e39) {
                 continue;
             }
             metal::float2 to_2 = world_7.xz - one.xz;
             float far_3 = metal::max(metal::length(to_2), 0.001);
             float left = 1.0 - (age / 1.7);
             float behind = (0.05 + (age * 0.75)) - far_3;
-            metal::float3 _e59 = sum_4;
-            sum_4 = _e59 + metal::float3((((((to_2 / metal::float2(far_3)) * metal::sin(behind * 26.0)) * metal::smoothstep(-0.04, 0.03, behind)) * metal::exp(-(metal::max(behind, 0.0)) * 4.0)) * left) * 0.085, 0.0);
+            metal::float3 _e55 = sum_4;
+            sum_4 = _e55 + metal::float3((((((to_2 / metal::float2(far_3)) * metal::sin(behind * 26.0)) * metal::smoothstep(-0.04, 0.03, behind)) * metal::exp(-(metal::max(behind, 0.0)) * 4.0)) * left) * 0.085, 0.0);
             k_3 = 0;
             uint2 loop_bound_7 = uint2(4294967295u);
             bool loop_init_7 = true;
@@ -835,28 +833,28 @@ metal::float3 waded(
                 if (metal::all(loop_bound_7 == uint2(0u))) { break; }
                 loop_bound_7 -= uint2(loop_bound_7.y == 0u, 1u);
                 if (!loop_init_7) {
-                    int _e123 = k_3;
-                    k_3 = as_type<int>(as_type<uint>(_e123) + as_type<uint>(1));
+                    int _e119 = k_3;
+                    k_3 = as_type<int>(as_type<uint>(_e119) + as_type<uint>(1));
                 }
                 loop_init_7 = false;
-                int _e85 = k_3;
-                if (_e85 < 3) {
+                int _e81 = k_3;
+                if (_e81 < 3) {
                 } else {
                     break;
                 }
                 {
-                    int _e88 = k_3;
-                    float ring = behind - (static_cast<float>(_e88) * 0.13);
-                    float _e95 = sum_4.z;
-                    int _e106 = k_3;
-                    int _e113 = k_3;
-                    sum_4.z = metal::max(_e95, (((1.0 - metal::smoothstep(pixel_4 * 1.3, pixel_4 * 2.8, metal::abs(ring))) * metal::sqrt(left)) * (1.0 - (static_cast<float>(_e106) * 0.25))) * metal::step(static_cast<float>(_e113) * 0.13, age * 0.75));
+                    int _e84 = k_3;
+                    float ring = behind - (static_cast<float>(_e84) * 0.13);
+                    float _e91 = sum_4.z;
+                    int _e102 = k_3;
+                    int _e109 = k_3;
+                    sum_4.z = metal::max(_e91, (((1.0 - metal::smoothstep(pixel_4 * 1.3, pixel_4 * 2.8, metal::abs(ring))) * metal::sqrt(left)) * (1.0 - (static_cast<float>(_e102) * 0.25))) * metal::step(static_cast<float>(_e109) * 0.13, age * 0.75));
                 }
             }
         }
     }
-    metal::float3 _e128 = sum_4;
-    return _e128;
+    metal::float3 _e124 = sum_4;
+    return _e124;
 }
 
 metal::float3 rained_on(
@@ -869,6 +867,7 @@ metal::float3 rained_on(
     metal::texture2d<float, metal::access::sample> light_map,
     metal::sampler light_samp
 ) {
+    metal::float3 damp = {};
     metal::float3 pool = {};
     float time_3 = item.air.w;
     metal::float2 _e8 = metal::fwidth(world_8.xz);
@@ -882,31 +881,39 @@ metal::float3 rained_on(
         return dry;
     }
     float water = metal::smoothstep(-0.5, 0.5, (_e13 - shore) / step);
-    metal::float4 _e35 = item.air;
-    metal::float3 deep = (_e35.xyz * 0.8) + (dry * 0.16);
+    damp = dry;
+    if (water < 1.0) {
+        float _e44 = rings(world_8.xz + metal::float2(0.2), 1.15, 0.1, time_3 * 2.0, pixel_5, item);
+        metal::float3 _e52 = mirrored_lamps(world_8, time_3, 0.4, 0.85, scene);
+        damp = (dry * (1.0 + (0.55 * _e44))) + ((_e52 * (dry + metal::float3(0.02))) * 0.6);
+    }
+    if (water <= 0.0) {
+        metal::float3 _e62 = damp;
+        return _e62;
+    }
+    metal::float4 _e65 = item.air;
+    metal::float3 deep = (_e65.xyz * 0.8) + (dry * 0.16);
     pool = deep * ((_e13 < (shore + 0.03)) ? 1.2 : 1.0);
-    metal::float3 _e50 = pool;
-    pool = metal::mix(_e50, deep * 0.45, (1.0 - metal::smoothstep(0.9, 2.0, metal::abs(_e13 - shore) / step)) * 0.8);
-    metal::float3 _e64 = waded(world_8, time_3, pixel_5, sun);
+    metal::float3 _e80 = pool;
+    pool = metal::mix(_e80, deep * 0.45, (1.0 - metal::smoothstep(0.9, 2.0, metal::abs(_e13 - shore) / step)) * 0.8);
+    metal::float3 _e94 = waded(world_8, time_3, pixel_5, sun);
     metal::float2 sway = metal::float2(metal::sin((world_8.z * 21.0) + (time_3 * 1.7)) + (metal::sin((world_8.z * 47.0) - (time_3 * 2.9)) * 0.5), 0.0) * 0.012;
-    metal::float4 _e88 = reflected(world_8, _e64.xy + sway, scene, light_map, light_samp);
-    metal::float3 _e89 = pool;
-    float _e100 = item.toon.w;
-    pool = metal::mix(_e89, (_e88.xyz * 0.82) + (deep * 0.12), _e88.w * _e100);
-    metal::float3 _e103 = pool;
-    metal::float3 _e104 = pool;
-    metal::float4 _e109 = item.air;
-    pool = _e103 + ((((_e104 * 1.1) + (_e109.xyz * 0.5)) + metal::float3(0.05)) * _e64.z);
-    metal::float3 _e120 = pool;
-    float _e129 = rings(world_8.xz, 0.9, 0.5, time_3, pixel_5, item);
-    float _e138 = rings(world_8.xz + metal::float2(0.37), 1.1, 0.4, time_3 + 3.3, pixel_5, item);
-    metal::float3 _e143 = mirrored_lamps(world_8, time_3, 0.17, 0.25, scene);
-    pool = _e120 + ((((deep * 0.9) + metal::float3(0.015)) * metal::max(_e129, _e138)) + _e143);
-    float _e154 = rings(world_8.xz + metal::float2(0.2), 1.15, 0.1, time_3 * 2.0, pixel_5, item);
-    metal::float3 _e162 = mirrored_lamps(world_8, time_3, 0.4, 0.85, scene);
-    metal::float3 damp = (dry * (1.0 + (0.55 * _e154))) + ((_e162 * (dry + metal::float3(0.02))) * 0.6);
-    metal::float3 _e170 = pool;
-    return metal::mix(damp, _e170, water);
+    metal::float4 _e118 = reflected(world_8, _e94.xy + sway, scene, light_map, light_samp);
+    metal::float3 _e119 = pool;
+    float _e130 = item.toon.w;
+    pool = metal::mix(_e119, (_e118.xyz * 0.82) + (deep * 0.12), _e118.w * _e130);
+    metal::float3 _e133 = pool;
+    metal::float3 _e134 = pool;
+    metal::float4 _e139 = item.air;
+    pool = _e133 + ((((_e134 * 1.1) + (_e139.xyz * 0.5)) + metal::float3(0.05)) * _e94.z);
+    metal::float3 _e150 = pool;
+    float _e159 = rings(world_8.xz, 0.9, 0.5, time_3, pixel_5, item);
+    float _e168 = rings(world_8.xz + metal::float2(0.37), 1.1, 0.4, time_3 + 3.3, pixel_5, item);
+    metal::float3 _e173 = mirrored_lamps(world_8, time_3, 0.17, 0.25, scene);
+    pool = _e150 + ((((deep * 0.9) + metal::float3(0.015)) * metal::max(_e159, _e168)) + _e173);
+    metal::float3 _e176 = damp;
+    metal::float3 _e177 = pool;
+    return metal::mix(_e176, _e177, water);
 }
 
 metal::float3 turned(

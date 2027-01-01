@@ -57,6 +57,8 @@ pub struct MeshDraw { mesh: u64, inst: MeshInst, picture: Option<u64> = .None, s
     /// Glass only shows in puddles with this, and there its edges are hard.
     is_mirrored: bool = false
 }
+/// Whether every pixel of it is cut out, so that only its outline can show.
+pub fn MeshDraw.is_hollow(d: MeshDraw) -> bool { (d.look == .Toon || d.look == .Surface) && d.inst.color[3] < 0.5 }
 /// The picture beside the first one: what is in the shade, or what glows.
 pub fn MeshDraw.second(d: MeshDraw) -> Option<u64> { if d.look == .Toon { d.shade_picture } else { d.glow_picture } }
 
@@ -131,9 +133,9 @@ pub fn Scene.sun_block(s: Scene) -> Vec<f32> {
     for i in 0..MOST_SUNS {
         out.push(if i < s.suns.len() { let m = s.suns[i]; 2.0 / (SUN_SIDE.to_f32() * std.f32.sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8])) } else { 0.0 })
     }
-    for n in [std.f32.clamp(s.shadow.dark, 0.0, 2.0), std.f32.clamp(s.shadow.soft, 0.0, 8.0), s.own_suns().to_f32(), 0.0, s.shadow.tint[0], s.shadow.tint[1], s.shadow.tint[2], 0.0] { out.push(n) }
+    for n in [std.f32.clamp(s.shadow.dark, 0.0, 2.0), std.f32.clamp(s.shadow.soft, 0.0, 8.0), s.own_suns().to_f32(), s.steps.len().to_f32(), s.shadow.tint[0], s.shadow.tint[1], s.shadow.tint[2], 0.0] { out.push(n) }
     for i in 0..MOST_LAMPS { out.push(if i < s.lamps.len() && s.lamps[i].sun.is_some() { std.f32.clamp(s.lamps[i].dark, 0.0, 1.0) } else { 0.0 }) }
-    for i in 0..MOST_STEPS { for n in if i < s.steps.len() { s.steps[i] } else { [0.0f32, 0.0, 0.0, -1.0] } { out.push(n) } }
+    for i in 0..MOST_STEPS { for n in if i < s.steps.len() { s.steps[i] } else { [0.0f32; 4] } { out.push(n) } }
     out
 }
 /// Where the casters stand, and which of those places each has. The parts of a map share one.
@@ -151,7 +153,7 @@ pub fn Scene.is_shaded(s: Scene, d: MeshDraw) -> bool { !s.suns.is_empty() && (d
 /// Whether rain leaves puddles on this.
 pub fn Scene.is_flooded(s: Scene, d: MeshDraw) -> bool { d.look == .Surface && d.inst.glow[3] > 0.0 && s.is_shaded(d) }
 /// Whether this shows in the mirror. What is wet lies in it.
-pub fn Scene.shows_mirrored(s: Scene, d: MeshDraw) -> bool { match d.look { .Wet | .Patch => false, .Glass => d.is_mirrored, _ => !s.is_flooded(d) } }
+pub fn Scene.shows_mirrored(s: Scene, d: MeshDraw) -> bool { match d.look { .Wet | .Patch => false, .Glass => d.is_mirrored, _ => !d.is_hollow() && !s.is_flooded(d) } }
 /// The view of a mirror lying at `level`. It is upside down as well, so front faces stay in front.
 pub fn Scene.mirrored(s: Scene) -> [f32; 16] {
     let out = s.view_proj
