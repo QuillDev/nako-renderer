@@ -52,7 +52,7 @@ pub fn Scene.mesh_work(s: Scene, indices: u64 -> u64) -> (u64, u64) {
     for d in s.draws {
         let n = indices(d.mesh)
         if n == 0 { continue }
-        let times: u64 = if d.outlined { 2 } else { 1 }
+        let times: u64 = if d.is_hollow() { 0 } else { 1 } + if d.outlined { 1 } else { 0 }
         calls += times
         triangles += n / 3 * times
     }

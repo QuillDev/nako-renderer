@@ -8,6 +8,8 @@ struct Scene {
     // The viewer, then how far what is between it and `seen` has dissolved, from 0 to 1. The last of `seen` is how high the ground is.
     eye: vec4<f32>,
     seen: vec4<f32>,
+    // How high the mirror lies, then 1 in the view that is seen in it.
+    mirror: vec4<f32>,
 }
 
 struct Draw {
@@ -32,8 +34,10 @@ struct Pose { joints: array<mat4x4<f32>, 256> }
 @group(0) @binding(2) var<uniform> pose: Pose;
 @group(0) @binding(3) var<storage, read> spots: array<Spot>;
 // Four views from the sun and then the lamps, side by side in one picture, and how wide a pixel of each is in the world, for a lamp a metre away.
-// `look` is how dark its shadows are, how many pixels of the first view their edges reach and how many views are its own, and `tint` what they do to the light of the sky, as in `gfx.ShadowLook`. `lamps` is how dark the shadows from each lamp are.
-struct Sun { views: array<mat4x4<f32>, 4>, texels: vec4<f32>, look: vec4<f32>, tint: vec4<f32>, lamps: vec4<f32> }
+// `look` is how dark its shadows are, how many pixels of the first view their edges reach and how many views are its own, then how many steps there are, and `tint` what they do to the light of the sky, as in `gfx.ShadowLook`. `lamps` is how dark the shadows from each lamp are.
+struct Sun { views: array<mat4x4<f32>, 4>, texels: vec4<f32>, look: vec4<f32>, tint: vec4<f32>, lamps: vec4<f32>,
+    // Steps in puddles: where, then at which second. `ways` is how far their waves go to each cell around them, as in `gfx.Wave`.
+    steps: array<vec4<f32>, 8>, ways: array<vec4<f32>, 904> }
 @group(0) @binding(4) var<uniform> sun: Sun;
 @group(0) @binding(5) var sun_map: texture_depth_2d;
 @group(0) @binding(6) var sun_samp: sampler_comparison;
@@ -106,6 +110,8 @@ fn open_in(i: u32, at: vec3<f32>, reach: f32, pixel: vec2<f32>) -> f32 {
 fn reach_in(wide: f32) -> f32 { return select(clamp(sun.look.y * sun.texels.x / wide, 1.0, 8.0), sun.look.y, sun.look.y <= 1.0); }
 // How much of the sun reaches a place, from 0 to 1.
 fn sunshine(world: vec3<f32>, n: vec3<f32>, pixel: vec2<f32>) -> f32 {
+    // Shadows that don't show aren't worth looking up.
+    if (sun.look.x <= 0.0) { return 1.0; }
     for (var i = 0u; i < u32(sun.look.z); i++) {
         let wide = sun.texels[i];
         let reach = reach_in(wide);
@@ -167,6 +173,8 @@ fn lamplight(world: vec3<f32>, n: vec3<f32>, shift: f32) -> vec3<f32> {
     let n = normalize(p.normal) * select(-1.0, 1.0, front);
     return drawn(p, front, sun_left(sunshine(p.world + scene.sun.xyz * item.rim.w, select(n, vec3<f32>(0.0), item.rim.w > 0.0), p.at.xy)));
 }
+// The picture of the mirror also keeps how high what it shows is, from 32 up. It is 0 where nothing shows.
+fn finished(c: vec3<f32>, world: vec3<f32>) -> vec4<f32> { return vec4<f32>(c, select(1.0, clamp(world.y - scene.mirror.x + 32.0, 1.0, 63.0), scene.mirror.y > 0.5)); }
 // A pattern to leave pixels out by, from 0 to 1.
 fn dots(at: vec4<f32>) -> f32 { return fract(52.9829189 * fract(dot(floor(at.xy), vec2<f32>(0.06711056, 0.00583715)))) * 0.98 + 0.01; }
 fn drawn(p: Point, front: bool, open: f32) -> vec4<f32> {
@@ -186,7 +194,7 @@ fn drawn(p: Point, front: bool, open: f32) -> vec4<f32> {
     let edge = smoothstep(0.62 - 0.2 * wide, 0.88 - 0.16 * wide, 1.0 - abs(dot(n, look)) / max(length(look), 0.000001)) * smoothstep(-0.45 * wide, 0.5 - 0.2 * wide, dot(n, d.rim.xyz));
     // A little of a lamp's own colour comes back from any surface, so blond hair turns pink and not orange.
     let c = toon(p.normal, front, p.shift, dark, lit.rgb, open) + d.glow.rgb * edge + mix(lit.rgb, vec3<f32>(dot(lit.rgb, grey)), 0.3) * lamplight(p.world, n, p.shift);
-    return vec4<f32>(mix(c, d.air.rgb, 1.0 - exp(-d.air.w / p.at.w)), 1.0);
+    return finished(mix(c, d.air.rgb, 1.0 - exp(-d.air.w / p.at.w)), p.world);
 }
 @fragment fn patch_fs(p: Point) -> @location(0) vec4<f32> {
     let far = length(p.uv - 0.5) * 2.0;
@@ -232,9 +240,221 @@ fn surface(p: Point, front: bool, lamps: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(mix(film(color.rgb * light + glow), item.edge.rgb, haze), color.a * item.color.a);
 }
 @fragment fn surface_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let c = surface(p, front, vec3<f32>(0.0));
+    // In the mirror this draws glass too.
+    let c = surface(p, front, lamps_through(p.world) * scene.mirror.y);
     if (c.a < 0.5 || dissolves(p, front)) { discard; }
-    return vec4<f32>(c.rgb, 1.0);
+    return finished(c.rgb, p.world);
+}
+// Whole numbers, since cards round `sin` differently and each would get puddles of its own.
+fn spot(p: vec2<f32>) -> f32 {
+    let i = vec2<u32>(vec2<i32>(p));
+    var h = (i.x * 1597334677u) ^ (i.y * 3812015801u);
+    h = (h ^ (h >> 15u)) * 2246822519u;
+    h = (h ^ (h >> 13u)) * 3266489917u;
+    return f32((h ^ (h >> 16u)) >> 8u) / 16777216.0;
+}
+fn cloud(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let k = f * f * (3.0 - 2.0 * f);
+    return mix(mix(spot(i), spot(i + vec2<f32>(1.0, 0.0)), k.x), mix(spot(i + vec2<f32>(0.0, 1.0)), spot(i + 1.0), k.x), k.y);
+}
+// How hard it rains, and where the puddles lie. Each whole number puts them elsewhere.
+fn pours() -> f32 { return fract(item.shade.w * 0.5) * 2.0; }
+// How deep rain stands at a place on level ground, from 0 to 1.
+fn standing(at: vec2<f32>) -> f32 {
+    return cloud(at * vec2<f32>(0.62, 1.15) + floor(item.shade.w * 0.5)) * 0.8 + cloud(at * vec2<f32>(1.5, 2.1)) * 0.14 + cloud(at * 5.0) * 0.06;
+}
+// The same, then how fast it gets deeper along x and z.
+fn cloud_slope(p: vec2<f32>) -> vec3<f32> {
+    let i = floor(p);
+    let f = fract(p);
+    let k = f * f * (3.0 - 2.0 * f);
+    let d = 6.0 * f * (1.0 - f);
+    let a = vec2<f32>(spot(i), spot(i + vec2<f32>(1.0, 0.0)));
+    let b = vec2<f32>(spot(i + vec2<f32>(0.0, 1.0)), spot(i + 1.0));
+    let low = mix(a.x, a.y, k.x);
+    let high = mix(b.x, b.y, k.x);
+    return vec3<f32>(mix(low, high, k.y), d.x * mix(a.y - a.x, b.y - b.x, k.y), d.y * (high - low));
+}
+fn standing_slope(at: vec2<f32>) -> vec3<f32> {
+    return cloud_slope(at * vec2<f32>(0.62, 1.15) + floor(item.shade.w * 0.5)) * vec3<f32>(1.0, 0.62, 1.15) * 0.8 + cloud_slope(at * vec2<f32>(1.5, 2.1)) * vec3<f32>(1.0, 1.5, 2.1) * 0.14 + cloud_slope(at * 5.0) * vec3<f32>(1.0, 5.0, 5.0) * 0.06;
+}
+// Each square of the ground, moved by `off`, gets one drop at a time. Where the last one fell, then how far along its ring is, from 0 to 1. `gfx.next_drop` works out the same ones.
+// Rings get up to `wide` metres across and stay inside their own square, so none is cut off at its edge.
+fn drop_in(ground: vec2<f32>, off: f32, square: f32, wide: f32, time: f32) -> vec3<f32> {
+    let home = floor((ground + off) / square);
+    let clock = time * 1.25 + spot(home) * 8.0;
+    let turn = floor(clock);
+    let own = turn - floor(turn / 80.0) * 80.0;
+    let seed = home + vec2<f32>(own * 7.0, own * 13.0);
+    let mid = (home + 0.5) * square + (vec2<f32>(spot(seed), spot(seed + 91.0)) - 0.5) * (square - wide) - off;
+    return vec3<f32>(mid, select(1.0, clock - turn, spot(seed + 47.0) <= pours()));
+}
+// Drops on ground that isn't under water leave small rings. `pixel` is how wide a pixel is there.
+fn spattered(ground: vec2<f32>, time: f32, pixel: f32) -> f32 {
+    let drop = drop_in(ground, 0.2, 1.15, 0.1, time);
+    return (1.0 - smoothstep(pixel * 0.6, pixel * 1.8, abs(length(ground - drop.xy) - 0.05 * sqrt(drop.z)))) * (1.0 - drop.z);
+}
+// Waves from drops: how far they move what the water shows, in metres, then how high they stand. `depth` is how deep it is here and how fast that changes.
+fn dropped(ground: vec2<f32>, time: f32, pixel: f32, depth: vec3<f32>, shore: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    let steep = max(length(depth.yz), 0.05);
+    let away = depth.yz / steep;
+    let deep = depth.x - shore;
+    let off = deep / steep;
+    for (var kind = 0; kind < 2; kind++) {
+        let one = select(vec4<f32>(0.0, 0.9, 0.5, 0.0), vec4<f32>(0.37, 1.1, 0.4, 3.3), kind == 1);
+        for (var part = 0; part < 2; part++) {
+            // What comes back off the shore is the ring as it would stand behind it, folded over.
+            let back = part == 1;
+            let loud = select(1.0, 0.75 * clamp(1.5 - off / 0.18, 0.0, 1.0), back);
+            if (loud <= 0.0) { continue; }
+            let at = select(ground, ground - away * off * 2.0, back);
+            let drop = drop_in(at, one.x, one.y, one.z, time + one.w);
+            if (drop.z >= 1.0) { continue; }
+            let to = at - drop.xy;
+            let far = max(length(to), 0.001);
+            let by = far - one.z * 0.5 * sqrt(drop.z);
+            if (abs(by) > 0.07) { continue; }
+            // The drop has to fall in water, and its ring stays in it.
+            let end = select(ground, ground - away * off, back);
+            var dry = false;
+            for (var i = 0; i < 3; i++) { if (standing(mix(drop.xy, end, f32(i) / 3.0)) < shore) { dry = true; } }
+            // Folding only works where the shore is nearly straight.
+            if (back && abs(standing(at) - shore + deep) > max(deep, 0.02) * 0.6) { dry = true; }
+            if (dry) { continue; }
+            let left = (1.0 - drop.z) * loud;
+            let way = select(to / far, reflect(to / far, away), back);
+            let bend = by / 0.03;
+            let dip = (by + 0.035) / 0.018;
+            sum += vec3<f32>(way * bend * exp(-bend * bend) * 0.03, 1.0 - smoothstep(pixel * 0.6, pixel * 1.8, abs(by)) - 0.4 * exp(-dip * dip)) * left;
+        }
+    }
+    return sum;
+}
+// Lamps in wet ground. Waves draw each out into a streak, from under the lamp to where a still mirror would show it. `wide` is how far it spreads, in metres, and `least` what is left of it between the waves.
+fn mirrored_lamps(world: vec3<f32>, time: f32, wide: f32, least: f32) -> vec3<f32> {
+    // Towards the viewer. Everything on that line shows at the same place.
+    let m = transpose(scene.view_proj);
+    let at = scene.view_proj * vec4<f32>(world, 1.0);
+    var v = cross(m[0].xyz - m[3].xyz * (at.x / at.w), m[1].xyz - m[3].xyz * (at.y / at.w));
+    v = v * select(-1.0, 1.0, v.y > 0.0);
+    let level = max(length(v.xz), 0.0001);
+    let near = v.xz / level;
+    var sum = vec3<f32>(0.0);
+    for (var i = 0; i < i32(scene.sun.w); i++) {
+        let lamp = scene.lamps[i];
+        let high = lamp.at.y - world.y;
+        if (high <= 0.0) { continue; }
+        let to = world.xz - lamp.at.xz;
+        let along = dot(to, near);
+        let far = along * v.y / (high * level);
+        let side = to.x * near.y - to.y * near.x + (sin(along * 23.0 - time * 2.6) + sin(along * 51.0 + time * 3.7) * 0.5) * 0.035;
+        let gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin(along * 34.0 - time * 1.9 + sin(along * 9.0) * 1.5)));
+        let most = max(lamp.color.r, max(lamp.color.g, lamp.color.b));
+        sum += lamp.color.rgb / max(most, 0.001) * min(most * 0.4, 1.2) * gap * exp(-side * side / (wide * wide)) * smoothstep(-0.12, 0.1, far) * (1.0 - smoothstep(0.55, 1.25, far));
+    }
+    return sum;
+}
+// What still water shows at a place, then how much of it there is to see. `off` is how far waves move it along the ground, in metres.
+fn reflected(world: vec3<f32>, off: vec2<f32>) -> vec4<f32> {
+    let m = scene.view_proj;
+    let higher = world.y - scene.mirror.x;
+    let p = m * vec4<f32>(world.x + off.x, world.y - higher * 2.0, world.z + off.y, 1.0);
+    let uv = p.xy / p.w * 0.5 + 0.5;
+    let c = textureSampleLevel(light_map, light_samp, uv, 0.0);
+    // Without perspective the one picture, moved up or down, also fits water at other heights.
+    let fits = select(0.0, 1.0, abs(higher) < 0.1 || abs(m[0].w) + abs(m[1].w) + abs(m[2].w) < 0.000001);
+    let inside = smoothstep(0.0, 0.03, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+    // What stands lower than the water doesn't show in it.
+    return vec4<f32>(min(c.rgb, vec3<f32>(1.6)), fits * inside * smoothstep(-0.14, -0.05, c.a - 32.0 - higher));
+}
+// How far the waves of a step go to get to one cell around it, or with `part` 1 their echo off the shore, in steps of 1/160 metre. 255 is never.
+fn way_to(i: i32, part: i32, x: i32, y: i32) -> f32 {
+    let n = part * 676 + clamp(y, 0, 25) * 26 + clamp(x, 0, 25);
+    let k = n / 3;
+    let row = sun.ways[i * 113 + k / 4];
+    return f32((u32(row[k % 4]) >> u32((n % 3) * 8)) & 255u);
+}
+// The same between cells, `to` metres away from the step: how many metres they go, then how much more that gets each metre along the ground.
+// It is below 0 where nothing shows while the first wave has gone `front` metres.
+fn way_at(i: i32, part: i32, to: vec2<f32>, front: f32) -> vec3<f32> {
+    let at = to / 0.1 + 12.5;
+    let c = vec2<i32>(floor(at + 0.5));
+    let f = at - vec2<f32>(c);
+    let own = way_to(i, part, c.x, c.y);
+    let ahead = own / 160.0 - front;
+    if (own > 254.0 || ahead > 0.25 || ahead < -1.2) { return vec3<f32>(-1.0, 0.0, 0.0); }
+    // A soft curve through three cells each way.
+    let wx = vec3<f32>(0.5 * (0.5 - f.x) * (0.5 - f.x), 0.75 - f.x * f.x, 0.5 * (0.5 + f.x) * (0.5 + f.x));
+    let wy = vec3<f32>(0.5 * (0.5 - f.y) * (0.5 - f.y), 0.75 - f.y * f.y, 0.5 * (0.5 + f.y) * (0.5 + f.y));
+    let dx = vec3<f32>(f.x - 0.5, -2.0 * f.x, f.x + 0.5);
+    let dy = vec3<f32>(f.y - 0.5, -2.0 * f.y, f.y + 0.5);
+    var sum = vec3<f32>(0.0);
+    for (var y = 0; y < 3; y++) {
+        var row = vec3<f32>(way_to(i, part, c.x - 1, c.y + y - 1), way_to(i, part, c.x, c.y + y - 1), way_to(i, part, c.x + 1, c.y + y - 1));
+        row = select(row, vec3<f32>(own), row > vec3<f32>(254.0));
+        let along = dot(row, wx);
+        sum += vec3<f32>(along * wy[y], dot(row, dx) * wy[y], along * dy[y]);
+    }
+    return vec3<f32>(sum.x / 160.0, sum.yz / 16.0);
+}
+// Waves from steps: how far they move what the water shows, in metres, then how high they stand. They come back off the shore, and dry ground stops them.
+// Each has a dip behind its peak. All of them add up, so waves that meet stand higher or cancel out.
+fn waded(world: vec3<f32>, time: f32, pixel: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    let count = i32(sun.look.w);
+    for (var i = 0; i < count; i++) {
+        let one = sun.steps[i];
+        let age = fract((time - one.w) / 64.0) * 64.0;
+        let to = world.xz - one.xz;
+        let wide = max(abs(to.x), abs(to.y));
+        if (age > 1.9 || wide > 1.25 || abs(one.y - world.y) > 0.2) { continue; }
+        let front = 0.05 + age * 0.75;
+        // Each later step calms the ones before it, so the oldest is hardly seen when it makes room.
+        let left = pow(1.0 - age / 1.9, 0.7) * (1.0 - clamp((wide - 1.0) * 4.0, 0.0, 1.0)) * (1.0 - f32(count - 1 - i) / 8.0);
+        for (var part = 0; part < 2; part++) {
+            let way = way_at(i, part, to, front);
+            if (way.x < 0.0) { continue; }
+            let behind = front - way.x;
+            let steep = length(way.yz);
+            let loud = left * select(0.7, 1.0, part == 0);
+            sum += vec3<f32>(way.yz / max(steep, 0.001) * sin(behind * 26.0) * smoothstep(-0.04, 0.03, behind) * exp(-max(behind, 0.0) * 4.0) * loud * 0.085, 0.0);
+            for (var k = 0; k < 3 - part; k++) {
+                let ring = behind - f32(k) * 0.13;
+                let dip = (ring - 0.065) / 0.03;
+                sum.z += (1.0 - smoothstep(pixel * 1.3, pixel * 2.8, abs(ring) / max(steep, 0.5)) - 0.45 * exp(-dip * dip)) * loud * (1.0 - f32(k) * 0.27) * step(f32(k) * 0.13 + 0.03, front);
+            }
+        }
+    }
+    return sum;
+}
+// What rain makes of level ground. `item.toon.w` is how clearly the water mirrors, and `item.air` is the colour of standing water, then the time in seconds. `item.glow.w` is how much of the ground it covers.
+fn rained_on(dry: vec3<f32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let time = item.air.w;
+    let pixel = length(fwidth(world.xz)) * 0.7;
+    let slope = standing_slope(world.xz);
+    let depth = slope.x;
+    let shore = 1.0 - item.glow.w * 0.5;
+    let step_ = max(fwidth(depth), 0.00001);
+    if (n.y < 0.9) { return dry; }
+    let water = smoothstep(-0.5, 0.5, (depth - shore) / step_);
+    // Most ground is wholly one or the other, and pays only for that.
+    var damp = dry;
+    if (water < 1.0) { damp = dry * (1.0 + 0.55 * spattered(world.xz, time * 2.0, pixel)) + mirrored_lamps(world, time, 0.4, 0.85) * (dry + 0.02) * 0.6; }
+    if (water <= 0.0) { return damp; }
+    // One flat tone inside, a paler one along the shore and a thin dark line around it.
+    let deep = item.air.rgb * 0.8 + dry * 0.16;
+    var pool = deep * select(1.0, 1.2, depth < shore + 0.03);
+    pool = mix(pool, deep * 0.45, (1.0 - smoothstep(0.9, 2.0, abs(depth - shore) / step_)) * 0.8);
+    let wave = waded(world, time, pixel) + dropped(world.xz, time, pixel, slope, shore) * vec3<f32>(1.0, 1.0, 0.5);
+    let sway = vec2<f32>(sin(world.z * 21.0 + time * 1.7) + sin(world.z * 47.0 - time * 2.9) * 0.5, 0.0) * 0.012;
+    let seen = reflected(world, wave.xy + sway);
+    // Water keeps some of its own colour, and darkens what it mirrors a little.
+    pool = mix(pool, seen.rgb * 0.82 + deep * 0.12, seen.a * item.toon.w);
+    pool += (pool * 1.1 + item.air.rgb * 0.5 + 0.05) * clamp(wave.z, 0.0, 1.5) + mirrored_lamps(world, time, 0.17, 0.25);
+    return mix(damp, pool, water);
 }
 // Sunlight where nothing is in the way, and the light of the sky everywhere, which is weaker from below.
 @fragment fn surface_sun_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
@@ -258,22 +478,10 @@ fn surface(p: Point, front: bool, lamps: vec3<f32>) -> vec4<f32> {
             if (max(adds.r, max(adds.g, adds.b)) > 0.004) { lighting += adds * lamp_left(index, p.world, n, p.at.xy); } else { lighting += adds; }
         }
     }
+    var shown = color.rgb * lighting + glow;
+    if (item.glow.w > 0.0) { shown = rained_on(shown, p.world, n); }
     let haze = 1.0 - exp(-item.edge.w / p.at.w);
-    return vec4<f32>(mix(film(color.rgb * lighting + glow), item.edge.rgb, haze), 1.0);
-}
-// Whole numbers, since cards round `sin` differently and each would get puddles of its own.
-fn spot(p: vec2<f32>) -> f32 {
-    let i = vec2<u32>(vec2<i32>(p));
-    var h = (i.x * 1597334677u) ^ (i.y * 3812015801u);
-    h = (h ^ (h >> 15u)) * 2246822519u;
-    h = (h ^ (h >> 13u)) * 3266489917u;
-    return f32((h ^ (h >> 16u)) >> 8u) / 16777216.0;
-}
-fn cloud(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let k = f * f * (3.0 - 2.0 * f);
-    return mix(mix(spot(i), spot(i + vec2<f32>(1.0, 0.0)), k.x), mix(spot(i + vec2<f32>(0.0, 1.0)), spot(i + 1.0), k.x), k.y);
+    return finished(mix(film(shown), item.edge.rgb, haze), p.world);
 }
 // The second picture is the scene in the mirror.
 @fragment fn wet_fs(p: Point) -> @location(0) vec4<f32> {
