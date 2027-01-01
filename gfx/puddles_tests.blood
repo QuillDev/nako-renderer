@@ -1,0 +1,21 @@
+namespace gfx
+
+/// Whether the waves get to a place, as the shaders look it up.
+priv fn gets_to(w: Wave, x: f32, z: f32) -> bool {
+    let (i, j) = (wave_cell(x - w.from[0]), wave_cell(z - w.from[2]))
+    (w.reach[(j * 2 + i / 24).to_u64()].to_u64() >> (i % 24).to_u64()) & 1 == 1
+}
+
+test "waves cross their own puddle but not the dry ground to the next one" {
+    // Water to the left of x 5.3 and again from 5.6 on, with a step at x 5.
+    let w = Wave.new([5.0, 1.0, -2.0], [5.0, -2.0], 3.0) { p => p[0] < 5.3 || p[0] > 5.6 }
+    assert gets_to(w, 5.0, -2.0) && gets_to(w, 4.0, -2.0) && gets_to(w, 5.2, -1.2)
+    assert !gets_to(w, 5.45, -2.0) && !gets_to(w, 5.8, -2.0) && !gets_to(w, 6.1, -1.5)
+}
+
+test "waves pass through a gap in the shore, and not far behind what stands in the way" {
+    // A dry wall at x 0.3 that ends at z 0.2.
+    let w = Wave.new([0.0, 0.0, 0.0], [0.0, 0.0], 0.0) { p => p[0] < 0.3 || p[0] > 0.45 || p[1] > 0.2 }
+    assert gets_to(w, 0.8, 0.6) && gets_to(w, 0.38, 0.5)
+    assert !gets_to(w, 0.55, -0.9)
+}

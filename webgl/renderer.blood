@@ -7,6 +7,8 @@ const PASSES: [str; 11] = ["Upload", "Models", "Crowds", "Model outlines", "Crow
 const SPREADS: u64 = 6
 /// WebGL never asks for uniform offsets coarser than this, in floats.
 const STEP: u64 = 64
+/// How many of those `Sun` takes.
+const SUN_STEPS: u64 = (gfx.SUN_BYTES / 4 + STEP - 1) / STEP
 const INST: u32 = 176
 
 const IMAGE_VS: str = """
@@ -590,7 +592,7 @@ fn Canvas.draw_shade(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
         Gl.bind_texture(3, r.shade.map)
         return true
     }
-    // `Sun` takes two steps, then come its views as scenes and where the casters stand.
+    // After `Sun` come its views as scenes and where the casters stand.
     for v in s.suns { while numbers.len() % STEP != 0 { numbers.push(0.0) }; for n in s.block(v) { numbers.push(n) } }
     let (places, which) = s.stands()
     for model in places {
@@ -617,14 +619,14 @@ fn Canvas.draw_shade(mut r: Canvas, s: gfx.Scene) -> bool needs { Gl } {
             Gl.scissor((x + area.low[0]).to_i32(), (y + area.low[1]).to_i32(), area.high[0] - area.low[0], area.high[1] - area.low[1])
             Gl.clear(0.0, 0.0, 0.0, 0.0, DEPTH_BIT)
         }
-        Gl.bind_buffer_range(UNIFORMS, 0, r.shade.numbers, ((2 + sun) * STEP * 4).to_u32(), gfx.SCENE_BYTES.to_u32())
+        Gl.bind_buffer_range(UNIFORMS, 0, r.shade.numbers, ((SUN_STEPS + sun) * STEP * 4).to_u32(), gfx.SCENE_BYTES.to_u32())
         for i in 0..s.casters.len() {
             let c = s.casters[i]
             let own = r.shapes[c.mesh]
             if c.sun != sun || own.count == 0 { continue }
             let program = if c.picture.is_some() { r.shade.cut } else { r.shade.solid }
             if program != used { Gl.use_program(program); used = program }
-            Gl.bind_buffer_range(UNIFORMS, 1, r.shade.numbers, ((2 + s.suns.len() + which[i]) * STEP * 4).to_u32(), INST)
+            Gl.bind_buffer_range(UNIFORMS, 1, r.shade.numbers, ((SUN_STEPS + s.suns.len() + which[i]) * STEP * 4).to_u32(), INST)
             Gl.bind_buffer_range(UNIFORMS, 2, r.poses, (if c.pose is .Some(p) { p + 1 } else { 0 } * gfx.POSE_BYTES).to_u32(), gfx.POSE_BYTES.to_u32())
             if c.picture.is_some() { Gl.bind_texture(0, r.picture(c.picture)) }
             Gl.bind_vertex_array(own.array)

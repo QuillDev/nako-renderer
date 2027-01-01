@@ -100,9 +100,9 @@ pub const MOST_STEPS: u64 = 8
 /// `view_proj` maps to depth 0..1 with Y up. `sun` points towards the light and has length one. Size is in pixels.
 /// `bloom` is how much of what is brighter than 1 spreads around it. At 0 nothing does, and colours stop at 1.
 /// `suns` are views from the sun, the closest around the viewer first, then those from lamps. With any, a `Surface` without a `light_picture` and a `Toon` mesh are in the shade of the `casters`.
-/// `level` is how high the mirror lies. Puddles mirror the scene there, and without perspective at every height. `steps` are where someone stepped in one, then at which second of the water's time.
+/// `level` is how high the mirror lies. Puddles mirror the scene there, and without perspective at every height. `steps` send waves through them.
 /// Without `smooth`, a renderer that can leaves the edges rough. `Report.samples` says what it did.
-pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [], crowds: Vec<CrowdDraw> = [], smooth: bool = true, bloom: f32 = 0.0, lamps: Vec<Lamp> = [], suns: Vec<[f32; 16]> = [], casters: Vec<Caster> = [], shadow: ShadowLook = ShadowLook {}, through: Option<Through> = .None, level: f32 = 0.0, steps: Vec<[f32; 4]> = [] }
+pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [], crowds: Vec<CrowdDraw> = [], smooth: bool = true, bloom: f32 = 0.0, lamps: Vec<Lamp> = [], suns: Vec<[f32; 16]> = [], casters: Vec<Caster> = [], shadow: ShadowLook = ShadowLook {}, through: Option<Through> = .None, level: f32 = 0.0, steps: Vec<Wave> = [] }
 
 /// How many bytes `Scene.block` fills.
 pub const SCENE_BYTES: u64 = 128 + MOST_LAMPS * 32
@@ -120,7 +120,7 @@ pub fn Scene.block(s: Scene, view: [f32; 16], mirror: bool = false) -> Vec<f32> 
 }
 
 /// What the shaders in `mesh.wgsl` read as `Sun`.
-pub const SUN_BYTES: u64 = MOST_SUNS * 68 + 32 + MOST_LAMPS * 4 + MOST_STEPS * 16
+pub const SUN_BYTES: u64 = MOST_SUNS * 68 + 32 + MOST_LAMPS * 4 + MOST_STEPS * (16 + WAVE_REACH * 4)
 /// How many of the views are the sun's own.
 fn Scene.own_suns(s: Scene) -> u64 {
     let n = s.suns.len()
@@ -135,7 +135,8 @@ pub fn Scene.sun_block(s: Scene) -> Vec<f32> {
     }
     for n in [std.f32.clamp(s.shadow.dark, 0.0, 2.0), std.f32.clamp(s.shadow.soft, 0.0, 8.0), s.own_suns().to_f32(), s.steps.len().to_f32(), s.shadow.tint[0], s.shadow.tint[1], s.shadow.tint[2], 0.0] { out.push(n) }
     for i in 0..MOST_LAMPS { out.push(if i < s.lamps.len() && s.lamps[i].sun.is_some() { std.f32.clamp(s.lamps[i].dark, 0.0, 1.0) } else { 0.0 }) }
-    for i in 0..MOST_STEPS { for n in if i < s.steps.len() { s.steps[i] } else { [0.0f32; 4] } { out.push(n) } }
+    for i in 0..MOST_STEPS { for n in if i < s.steps.len() { s.steps[i].from } else { [0.0f32; 4] } { out.push(n) } }
+    for i in 0..MOST_STEPS { for n in if i < s.steps.len() { s.steps[i].reach } else { [0.0f32; 96] } { out.push(n) } }
     out
 }
 /// Where the casters stand, and which of those places each has. The parts of a map share one.

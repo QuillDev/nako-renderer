@@ -13,7 +13,7 @@ const AT_LEVELS: u64 = AT_LOOKS + gfx.CROWDS * 2 * DRAW_STEP
 const AT_POSES: u64 = AT_LEVELS + MOST_LEVELS * DRAW_STEP
 /// What the shaders read as `Sun`, each of its views as a scene of its own, then where the casters stand.
 const AT_SUN: u64 = AT_POSES + (gfx.MOST_POSES + 1) * gfx.POSE_BYTES
-const AT_SUNS: u64 = AT_SUN + 512
+const AT_SUNS: u64 = AT_SUN + (gfx.SUN_BYTES + DRAW_STEP - 1) / DRAW_STEP * DRAW_STEP
 const AT_CASTERS: u64 = AT_SUNS + gfx.MOST_SUNS * DRAW_STEP
 const LISTS_SIZE: u64 = AT_CASTERS + gfx.MOST_DRAWS * DRAW_STEP
 const DEPTH: u32 = 126

@@ -36,8 +36,8 @@ struct Pose { joints: array<mat4x4<f32>, 256> }
 // Four views from the sun and then the lamps, side by side in one picture, and how wide a pixel of each is in the world, for a lamp a metre away.
 // `look` is how dark its shadows are, how many pixels of the first view their edges reach and how many views are its own, then how many steps there are, and `tint` what they do to the light of the sky, as in `gfx.ShadowLook`. `lamps` is how dark the shadows from each lamp are.
 struct Sun { views: array<mat4x4<f32>, 4>, texels: vec4<f32>, look: vec4<f32>, tint: vec4<f32>, lamps: vec4<f32>,
-    // Steps in puddles: where, then at which second.
-    steps: array<vec4<f32>, 8> }
+    // Steps in puddles: where, then at which second. `reach` is the water each one's waves get to, as in `gfx.Wave`.
+    steps: array<vec4<f32>, 8>, reach: array<vec4<f32>, 192> }
 @group(0) @binding(4) var<uniform> sun: Sun;
 @group(0) @binding(5) var sun_map: texture_depth_2d;
 @group(0) @binding(6) var sun_samp: sampler_comparison;
@@ -265,8 +265,10 @@ fn pours() -> f32 { return fract(item.shade.w * 0.5) * 2.0; }
 fn standing(at: vec2<f32>) -> f32 {
     return cloud(at * vec2<f32>(0.62, 1.15) + floor(item.shade.w * 0.5)) * 0.8 + cloud(at * vec2<f32>(1.5, 2.1)) * 0.14 + cloud(at * 5.0) * 0.06;
 }
-// How strongly a ring from a drop shows. Each square of the ground gets one at a time, up to `wide` metres across, and `pixel` is how wide a pixel is there.
-fn rings(at: vec2<f32>, square: f32, wide: f32, time: f32, pixel: f32) -> f32 {
+// How strongly a ring from a drop shows. Each square of the ground, moved by `off`, gets one at a time, up to `wide` metres across, and `pixel` is how wide a pixel is there.
+// With a `shore` above 0 the drop has to fall in water, and its ring stays in it.
+fn rings(ground: vec2<f32>, off: f32, square: f32, wide: f32, time: f32, pixel: f32, shore: f32) -> f32 {
+    let at = ground + off;
     let home = floor(at / square);
     let clock = time * 1.25 + spot(home) * 8.0;
     let turn = floor(clock);
@@ -275,7 +277,10 @@ fn rings(at: vec2<f32>, square: f32, wide: f32, time: f32, pixel: f32) -> f32 {
     // Rings stay inside their own square, so none is cut off at its edge.
     let mid = (home + 0.5) * square + (vec2<f32>(spot(seed), spot(seed + 91.0)) - 0.5) * (square - wide);
     let away = abs(length(at - mid) - wide * 0.5 * sqrt(k));
-    return (1.0 - smoothstep(pixel * 0.6, pixel * 1.8, away)) * (1.0 - k) * step(spot(seed + 47.0), pours());
+    let shows = (1.0 - smoothstep(pixel * 0.6, pixel * 1.8, away)) * (1.0 - k) * step(spot(seed + 47.0), pours());
+    if (shows <= 0.0 || shore <= 0.0) { return shows; }
+    for (var i = 0; i < 3; i++) { if (standing(mix(mid - off, ground, f32(i) / 3.0)) < shore) { return 0.0; } }
+    return shows;
 }
 // Lamps in wet ground. Waves draw each out into a streak, from under the lamp to where a still mirror would show it. `wide` is how far it spreads, in metres, and `least` what is left of it between the waves.
 fn mirrored_lamps(world: vec3<f32>, time: f32, wide: f32, least: f32) -> vec3<f32> {
@@ -314,6 +319,20 @@ fn reflected(world: vec3<f32>, off: vec2<f32>) -> vec4<f32> {
     // What stands lower than the water doesn't show in it.
     return vec4<f32>(min(c.rgb, vec3<f32>(1.6)), fits * inside * smoothstep(-0.14, -0.05, c.a - 32.0 - higher));
 }
+// Whether the waves of a step get to one cell around it.
+fn reaches(i: i32, x: i32, y: i32) -> f32 {
+    if (x < 0 || y < 0 || x >= 48 || y >= 48) { return 0.0; }
+    let n = y * 2 + x / 24;
+    let row = sun.reach[i * 24 + n / 4];
+    return f32((u32(row[n % 4]) >> u32(x % 24)) & 1u);
+}
+// The same between cells, `to` metres away from the step.
+fn reached(i: i32, to: vec2<f32>) -> f32 {
+    let at = to / 0.05625 + 23.5;
+    let c = vec2<i32>(floor(at));
+    let k = fract(at);
+    return mix(mix(reaches(i, c.x, c.y), reaches(i, c.x + 1, c.y), k.x), mix(reaches(i, c.x, c.y + 1), reaches(i, c.x + 1, c.y + 1), k.x), k.y);
+}
 // Waves from steps: how far they move what the water shows, in metres, then how strongly their rings show.
 fn waded(world: vec3<f32>, time: f32, pixel: f32) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
@@ -325,10 +344,14 @@ fn waded(world: vec3<f32>, time: f32, pixel: f32) -> vec3<f32> {
         let far = max(length(to), 0.001);
         let left = 1.0 - age / 1.7;
         let behind = 0.05 + age * 0.75 - far;
-        sum += vec3<f32>(to / far * sin(behind * 26.0) * smoothstep(-0.04, 0.03, behind) * exp(-max(behind, 0.0) * 4.0) * left * 0.085, 0.0);
+        if (behind < -0.04 - pixel * 2.8) { continue; }
+        // Dry ground stops them.
+        let open = reached(i, to);
+        if (open <= 0.0) { continue; }
+        sum += vec3<f32>(to / far * sin(behind * 26.0) * smoothstep(-0.04, 0.03, behind) * exp(-max(behind, 0.0) * 4.0) * left * open * 0.085, 0.0);
         for (var k = 0; k < 3; k++) {
             let ring = behind - f32(k) * 0.13;
-            sum.z = max(sum.z, (1.0 - smoothstep(pixel * 1.3, pixel * 2.8, abs(ring))) * sqrt(left) * (1.0 - f32(k) * 0.25) * step(f32(k) * 0.13, age * 0.75));
+            sum.z = max(sum.z, (1.0 - smoothstep(pixel * 1.3, pixel * 2.8, abs(ring))) * sqrt(left) * open * (1.0 - f32(k) * 0.25) * step(f32(k) * 0.13, age * 0.75));
         }
     }
     return sum;
@@ -344,7 +367,7 @@ fn rained_on(dry: vec3<f32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let water = smoothstep(-0.5, 0.5, (depth - shore) / step_);
     // Most ground is wholly one or the other, and pays only for that.
     var damp = dry;
-    if (water < 1.0) { damp = dry * (1.0 + 0.55 * rings(world.xz + 0.2, 1.15, 0.1, time * 2.0, pixel)) + mirrored_lamps(world, time, 0.4, 0.85) * (dry + 0.02) * 0.6; }
+    if (water < 1.0) { damp = dry * (1.0 + 0.55 * rings(world.xz, 0.2, 1.15, 0.1, time * 2.0, pixel, 0.0)) + mirrored_lamps(world, time, 0.4, 0.85) * (dry + 0.02) * 0.6; }
     if (water <= 0.0) { return damp; }
     // One flat tone inside, a paler one along the shore and a thin dark line around it.
     let deep = item.air.rgb * 0.8 + dry * 0.16;
@@ -356,7 +379,7 @@ fn rained_on(dry: vec3<f32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     // Water keeps some of its own colour, and darkens what it mirrors a little.
     pool = mix(pool, seen.rgb * 0.82 + deep * 0.12, seen.a * item.toon.w);
     pool += (pool * 1.1 + item.air.rgb * 0.5 + 0.05) * wave.z;
-    pool += (deep * 0.9 + 0.015) * max(rings(world.xz, 0.9, 0.5, time, pixel), rings(world.xz + 0.37, 1.1, 0.4, time + 3.3, pixel)) + mirrored_lamps(world, time, 0.17, 0.25);
+    pool += (deep * 0.9 + 0.015) * max(rings(world.xz, 0.0, 0.9, 0.5, time, pixel, shore), rings(world.xz, 0.37, 1.1, 0.4, time + 3.3, pixel, shore)) + mirrored_lamps(world, time, 0.17, 0.25);
     return mix(damp, pool, water);
 }
 // Sunlight where nothing is in the way, and the light of the sky everywhere, which is weaker from below.
