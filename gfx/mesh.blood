@@ -32,7 +32,7 @@ pub struct MeshInst {
     /// On `Toon`, `glow` lights the edges that turn towards `rim`. Its own last number is how far the mesh has dissolved, from 0 to 1. The last of `rim` is how far towards the sun its shade is looked up, so it doesn't shade itself. `air` is the colour of the haze, then how much of it a metre adds.
     /// On a `Surface` that receives sun shadows, set `rim` to its unlit RGB tint followed by 1 to receive `Scene.lamps`.
     /// `Glass` takes the same, from lamps on either side of it. They brighten it up to white and no further.
-    /// That `Surface` is rained on where it is level when the last of its `glow` is above 0, which is how much of it stands under water. The last of `shade` is then how hard it rains, above 0 and below 2, plus twice a whole number that picks where the puddles lie. `air` is the colour of the water, then the time in seconds.
+    /// That `Surface` is rained on where it is level when the last of its `glow` is above 0, which is how much of it stands under water. The last of `toon` is then how clearly the water mirrors the scene, which needs `bloom`. The last of `shade` is then how hard it rains, above 0 and below 2, plus twice a whole number that picks where the puddles lie. `air` is the colour of the water, then the time in seconds.
     rim: [f32; 4] = [0.0; 4]
     air: [f32; 4] = [0.0; 4]
 }
@@ -53,7 +53,10 @@ pub fn Look.is_blended(l: Look) -> bool { l == .Glass || l == .Patch }
 
 /// One mesh with its pictures. Without a picture the colour alone is used. `pose` is a place in the scene's `poses`, and without one the mesh keeps its own shape.
 @derive(Copy)
-pub struct MeshDraw { mesh: u64, inst: MeshInst, picture: Option<u64> = .None, shade_picture: Option<u64> = .None, outlined: bool = false, pose: Option<u64> = .None, look: Look = .Toon, glow_picture: Option<u64> = .None, light_picture: Option<u64> = .None }
+pub struct MeshDraw { mesh: u64, inst: MeshInst, picture: Option<u64> = .None, shade_picture: Option<u64> = .None, outlined: bool = false, pose: Option<u64> = .None, look: Look = .Toon, glow_picture: Option<u64> = .None, light_picture: Option<u64> = .None
+    /// Glass only shows in puddles with this, and there its edges are hard.
+    is_mirrored: bool = false
+}
 /// The picture beside the first one: what is in the shade, or what glows.
 pub fn MeshDraw.second(d: MeshDraw) -> Option<u64> { if d.look == .Toon { d.shade_picture } else { d.glow_picture } }
 
@@ -89,28 +92,33 @@ fn ShadowLook.sky_left(s: ShadowLook, open: f32) -> [f32; 3] {
     toward([1.0; 3], [s.tint[0] * left, s.tint[1] * left, s.tint[2] * left], (1.0 - open) * std.f32.clamp(s.dark, 0.0, 1.0))
 }
 
+/// How many steps can send waves through puddles at once.
+pub const MOST_STEPS: u64 = 8
+
 /// `view_proj` maps to depth 0..1 with Y up. `sun` points towards the light and has length one. Size is in pixels.
 /// `bloom` is how much of what is brighter than 1 spreads around it. At 0 nothing does, and colours stop at 1.
 /// `suns` are views from the sun, the closest around the viewer first, then those from lamps. With any, a `Surface` without a `light_picture` and a `Toon` mesh are in the shade of the `casters`.
+/// `level` is how high the mirror lies. Puddles mirror the scene there, and without perspective at every height. `steps` are where someone stepped in one, then at which second of the water's time.
 /// Without `smooth`, a renderer that can leaves the edges rough. `Report.samples` says what it did.
-pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [], crowds: Vec<CrowdDraw> = [], smooth: bool = true, bloom: f32 = 0.0, lamps: Vec<Lamp> = [], suns: Vec<[f32; 16]> = [], casters: Vec<Caster> = [], shadow: ShadowLook = ShadowLook {}, through: Option<Through> = .None }
+pub struct Scene { view_proj: [f32; 16], sun: [f32; 4], background: [f32; 4], w: u32, h: u32, draws: Vec<MeshDraw> = [], poses: Vec<Pose> = [], crowds: Vec<CrowdDraw> = [], smooth: bool = true, bloom: f32 = 0.0, lamps: Vec<Lamp> = [], suns: Vec<[f32; 16]> = [], casters: Vec<Caster> = [], shadow: ShadowLook = ShadowLook {}, through: Option<Through> = .None, level: f32 = 0.0, steps: Vec<[f32; 4]> = [] }
 
 /// How many bytes `Scene.block` fills.
-pub const SCENE_BYTES: u64 = 112 + MOST_LAMPS * 32
-/// What the shaders in `mesh.wgsl` read as `Scene`, seen through `view`.
-pub fn Scene.block(s: Scene, view: [f32; 16]) -> Vec<f32> {
+pub const SCENE_BYTES: u64 = 128 + MOST_LAMPS * 32
+/// What the shaders in `mesh.wgsl` read as `Scene`, seen through `view`, or in the mirror.
+pub fn Scene.block(s: Scene, view: [f32; 16], mirror: bool = false) -> Vec<f32> {
     let out: Vec<f32> = Vec.with_capacity(SCENE_BYTES / 4)
     for n in view { out.push(n) }
     for n in [s.sun[0], s.sun[1], s.sun[2], s.lamps.len().to_f32()] { out.push(n) }
     for l in s.lamps { for n in [l.at[0], l.at[1], l.at[2], l.size, l.color[0], l.color[1], l.color[2], (l.sun ?? 0).to_f32()] { out.push(n) } }
-    while out.len() < SCENE_BYTES / 4 - 8 { out.push(0.0) }
+    while out.len() < SCENE_BYTES / 4 - 12 { out.push(0.0) }
     if s.through is .Some(t) { for n in [t.from[0], t.from[1], t.from[2], t.amount, t.to[0], t.to[1], t.to[2], t.floor] { out.push(n) } }
     else { for _ in 0..8u64 { out.push(0.0) } }
+    for n in [s.level, if mirror { 1.0 } else { 0.0 }, 0.0, 0.0] { out.push(n) }
     out
 }
 
 /// What the shaders in `mesh.wgsl` read as `Sun`.
-pub const SUN_BYTES: u64 = MOST_SUNS * 68 + 32 + MOST_LAMPS * 4
+pub const SUN_BYTES: u64 = MOST_SUNS * 68 + 32 + MOST_LAMPS * 4 + MOST_STEPS * 16
 /// How many of the views are the sun's own.
 fn Scene.own_suns(s: Scene) -> u64 {
     let n = s.suns.len()
@@ -125,6 +133,7 @@ pub fn Scene.sun_block(s: Scene) -> Vec<f32> {
     }
     for n in [std.f32.clamp(s.shadow.dark, 0.0, 2.0), std.f32.clamp(s.shadow.soft, 0.0, 8.0), s.own_suns().to_f32(), 0.0, s.shadow.tint[0], s.shadow.tint[1], s.shadow.tint[2], 0.0] { out.push(n) }
     for i in 0..MOST_LAMPS { out.push(if i < s.lamps.len() && s.lamps[i].sun.is_some() { std.f32.clamp(s.lamps[i].dark, 0.0, 1.0) } else { 0.0 }) }
+    for i in 0..MOST_STEPS { for n in if i < s.steps.len() { s.steps[i] } else { [0.0f32, 0.0, 0.0, -1.0] } { out.push(n) } }
     out
 }
 /// Where the casters stand, and which of those places each has. The parts of a map share one.
@@ -139,21 +148,25 @@ pub fn Scene.stands(s: Scene) -> (Vec<[f32; 16]>, Vec<u64>) {
 /// Whether the sun's shadows fall on this.
 pub fn Scene.is_shaded(s: Scene, d: MeshDraw) -> bool { !s.suns.is_empty() && (d.look == .Toon || d.look == .Surface && d.light_picture.is_none()) }
 
-/// The view of a mirror lying at height 0. It is upside down as well, so front faces stay in front.
+/// Whether rain leaves puddles on this.
+pub fn Scene.is_flooded(s: Scene, d: MeshDraw) -> bool { d.look == .Surface && d.inst.glow[3] > 0.0 && s.is_shaded(d) }
+/// Whether this shows in the mirror. What is wet lies in it.
+pub fn Scene.shows_mirrored(s: Scene, d: MeshDraw) -> bool { match d.look { .Wet | .Patch => false, .Glass => d.is_mirrored, _ => !s.is_flooded(d) } }
+/// The view of a mirror lying at `level`. It is upside down as well, so front faces stay in front.
 pub fn Scene.mirrored(s: Scene) -> [f32; 16] {
     let out = s.view_proj
-    for i in 0..4u64 { out[4 + i] = 0.0 - out[4 + i] }
+    for i in 0..4u64 { out[12 + i] = out[12 + i] + out[4 + i] * s.level * 2.0; out[4 + i] = 0.0 - out[4 + i] }
     for i in 0..4u64 { out[i * 4 + 1] = 0.0 - out[i * 4 + 1] }
     out
 }
-pub fn Scene.mirrors(s: Scene) -> bool { s.bloom > 0.0 && s.draws.any({ d => d.look == .Wet }) }
+pub fn Scene.mirrors(s: Scene) -> bool { s.bloom > 0.0 && s.draws.any({ d => d.look == .Wet || s.is_flooded(d) }) }
 
 /// Requested samples per pixel. A renderer without edge smoothing always draws one.
 pub fn Scene.samples(s: Scene) -> u32 { if s.smooth { 4 } else { 1 } }
 
 /// Draw a scene before this frame's commands. Show it with `image` and `SCENE`.
 pub fn Frame.scene(mut f: Frame, move s: Scene) -> bool {
-    if s.w == 0 || s.h == 0 || s.w > 16_384 || s.h > 16_384 || s.draws.len() > MOST_DRAWS || s.poses.len() > MOST_POSES || s.crowds.len() > CROWDS || s.lamps.len() > MOST_LAMPS || s.suns.len() > MOST_SUNS { return false }
+    if s.w == 0 || s.h == 0 || s.w > 16_384 || s.h > 16_384 || s.draws.len() > MOST_DRAWS || s.poses.len() > MOST_POSES || s.crowds.len() > CROWDS || s.lamps.len() > MOST_LAMPS || s.suns.len() > MOST_SUNS || s.steps.len() > MOST_STEPS { return false }
     for p in s.poses { if p.joints.len() > MOST_JOINTS { return false } }
     for d in s.draws {
         if d.pose is .Some(i) && i >= s.poses.len() { return false }

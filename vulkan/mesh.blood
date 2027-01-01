@@ -378,7 +378,7 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
     g.samples = g.stage.samples
     let base = g.stage.lists.at
     put<f32>(base, s.block(s.view_proj))
-    put<f32>(base + AT_MIRROR, s.block(s.mirrored()))
+    put<f32>(base + AT_MIRROR, s.block(s.mirrored(), true))
     for i in 0..s.draws.len() { put<gfx.MeshInst>(base + AT_DRAWS + i * DRAW_STEP, [s.draws[i].inst]) }
     put<f32>(base + AT_POSES, s.joints())
     if !g.skip_report && !g.stage.shapes.is_empty() {
@@ -390,7 +390,7 @@ fn Gpu.draw_scene(mut g: Gpu, s: gfx.Scene) needs { std.Unsafe, Driver } {
     g.draw_shade(s)
     if g.mirrors(s) {
         let (frame, w, h) = (g.stage.mirror.frame, g.stage.mirror.w, g.stage.mirror.h)
-        g.enter_scene(0, frame, w, h, s.background)
+        g.enter_scene(0, frame, w, h, [s.background[0], s.background[1], s.background[2], 0.0])
         g.draw_models(s, .Mirror)
         let _ = call(g.f.end_pass, g.commands)
         g.mark("Mirror")
@@ -454,18 +454,16 @@ fn Gpu.draw_models(mut g: Gpu, s: gfx.Scene, part: Part) needs { std.Unsafe, Dri
         let d = s.draws[i]
         let shape = g.stage.shapes[d.mesh]
         if shape.count == 0 { continue }
-        if part is .Outlines { if !d.outlined { continue } } else if d.look.is_blended() != (part is .Glass) { continue }
+        if part is .Mirror { if !s.shows_mirrored(d) { continue } } else if part is .Outlines { if !d.outlined { continue } } else if d.look.is_blended() != (part is .Glass) { continue }
         let asked: Option<u64> = if g.stage.hiding.asks && (part is .Models || part is .Late) { g.stage.hiding.places[i] } else { .None }
         if part is .Late && asked.is_none() || part is .Models && asked.is_some() && !g.stage.hiding.was_seen[i] { continue }
         if part is .Late && g.stage.hiding.was_seen[i] { continue }
-        // Nothing wet shows in the mirror, which lies in it.
-        if part is .Mirror && d.look == .Wet { continue }
         let wet = d.look == .Wet && mirrors
-        let which: u64 = if part is .Outlines { 1 } else { match d.look { .Toon => 0, .Surface => 5, .Glass => 6, .Wet => if wet { 7 } else { 5 }, .Patch => 8 } }
+        let which: u64 = if part is .Outlines { 1 } else { match d.look { .Toon => 0, .Surface => 5, .Glass => if part is .Mirror { 5 } else { 6 }, .Wet => if wet { 7 } else { 5 }, .Patch => 8 } }
         if !(part is .Outlines) && s.is_shaded(d) { which = if d.look == .Toon { 10 } else { 9 } }
         if which != last { let _ = call(g.f.use_pipeline, g.commands, 0, g.stage.rasters[g.stage.kind].pipelines[which]) }
         last = which
-        put<u64>(hand, [set, g.picture_or_white(d.picture), if wet { g.stage.mirror.picture.set } else { g.picture_or_white(d.second()) }, g.picture_or_white(d.light_picture)])
+        put<u64>(hand, [set, g.picture_or_white(d.picture), if wet { g.stage.mirror.picture.set } else { g.picture_or_white(d.second()) }, if mirrors && s.is_flooded(d) { g.stage.mirror.picture.set } else { g.picture_or_white(d.light_picture) }])
         put<u32>(offset, [(i * DRAW_STEP).to_u32(), (d.block() * gfx.POSE_BYTES).to_u32()])
         let _ = call(g.f.use_sets, g.commands, 0, g.stage.layout, 0, 4, hand, 2, offset)
         if held != .Some(shape.shelf) {

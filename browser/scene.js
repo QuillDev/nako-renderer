@@ -1,13 +1,13 @@
 // Draws a gfx.Scene with WebGPU. gfx/mesh.wgsl, cull.wgsl and depth.wgsl are the shaders, as on Vulkan.
 const DEPTH = 'depth32float'
 // No card asks for uniform offsets coarser than this.
-const STEP = 256, INST = 176, ABOUT = 240
+const STEP = 256, INST = 176, ABOUT = 256
 // Room for light brighter than 1, and how many times it is halved to spread.
 const BRIGHT = 'rgba16float', SPREADS = 6
 // The sun's four views lie side by side in one picture.
 const SUNS = 4, SUN_SIDE = 2048
 // `gfx.SUN_BYTES`.
-export const SUN = 320
+export const SUN = 448
 const POSE = 16384, SPOT = 48, LOOK = 256, DETAILS = 4, CALL = 20, CALLS = DETAILS * CALL
 // The indirect draws come first in `picked`, then a list of places in the crowd for each detail.
 const SHOWN = 256
@@ -47,7 +47,7 @@ export function createScenes(device, format, stored, { mesh, cull, depth, bloom 
     const levelLayout = groupLayout([uniform(0, C, true), store(1, C, 'storage'), { binding: 2, visibility: C, texture: { sampleType: 'depth', multisampled: samples > 1 } }])
     const over = { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } }
     const pipe = (vs, fs, own, buffers, cullMode, blend) => device.createRenderPipeline({
-      layout: layout([own, pictureLayout, pictureLayout, ...['surface_fs', 'glass_fs', 'wet_fs'].includes(fs) ? [pictureLayout] : []]),
+      layout: layout([own, pictureLayout, pictureLayout, ...['surface_fs', 'glass_fs', 'wet_fs', 'surface_sun_fs'].includes(fs) ? [pictureLayout] : []]),
       vertex: { module, entryPoint: vs, buffers }, fragment: { module, entryPoint: fs, targets: [{ format, blend }] },
       primitive: { cullMode }, multisample: { count: samples }, depthStencil: { format: DEPTH, depthWriteEnabled: !blend, depthCompare: 'less' },
     })
@@ -230,7 +230,7 @@ export function createScenes(device, format, stored, { mesh, cull, depth, bloom 
     suns(numbers, views, stands) {
       if (!shade) makeShade()
       device.queue.writeBuffer(shade.numbers, 0, numbers)
-      for (let i = 0; i < views.length / 60; i++) device.queue.writeBuffer(shade.views, i * STEP, views, i * 60, 60)
+      for (let i = 0; i < views.length / 64; i++) device.queue.writeBuffer(shade.views, i * STEP, views, i * 64, 64)
       send('stands', stands)
     },
     shade(part, whole) {
@@ -292,19 +292,19 @@ export function createScenes(device, format, stored, { mesh, cull, depth, bloom 
       mirrors = true
       pass = encoder.beginRenderPass({
         ...clock.pass(part),
-        colorAttachments: [{ view: (mirrorColor ?? mirror).createView(), resolveTarget: mirrorColor ? mirror.createView() : undefined, loadOp: 'clear', clearValue, storeOp: mirrorColor ? 'discard' : 'store' }],
+        colorAttachments: [{ view: (mirrorColor ?? mirror).createView(), resolveTarget: mirrorColor ? mirror.createView() : undefined, loadOp: 'clear', clearValue: [...clearValue.slice(0, 3), 0], storeOp: mirrorColor ? 'discard' : 'store' }],
         depthStencilAttachment: { view: mirrorDepth.createView(), depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'discard' },
       })
     },
     model(mesh, at, pose, color, second, light, pipe) {
       const own = camera => [[0, { buffer: camera }], [1, { buffer: lists.insts, size: INST }], [2, { buffer: lists.poses, size: POSE }]]
       const group = camera => bind(meshLayout, own(camera)), shaded = camera => bind(shadedLayout, [...own(camera), [4, { buffer: shade.numbers }], [5, shade.map], [6, shade.sampler]])
-      // The last two are the first two in the shade of the sun.
-      setPipeline(pipe > 5 ? (target.pipes.sunny ??= target.pipes.shaded())[pipe - 6] : target.pipes.models[pipe])
+      // 6 and 7 are the first two in the shade of the sun, and 8 is the last of them with puddles.
+      setPipeline(pipe > 5 ? (target.pipes.sunny ??= target.pipes.shaded())[Math.min(pipe - 6, 1)] : target.pipes.models[pipe])
       pass.setBindGroup(0, pipe > 5 ? mirrors ? shadedMirror ??= shaded(upside) : shadedGroup ??= shaded(about) : mirrors ? mirrorGroup ??= group(upside) : meshGroup ??= group(about), [at, pose])
       // What is wet shows the mirror.
       pass.setBindGroup(1, picture(color)); pass.setBindGroup(2, pipe === 3 ? target.mirrorGroup : picture(second))
-      if (pipe > 0 && pipe < 4) pass.setBindGroup(3, picture(light))
+      if (pipe > 0 && pipe < 4 || pipe > 6) pass.setBindGroup(3, pipe === 8 ? target.mirrorGroup : picture(light))
       pass.drawIndexed(shape(mesh))
     },
     bindCrowd(slot, at, color, shade, pipe) {

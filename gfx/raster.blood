@@ -288,7 +288,7 @@ fn Sheet.shade(t: Sheet, p: Corner, near: f32, s: Scene, d: MeshDraw, front: boo
     }
     let facing = std.f32.max(dot(n, [i.toon[0], i.toon[1], i.toon[2]]), 0.0)
     let out: [f32; 3] = [0.0; 3]
-    if i.toon[3] > 0.0 {
+    if i.toon[3] > 0.0 && !s.is_shaded(d) {
         let baked = t.texel(d.light_picture, [std.f32.clamp(p.light[0], 0.0, 0.99999), std.f32.clamp(p.light[1], 0.0, 0.99999)], pictures)
         for c in 0..3u64 { out[c] = i.color[c] * baked[c] * baked[c] * i.toon[3] }
     } else if s.is_shaded(d) {

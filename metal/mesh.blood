@@ -224,7 +224,7 @@ fn Stage.encode(mut s: Stage, device: Object, queue: Object, commands: Object, m
     if !scene.suns.is_empty() && !s.draw_shade(queue, commands, mut work, scene, textures, poses) { return false }
     if s.mirrors(scene) {
         let to = Onto { color: s.mirror_color, depth: s.mirror_depth ?? return false, end: s.mirror ?? return false }
-        let encoder = s.open_pass(work.part(queue, commands, "Mirror") ?? return false, scene, scene.mirrored(), to, true, true) ?? return false
+        let encoder = s.open_pass(work.part(queue, commands, "Mirror") ?? return false, scene, true, to, true, true) ?? return false
         s.draw_models(encoder, scene, .Mirror, textures, s.white ?? return false, poses)
         Metal.end(encoder)
     }
@@ -250,9 +250,9 @@ struct Onto { color: Option<Object>, depth: Object, end: Object }
 /// Keep the depth and colour between passes. Only the final pass resolves the picture.
 priv fn Stage.render_scene(s: Stage, commands: Object, scene: gfx.Scene, first: bool, last: bool) -> Option<Object> needs { Metal } {
     let end = if s.blooms { s.lit } else { s.shown }
-    s.open_pass(commands, scene, scene.view_proj, Onto { color: s.color, depth: s.depth ?? return .None, end: end ?? return .None }, first, last)
+    s.open_pass(commands, scene, false, Onto { color: s.color, depth: s.depth ?? return .None, end: end ?? return .None }, first, last)
 }
-priv fn Stage.open_pass(s: Stage, commands: Object, scene: gfx.Scene, view: [f32; 16], to: Onto, first: bool, last: bool) -> Option<Object> needs { Metal } {
+priv fn Stage.open_pass(s: Stage, commands: Object, scene: gfx.Scene, mirror: bool, to: Onto, first: bool, last: bool) -> Option<Object> needs { Metal } {
     let pass = Metal.pass(Metal.pass_desc())
     let color = Metal.at(Metal.colors(pass), 0)
     let resolve = to.color.is_some() && last
@@ -263,7 +263,7 @@ priv fn Stage.open_pass(s: Stage, commands: Object, scene: gfx.Scene, view: [f32
     Metal.load(color, load)
     Metal.store(color, if resolve { 2 } else { 1 })
     let c = scene.background
-    Metal.clear(color, Clear { red: c[0].to_f64(), green: c[1].to_f64(), blue: c[2].to_f64(), alpha: c[3].to_f64() })
+    Metal.clear(color, Clear { red: c[0].to_f64(), green: c[1].to_f64(), blue: c[2].to_f64(), alpha: if mirror { 0.0 } else { c[3].to_f64() } })
     let depth = Metal.depth(pass)
     Metal.target(depth, to.depth)
     Metal.load(depth, load)
@@ -273,7 +273,7 @@ priv fn Stage.open_pass(s: Stage, commands: Object, scene: gfx.Scene, view: [f32
     let encoder = Metal.render(commands, pass) ?? return .None
     Metal.select_depth(encoder, state)
     Metal.winding(encoder, 1) // counterclockwise
-    let numbers = scene.block(view)
+    let numbers = if mirror { scene.block(scene.mirrored(), true) } else { scene.block(scene.view_proj) }
     Metal.vertex_floats(encoder, numbers, gfx.SCENE_BYTES, 0)
     Metal.fragment_floats(encoder, numbers, gfx.SCENE_BYTES, 0)
     if !scene.suns.is_empty() { s.shade.hand(encoder, scene) }
@@ -324,11 +324,9 @@ priv fn Stage.draw_models(s: Stage, encoder: Object, scene: gfx.Scene, part: Par
     let size = std.mem.size_of<gfx.MeshInst>()
     for d in scene.draws {
         let .Some(shape) = s.shapes[d.mesh] else { continue }
-        if edge { if !d.outlined { continue } } else if d.look.is_blended() != (part is .Glass) { continue }
-        // Nothing wet shows in the mirror, which lies in it.
-        if part is .Mirror && d.look == .Wet { continue }
+        if part is .Mirror { if !scene.shows_mirrored(d) { continue } } else if edge { if !d.outlined { continue } } else if d.look.is_blended() != (part is .Glass) { continue }
         let wet = d.look == .Wet && mirrors
-        let which: u64 = if edge { 1 } else { match d.look { .Toon => if scene.is_shaded(d) { 9 } else { 0 }, .Surface => if scene.is_shaded(d) { 8 } else { 4 }, .Glass => 5, .Wet => if wet { 6 } else { 4 }, .Patch => 7 } }
+        let which: u64 = if edge { 1 } else { match d.look { .Toon => if scene.is_shaded(d) { 9 } else { 0 }, .Surface => if scene.is_shaded(d) { 8 } else { 4 }, .Glass => if part is .Mirror { 4 } else { 5 }, .Wet => if wet { 6 } else { 4 }, .Patch => 7 } }
         if which != last {
             let .Some(pipeline) = s.rasters[s.kind][which] else { continue }
             Metal.select_pipeline(encoder, pipeline)
@@ -339,7 +337,7 @@ priv fn Stage.draw_models(s: Stage, encoder: Object, scene: gfx.Scene, part: Par
         let second = if d.second() is .Some(i) { textures[i] ?? white } else { white }
         s.hand(encoder, if d.picture is .Some(i) { textures[i] ?? white } else { white }, 0)
         s.hand(encoder, if wet { s.mirror ?? white } else { second }, 1)
-        if d.look != .Toon { s.hand(encoder, if d.light_picture is .Some(i) { textures[i] ?? white } else { white }, 2) }
+        if d.look != .Toon { s.hand(encoder, if mirrors && scene.is_flooded(d) { s.mirror ?? white } else if d.light_picture is .Some(i) { textures[i] ?? white } else { white }, 2) }
         Metal.verts(encoder, poses, d.block() * gfx.POSE_BYTES, POSE_SLOT)
         Metal.verts(encoder, shape.points, 0, POINTS_SLOT)
         Metal.draw_indexed(encoder, 3, shape.count, 1, shape.indices, 0)

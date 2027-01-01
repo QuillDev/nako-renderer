@@ -55,11 +55,11 @@ export async function openBrowser(canvas, memory, onLost = console.error, { need
     browser_smooths: () => Number(draw.smooths),
     browser_depth_limit: () => draw.scenes.depthLimit,
     browser_scene(slot, w, h, samples, direct, x, y, view, insts, ni, joints, nj, looks, nl, fresh, nc, wide, high, size, levels, nz) {
-      return draw.scene({ slot, w, h, samples, direct, x, y, about: floats(view, 60), mirrored: floats(view + 240, 60), background: floats(view + 480, 4), bloom: floats(view + 496, 1)[0],
+      return draw.scene({ slot, w, h, samples, direct, x, y, about: floats(view, 64), mirrored: floats(view + 256, 64), background: floats(view + 512, 4), bloom: floats(view + 528, 1)[0],
         insts: bytes(insts, ni * 256), joints: floats(joints, nj), looks: bytes(looks, nl * 256), fresh: bytes(fresh, nc * 20),
         look: [wide, high], size, levels: bytes(levels, nz * 256) })
     },
-    browser_suns: (numbers, views, n, stands, ns) => draw.scenes.suns(floats(numbers, SUN / 4), floats(views, n * 60), bytes(stands, ns * 256)),
+    browser_suns: (numbers, views, n, stands, ns) => draw.scenes.suns(floats(numbers, SUN / 4), floats(views, n * 64), bytes(stands, ns * 256)),
     browser_shade: (part, whole) => draw.scenes.shade(part, whole),
     browser_sun: (i, x, y, w, h) => draw.scenes.sun(i, x, y, w, h),
     browser_cast: (mesh, at, pose, picture) => draw.scenes.cast(mesh, at, pose, picture),
