@@ -236,6 +236,79 @@ fn surface(p: Point, front: bool, lamps: vec3<f32>) -> vec4<f32> {
     if (c.a < 0.5 || dissolves(p, front)) { discard; }
     return vec4<f32>(c.rgb, 1.0);
 }
+// Whole numbers, since cards round `sin` differently and each would get puddles of its own.
+fn spot(p: vec2<f32>) -> f32 {
+    let i = vec2<u32>(vec2<i32>(p));
+    var h = (i.x * 1597334677u) ^ (i.y * 3812015801u);
+    h = (h ^ (h >> 15u)) * 2246822519u;
+    h = (h ^ (h >> 13u)) * 3266489917u;
+    return f32((h ^ (h >> 16u)) >> 8u) / 16777216.0;
+}
+fn cloud(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let k = f * f * (3.0 - 2.0 * f);
+    return mix(mix(spot(i), spot(i + vec2<f32>(1.0, 0.0)), k.x), mix(spot(i + vec2<f32>(0.0, 1.0)), spot(i + 1.0), k.x), k.y);
+}
+// How hard it rains, and where the puddles lie. Each whole number puts them elsewhere.
+fn pours() -> f32 { return fract(item.shade.w * 0.5) * 2.0; }
+// How deep rain stands at a place on level ground, from 0 to 1.
+fn standing(at: vec2<f32>) -> f32 {
+    return cloud(at * vec2<f32>(0.62, 1.15) + floor(item.shade.w * 0.5)) * 0.8 + cloud(at * vec2<f32>(1.5, 2.1)) * 0.14 + cloud(at * 5.0) * 0.06;
+}
+// How strongly a ring from a drop shows. Each square of the ground gets one at a time, up to `wide` metres across, and `pixel` is how wide a pixel is there.
+fn rings(at: vec2<f32>, square: f32, wide: f32, time: f32, pixel: f32) -> f32 {
+    let home = floor(at / square);
+    let clock = time * 1.25 + spot(home) * 8.0;
+    let turn = floor(clock);
+    let k = clock - turn;
+    let seed = home + vec2<f32>(turn * 7.0, turn * 13.0);
+    // Rings stay inside their own square, so none is cut off at its edge.
+    let mid = (home + 0.5) * square + (vec2<f32>(spot(seed), spot(seed + 91.0)) - 0.5) * (square - wide);
+    let away = abs(length(at - mid) - wide * 0.5 * sqrt(k));
+    return (1.0 - smoothstep(pixel * 0.6, pixel * 1.8, away)) * (1.0 - k) * step(spot(seed + 47.0), pours());
+}
+// Lamps in wet ground. Waves draw each out into a streak, from under the lamp to where a still mirror would show it. `wide` is how far it spreads, in metres, and `least` what is left of it between the waves.
+fn mirrored_lamps(world: vec3<f32>, time: f32, wide: f32, least: f32) -> vec3<f32> {
+    // Towards the viewer. Everything on that line shows at the same place.
+    let m = transpose(scene.view_proj);
+    let at = scene.view_proj * vec4<f32>(world, 1.0);
+    var v = cross(m[0].xyz - m[3].xyz * (at.x / at.w), m[1].xyz - m[3].xyz * (at.y / at.w));
+    v = v * select(-1.0, 1.0, v.y > 0.0);
+    let level = max(length(v.xz), 0.0001);
+    let near = v.xz / level;
+    var sum = vec3<f32>(0.0);
+    for (var i = 0; i < i32(scene.sun.w); i++) {
+        let lamp = scene.lamps[i];
+        let high = lamp.at.y - world.y;
+        if (high <= 0.0) { continue; }
+        let to = world.xz - lamp.at.xz;
+        let along = dot(to, near);
+        let far = along * v.y / (high * level);
+        let side = to.x * near.y - to.y * near.x + (sin(along * 23.0 - time * 2.6) + sin(along * 51.0 + time * 3.7) * 0.5) * 0.035;
+        let gap = mix(least, 1.0, smoothstep(-0.55, 0.0, sin(along * 34.0 - time * 1.9 + sin(along * 9.0) * 1.5)));
+        let most = max(lamp.color.r, max(lamp.color.g, lamp.color.b));
+        sum += lamp.color.rgb / max(most, 0.001) * min(most * 0.4, 1.2) * gap * exp(-side * side / (wide * wide)) * smoothstep(-0.12, 0.1, far) * (1.0 - smoothstep(0.55, 1.25, far));
+    }
+    return sum;
+}
+// What rain makes of level ground. `item.air` is the colour of standing water, then the time in seconds. `item.glow.w` is how much of the ground it covers.
+fn rained_on(dry: vec3<f32>, world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let time = item.air.w;
+    let pixel = length(fwidth(world.xz)) * 0.7;
+    let depth = standing(world.xz);
+    let shore = 1.0 - item.glow.w * 0.5;
+    let step_ = max(fwidth(depth), 0.00001);
+    if (n.y < 0.9) { return dry; }
+    let water = smoothstep(-0.5, 0.5, (depth - shore) / step_);
+    // One flat tone inside, a paler one along the shore and a thin dark line around it.
+    let deep = item.air.rgb * 0.8 + dry * 0.16;
+    var pool = deep * select(1.0, 1.2, depth < shore + 0.03);
+    pool = mix(pool, deep * 0.45, (1.0 - smoothstep(0.9, 2.0, abs(depth - shore) / step_)) * 0.8);
+    pool += (deep * 0.9 + 0.015) * max(rings(world.xz, 0.9, 0.5, time, pixel), rings(world.xz + 0.37, 1.1, 0.4, time + 3.3, pixel)) + mirrored_lamps(world, time, 0.17, 0.25);
+    let damp = dry * (1.0 + 0.55 * rings(world.xz + 0.2, 1.15, 0.1, time * 2.0, pixel)) + mirrored_lamps(world, time, 0.4, 0.85) * (dry + 0.02) * 0.6;
+    return mix(damp, pool, water);
+}
 // Sunlight where nothing is in the way, and the light of the sky everywhere, which is weaker from below.
 @fragment fn surface_sun_fs(p: Point, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let color = textureSample(color_map, color_samp, p.uv);
@@ -258,22 +331,10 @@ fn surface(p: Point, front: bool, lamps: vec3<f32>) -> vec4<f32> {
             if (max(adds.r, max(adds.g, adds.b)) > 0.004) { lighting += adds * lamp_left(index, p.world, n, p.at.xy); } else { lighting += adds; }
         }
     }
+    var shown = color.rgb * lighting + glow;
+    if (item.glow.w > 0.0) { shown = rained_on(shown, p.world, n); }
     let haze = 1.0 - exp(-item.edge.w / p.at.w);
-    return vec4<f32>(mix(film(color.rgb * lighting + glow), item.edge.rgb, haze), 1.0);
-}
-// Whole numbers, since cards round `sin` differently and each would get puddles of its own.
-fn spot(p: vec2<f32>) -> f32 {
-    let i = vec2<u32>(vec2<i32>(p));
-    var h = (i.x * 1597334677u) ^ (i.y * 3812015801u);
-    h = (h ^ (h >> 15u)) * 2246822519u;
-    h = (h ^ (h >> 13u)) * 3266489917u;
-    return f32((h ^ (h >> 16u)) >> 8u) / 16777216.0;
-}
-fn cloud(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = fract(p);
-    let k = f * f * (3.0 - 2.0 * f);
-    return mix(mix(spot(i), spot(i + vec2<f32>(1.0, 0.0)), k.x), mix(spot(i + vec2<f32>(0.0, 1.0)), spot(i + 1.0), k.x), k.y);
+    return vec4<f32>(mix(film(shown), item.edge.rgb, haze), 1.0);
 }
 // The second picture is the scene in the mirror.
 @fragment fn wet_fs(p: Point) -> @location(0) vec4<f32> {

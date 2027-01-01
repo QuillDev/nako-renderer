@@ -32,6 +32,7 @@ pub struct MeshInst {
     /// On `Toon`, `glow` lights the edges that turn towards `rim`. Its own last number is how far the mesh has dissolved, from 0 to 1. The last of `rim` is how far towards the sun its shade is looked up, so it doesn't shade itself. `air` is the colour of the haze, then how much of it a metre adds.
     /// On a `Surface` that receives sun shadows, set `rim` to its unlit RGB tint followed by 1 to receive `Scene.lamps`.
     /// `Glass` takes the same, from lamps on either side of it. They brighten it up to white and no further.
+    /// That `Surface` is rained on where it is level when the last of its `glow` is above 0, which is how much of it stands under water. The last of `shade` is then how hard it rains, above 0 and below 2, plus twice a whole number that picks where the puddles lie. `air` is the colour of the water, then the time in seconds.
     rim: [f32; 4] = [0.0; 4]
     air: [f32; 4] = [0.0; 4]
 }
